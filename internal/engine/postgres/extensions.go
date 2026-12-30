@@ -142,6 +142,13 @@ func (postgres) Restarts(ctx context.Context, reader client.Reader, before, afte
 			reasons = append(reasons, fmt.Sprintf("the extension %q is added to the server or taken from it", name))
 		}
 	}
+	var policy v1alpha1.ParameterPolicy
+	if err := reader.Get(ctx, client.ObjectKey{Name: policyName}, &policy); client.IgnoreNotFound(err) != nil {
+		return nil, err
+	}
+	for _, name := range restartingParameters(before, after, &policy) {
+		reasons = append(reasons, fmt.Sprintf("the parameter %q is read only when Postgres starts", name))
+	}
 	if before.Spec.Preset != after.Spec.Preset {
 		var from, to v1alpha1.ComputePreset
 		if err := reader.Get(ctx, client.ObjectKey{Name: before.Spec.Preset}, &from); err != nil {

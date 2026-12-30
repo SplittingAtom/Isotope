@@ -81,10 +81,8 @@ func (postgres) Validate(ctx context.Context, reader client.Reader, before, afte
 		return invalid.At("spec.postgres.version", "this database runs Postgres %s; a change to %s is a major upgrade, which is not made by changing the version", before.Spec.Postgres.Version, major)
 	}
 	had := func(string) bool { return false }
-	var parameters map[string]string
 	if before != nil {
 		had = func(name string) bool { return slices.Contains(extensions(before), name) }
-		parameters = before.Spec.Postgres.Parameters
 	}
 	published, message := find(&catalog, major)
 	if message != "" && before == nil {
@@ -106,15 +104,7 @@ func (postgres) Validate(ctx context.Context, reader client.Reader, before, afte
 	if err := reader.Get(ctx, client.ObjectKey{Name: policyName}, &policy); client.IgnoreNotFound(err) != nil {
 		return err
 	}
-	for _, name := range slices.Sorted(maps.Keys(after.Spec.Postgres.Parameters)) {
-		if value, ok := parameters[name]; ok && value == after.Spec.Postgres.Parameters[name] {
-			continue
-		}
-		if !slices.ContainsFunc(policy.Spec.Parameters, func(r v1alpha1.ParameterRule) bool { return r.Name == name }) {
-			return invalid.At("spec.postgres.parameters", "the parameter %q cannot be set; the parameter policy lists those that can", name)
-		}
-	}
-	return nil
+	return checkParameters(&policy, before, after)
 }
 
 func reserved(name string) bool {
@@ -304,6 +294,11 @@ func describe(db *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, catalog 
 			attached.Env = append(attached.Env, cnpgv1.ExtensionEnvVar{Name: variable, Value: extension.Environment[variable]})
 		}
 		images = append(images, attached)
+	}
+	for name, value := range db.Spec.Postgres.Parameters {
+		if locked[name] == "" {
+			parameters[name] = value
+		}
 	}
 	definitions, _ := json.Marshal(inUse) // Strings only, so it cannot fail.
 

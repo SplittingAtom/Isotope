@@ -54,8 +54,9 @@ spec:
                     max:
                       type: string
                     min:
-                      description: Min and Max bound the value, written as Postgres
-                        takes it, such as "30s".
+                      description: |-
+                        Min and Max bound the value, written as Postgres takes it, such as "30s". Without them
+                        Postgres' own limits apply.
                       type: string
                     name:
                       maxLength: 63
@@ -70,13 +71,13 @@ spec:
                       - boolean
                       - integer
                       - real
-                      - string
                       - enum
                       - duration
                       - size
                       type: string
                     values:
-                      description: Values are the choices of an enum.
+                      description: Values are the choices of an enum. A parameter
+                        that takes free text is an enum too.
                       items:
                         type: string
                       maxItems: 50
@@ -92,8 +93,8 @@ spec:
                       > 0)
                   - message: min and max are for the types integer, real, duration
                       and size
-                    rule: '!(self.type in [''enum'', ''boolean'', ''string'']) ||
-                      (!has(self.min) && !has(self.max))'
+                    rule: '!(self.type in [''enum'', ''boolean'']) || (!has(self.min)
+                      && !has(self.max))'
                 maxItems: 400
                 type: array
                 x-kubernetes-list-map-keys:

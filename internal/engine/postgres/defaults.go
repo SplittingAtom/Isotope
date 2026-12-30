@@ -35,6 +35,8 @@ func (postgres) Defaults() []client.ObjectList {
 			preset("medium", "1", "2Gi", "512Mi", "1536Mi", "4Mi", "128Mi", 200),
 			preset("large", "2", "4Gi", "1Gi", "3Gi", "8Mi", "256Mi", 300),
 		}},
+		&v1alpha1.ParameterPolicyList{Items: []v1alpha1.ParameterPolicy{{ObjectMeta: metav1.ObjectMeta{Name: policyName},
+			Spec: v1alpha1.ParameterPolicySpec{Parameters: tunable()}}}},
 	}
 }
 
@@ -92,3 +94,103 @@ func offer(major string) []v1alpha1.CatalogExtension {
 	}
 	return all
 }
+
+// tunable is the policy a new installation starts with: what tuning an application asks for, in
+// ranges that the smallest preset starts with. The type and the restart flag are Postgres' own.
+func tunable() []v1alpha1.ParameterRule {
+	var rules []v1alpha1.ParameterRule
+	for line := range strings.Lines(defaultPolicy) {
+		f := strings.Fields(line)
+		if len(f) == 0 {
+			continue
+		}
+		r := v1alpha1.ParameterRule{Name: f[0], Type: settings[f[0]].Type, RestartRequired: settings[f[0]].RestartRequired}
+		switch {
+		case r.Type == typeEnum:
+			r.Values = settings[f[0]].Values
+		case r.Type == "string":
+			r.Type, r.Values = typeEnum, strings.Split(strings.ReplaceAll(f[1], "_", " "), "|")
+		case len(f) == 3:
+			r.Min, r.Max = f[1], f[2]
+		}
+		rules = append(rules, r)
+	}
+	return rules
+}
+
+const defaultPolicy = `
+statement_timeout                     0      1d
+lock_timeout                          0      1d
+transaction_timeout                   0      1d
+idle_in_transaction_session_timeout   0      1d
+idle_session_timeout                  0      7d
+deadlock_timeout                      100ms  1min
+
+max_wal_size                          128MB  16GB
+min_wal_size                          80MB   16GB
+checkpoint_timeout                    1min   1h
+checkpoint_completion_target          0.1    1
+wal_compression
+temp_file_limit                       -1     1TB
+temp_buffers                          800kB  256MB
+hash_mem_multiplier                   1      8
+gin_pending_list_limit                64kB   256MB
+
+random_page_cost                      0.1    100
+seq_page_cost                         0.1    100
+effective_io_concurrency              0      1000
+maintenance_io_concurrency            0      1000
+default_statistics_target             1      10000
+from_collapse_limit                   1      20
+join_collapse_limit                   1      20
+geqo_threshold                        2      20
+cursor_tuple_fraction                 0      1
+constraint_exclusion
+plan_cache_mode
+enable_partitionwise_join
+enable_partitionwise_aggregate
+jit
+
+max_worker_processes                  16     64
+max_parallel_workers                  0      64
+max_parallel_workers_per_gather       0      16
+max_parallel_maintenance_workers      0      16
+max_locks_per_transaction             64     1024
+max_prepared_transactions             0      500
+
+autovacuum_max_workers                1      16
+autovacuum_naptime                    5s     1h
+autovacuum_vacuum_threshold           0      1000000000
+autovacuum_vacuum_scale_factor        0      1
+autovacuum_vacuum_insert_threshold    -1     1000000000
+autovacuum_vacuum_insert_scale_factor 0      1
+autovacuum_analyze_threshold          0      1000000000
+autovacuum_analyze_scale_factor       0      1
+autovacuum_vacuum_cost_limit          -1     10000
+autovacuum_vacuum_cost_delay          0      100ms
+autovacuum_freeze_max_age             100000000 1500000000
+vacuum_cost_limit                     1      10000
+vacuum_cost_delay                     0      100ms
+
+default_transaction_isolation
+default_toast_compression
+track_commit_timestamp
+track_io_timing
+track_functions
+track_activity_query_size             1kB    64kB
+log_lock_waits
+log_temp_files                        -1     1TB
+log_autovacuum_min_duration           -1     1d
+log_min_duration_statement            -1     1d
+pg_stat_statements.track
+pg_stat_statements.max                1000   50000
+
+hnsw.ef_search                        1      1000
+hnsw.iterative_scan
+hnsw.max_scan_tuples                  1      1000000
+ivfflat.probes                        1      32768
+ivfflat.iterative_scan
+pg_trgm.similarity_threshold          0      1
+pg_trgm.word_similarity_threshold     0      1
+pgaudit.log                           none|ddl|ddl,_role|ddl,_role,_write|all,_-misc
+`

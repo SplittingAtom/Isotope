@@ -16,7 +16,7 @@ import (
 	"github.com/splittingatom/isotope/internal/identity"
 )
 
-// +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=postgrescatalogs;computepresets,verbs=get;list;watch;create
+// +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=postgrescatalogs;computepresets;parameterpolicies,verbs=get;list;watch;create
 
 // firstInstall gives a new installation what it needs to be used at once: a project that the
 // groups Catalyst seeds can use (R-GOV-2), and what each engine starts with. Each kind is

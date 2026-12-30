@@ -29,7 +29,7 @@ import (
 	"github.com/splittingatom/isotope/internal/version"
 )
 
-// +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=projects;databases;backups;objectstores;computepresets;postgrescatalogs,verbs=get;list;create;update;patch;delete
+// +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=projects;databases;backups;objectstores;computepresets;postgrescatalogs;parameterpolicies,verbs=get;list;create;update;patch;delete
 // +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=objectstores/finalizers,verbs=update
 // +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=operations,verbs=get;list
 // +kubebuilder:rbac:groups="",resources=secrets,namespace=isotope-system,verbs=get;create;update

@@ -84,6 +84,7 @@ rules:
   - isotope.splittingatom.io
   resources:
   - computepresets
+  - parameterpolicies
   - postgrescatalogs
   verbs:
   - create
@@ -118,13 +119,6 @@ rules:
   - list
   - update
   - watch
-- apiGroups:
-  - isotope.splittingatom.io
-  resources:
-  - parameterpolicies
-  verbs:
-  - get
-  - list
 - apiGroups:
   - isotope.splittingatom.io
   resources:

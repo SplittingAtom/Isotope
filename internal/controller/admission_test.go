@@ -22,12 +22,11 @@ func TestAdmission(t *testing.T) {
 	waitForPresets(t, c)
 	workingStore(t, c)
 	broken := &v1alpha1.ObjectStore{ObjectMeta: metav1.ObjectMeta{Name: "broken"}, Spec: v1alpha1.ObjectStoreSpec{Bucket: "backups", CredentialsSecret: "keys"}}
-	policy := &v1alpha1.ParameterPolicy{ObjectMeta: metav1.ObjectMeta{Name: "default"}, Spec: v1alpha1.ParameterPolicySpec{Parameters: []v1alpha1.ParameterRule{{Name: "statement_timeout", Type: "duration"}}}}
 	project := func(name, store string) *v1alpha1.Project {
 		return &v1alpha1.Project{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: v1alpha1.ProjectSpec{ObjectStore: store,
 			Quota: v1alpha1.Quota{CPU: amount("4"), Memory: amount("8Gi"), Storage: amount("100Gi"), Databases: number(3)}}}
 	}
-	for _, o := range []client.Object{broken, policy, project("apps", "main"), project("no-store", ""), project("broken-store", "broken"),
+	for _, o := range []client.Object{broken, project("apps", "main"), project("no-store", ""), project("broken-store", "broken"),
 		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "elsewhere"}}} {
 		if err := c.Create(t.Context(), o); err != nil {
 			t.Fatal(err)
@@ -103,7 +102,13 @@ func TestAdmission(t *testing.T) {
 			{"unknown preset", func(db *v1alpha1.Database) { db.Spec.Preset = "huge" }, []string{`no compute preset "huge"; the presets are: large, medium, small`}},
 			{"unknown version", func(db *v1alpha1.Database) { db.Spec.Postgres.Version = "17" }, []string{"the published versions are: 18, 19"}},
 			{"unknown extension", func(db *v1alpha1.Database) { db.Spec.Postgres.Extensions = []string{"plperl"} }, []string{"on offer are: amcheck, "}},
-			{"parameter not listed", func(db *v1alpha1.Database) { db.Spec.Postgres.Parameters = map[string]string{"fsync": "off"} }, []string{`"fsync" cannot be set`}},
+			{"parameter not listed", func(db *v1alpha1.Database) { db.Spec.Postgres.Parameters = map[string]string{"fsync": "off"} }, []string{`the parameter "fsync" is locked: replication, backups, TLS and failover depend on it`}},
+			{"unlisted parameter", func(db *v1alpha1.Database) {
+				db.Spec.Postgres.Parameters = map[string]string{"bgwriter_delay": "1s"}
+			}, []string{`"bgwriter_delay" cannot be set; those that can are: autovacuum_analyze_scale_factor, `}},
+			{"parameter out of range", func(db *v1alpha1.Database) {
+				db.Spec.Postgres.Parameters = map[string]string{"statement_timeout": "2d"}
+			}, []string{`"statement_timeout" cannot be "2d"; it takes a duration with its unit, such as "30s", from 0 to 1d`}},
 			{"reserved name", func(db *v1alpha1.Database) { db.Name = "postgres" }, []string{"under another name"}},
 			{"no object store", func(db *v1alpha1.Database) { db.Namespace = "iso-no-store" }, []string{`project "no-store" has no object store`}},
 			{"object store not working", func(db *v1alpha1.Database) { db.Namespace = "iso-broken-store" }, []string{`object store "broken" of project "broken-store" is not working`}},

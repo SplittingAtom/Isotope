@@ -44,6 +44,7 @@ type Check struct {
 // +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-restore,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=restores,verbs=create,versions=v1alpha1,name=restore.isotope.splittingatom.io,admissionReviewVersions=v1
 // +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-computepreset,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=computepresets,verbs=create;update;delete,versions=v1alpha1,name=computepreset.isotope.splittingatom.io,admissionReviewVersions=v1
 // +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-objectstore,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=objectstores,verbs=update;delete,versions=v1alpha1,name=objectstore.isotope.splittingatom.io,admissionReviewVersions=v1
+// +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-parameterpolicy,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=parameterpolicies,verbs=create;update,versions=v1alpha1,name=parameterpolicy.isotope.splittingatom.io,admissionReviewVersions=v1
 
 // Register serves the checks from the manager's webhook server.
 func (c *Check) Register(manager ctrl.Manager) error {
@@ -59,6 +60,7 @@ func (c *Check) Register(manager ctrl.Manager) error {
 		serve(manager, &v1alpha1.Restore{}, validator[*v1alpha1.Restore]{write: c.restore}),
 		serve(manager, &v1alpha1.ComputePreset{}, validator[*v1alpha1.ComputePreset]{write: c.preset, remove: c.deletePreset}),
 		serve(manager, &v1alpha1.ObjectStore{}, validator[*v1alpha1.ObjectStore]{write: c.store, remove: c.deleteStore}),
+		serve(manager, &v1alpha1.ParameterPolicy{}, validator[*v1alpha1.ParameterPolicy]{write: c.policy}),
 	)
 }
 
@@ -268,6 +270,18 @@ func (c *Check) preset(_ context.Context, before, p *v1alpha1.ComputePreset) err
 	}
 	if s.Postgres.SharedBuffers.Cmp(s.Memory) >= 0 {
 		return invalid.At("spec.postgres.sharedBuffers", "sharedBuffers is %s, which has to be less than the memory of %s", s.Postgres.SharedBuffers.String(), s.Memory.String())
+	}
+	return nil
+}
+
+func (c *Check) policy(_ context.Context, before, p *v1alpha1.ParameterPolicy) error {
+	if before != nil && equality.Semantic.DeepEqual(before.Spec, p.Spec) {
+		return nil
+	}
+	for _, e := range c.Engines.All() {
+		if err := e.CheckPolicy(p); err != nil {
+			return err
+		}
 	}
 	return nil
 }
