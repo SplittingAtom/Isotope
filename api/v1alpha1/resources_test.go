@@ -170,7 +170,7 @@ postgres:
 			{"no retention", "Database", "backup: {retentionDays: 0}\n" + db, "greater than or equal to 1"},
 			{"bad window", "Database", "maintenanceWindow: {day: sunday, startUTC: \"26:00\"}\n" + db, "startUTC"},
 			{"no consumer", "Credential", cred, "exactly one consumer"},
-			{"two consumers", "Credential", cred + "application: {namespace: a, secretName: b}\nperson: {userID: x, expiresAt: \"2027-01-01T00:00:00Z\"}", "exactly one consumer"},
+			{"two consumers", "Credential", cred + "application: {namespace: a, secretName: b}\nperson: {userID: x, expiresAt: \"2027-01-01T00:00:00Z\", verifier: x}", "exactly one consumer"},
 			{"superuser", "Credential", "database: notes\naccess: superuser\napplication: {namespace: a, secretName: b}", `"read-only", "read-write", "owner"`},
 			{"backup and time", "Restore", "source: {database: notes, backup: a, pointInTime: \"2027-01-01T00:00:00Z\"}\ntarget: {name: b}", "not both"},
 			{"password in the address", "ObjectStore", "endpointURL: https://user:hunter2@s3.example.com\nbucket: backups\ncredentialsSecret: s", "give the keys separately"},

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -52,6 +53,23 @@ type ObservedBackup struct {
 	CompletedAt       *metav1.Time
 }
 
+// Connection is what a consumer needs to connect. It holds a password.
+type Connection struct {
+	Host, Port, Database, User, Password, URI string
+	// Where to read only, when there are read replicas.
+	ReadOnlyHost, ReadOnlyURI string
+}
+
+// Login is a role of a credential as it has to be. It holds no password.
+type Login struct {
+	Role   string
+	Access v1alpha1.Access
+	// Verifier can check the password.
+	Verifier string
+	// ValidUntil is when it ends, or nil.
+	ValidUntil *time.Time
+}
+
 // Engine runs databases of one kind. The controller tickets add to it.
 type Engine interface {
 	// Name is the value of a Database's engine field.
@@ -77,6 +95,18 @@ type Engine interface {
 	// far that is. Something wrong that a person has to put right is a Failed phase and not an
 	// error.
 	Reconcile(ctx context.Context, c client.Client, database *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, store Store) (Observed, error)
+	// Role is the name that a credential has in the database.
+	Role(credential string) string
+	// Verifier makes from a password what the database keeps of it.
+	Verifier(password string) (string, error)
+	// Connection is how a role connects. It takes nothing but what is given.
+	Connection(database *v1alpha1.Database, role, password string) Connection
+	// Certificate is the authority to check the database's endpoints with.
+	Certificate(ctx context.Context, c client.Client, database *v1alpha1.Database) ([]byte, error)
+	// Grant makes the role of a credential what it has to be, as often as it is asked.
+	Grant(ctx context.Context, c client.Client, database *v1alpha1.Database, login Login) error
+	// Revoke ends the sessions of a role and removes it, and leaves what it made to the owner.
+	Revoke(ctx context.Context, c client.Client, database *v1alpha1.Database, role string) error
 	// Delete ends a database, and says whether nothing of it runs any more. Its backups stay.
 	Delete(ctx context.Context, c client.Client, database *v1alpha1.Database) (bool, error)
 	// Backup takes a named backup, exempts it from retention, and says how far it is. It is asked

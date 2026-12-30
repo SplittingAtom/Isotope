@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"net"
 	"slices"
 	"strconv"
 	"strings"
 
 	cnpgv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	"github.com/jackc/pgx/v5"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -47,13 +49,39 @@ const (
 	vectorWorkMemory = 4 // times the preset's, for building vector indexes
 )
 
-// +kubebuilder:rbac:groups=postgresql.cnpg.io,resources=clusters;databases;poolers,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=postgresql.cnpg.io,resources=clusters;databases;poolers;databaseroles,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch
 
-type postgres struct{}
+type postgres struct {
+	dial func(ctx context.Context, network, address string) (net.Conn, error)
+	open func(ctx context.Context, c client.Client, db *v1alpha1.Database, address string) (*pgx.Conn, error)
+}
+
+// Option changes how the engine reaches a database, for tests that run outside the cluster.
+type Option func(*postgres)
+
+// WithDialer reaches the addresses inside the cluster in another way.
+func WithDialer(dial func(ctx context.Context, network, address string) (net.Conn, error)) Option {
+	return func(p *postgres) { p.dial = dial }
+}
+
+// WithConnection logs in as Isotope's role in another way, at an address or at the primary.
+func WithConnection(open func(ctx context.Context, c client.Client, db *v1alpha1.Database, address string) (*pgx.Conn, error)) Option {
+	return func(p *postgres) { p.open = open }
+}
 
 // New returns the Postgres engine.
-func New() engine.Engine { return postgres{} }
+func New(options ...Option) engine.Engine {
+	p := &postgres{}
+	for _, option := range options {
+		option(p)
+	}
+	if p.open == nil {
+		p.open = p.connect
+	}
+	return *p
+}
 
 func (postgres) Name() v1alpha1.EngineName { return v1alpha1.EnginePostgres }
 
@@ -108,11 +136,11 @@ func (postgres) Validate(ctx context.Context, reader client.Reader, before, afte
 }
 
 func reserved(name string) bool {
-	return name == "postgres" || name == "template0" || name == "template1"
+	return name == "postgres" || name == manager || name == "template0" || name == "template1"
 }
 
 func reservedMessage(name string) string {
-	return fmt.Sprintf("Postgres keeps the name %q for itself; create the database under another name", name)
+	return fmt.Sprintf("The name %q has a use of its own in every database; create the database under another name", name)
 }
 
 // find returns the published version of a major, or a message that says which there are.
@@ -140,7 +168,7 @@ func offered(published v1alpha1.PostgresVersion, name string) (v1alpha1.CatalogE
 	return v1alpha1.CatalogExtension{}, fmt.Sprintf("the extension %q is not on offer for Postgres %s; on offer are: %s", name, published.Major, strings.Join(names, ", "))
 }
 
-func (postgres) Reconcile(ctx context.Context, c client.Client, db *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, store engine.Store) (engine.Observed, error) {
+func (p postgres) Reconcile(ctx context.Context, c client.Client, db *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, store engine.Store) (engine.Observed, error) {
 	var catalog v1alpha1.PostgresCatalog
 	if err := c.Get(ctx, client.ObjectKey{Name: catalogName}, &catalog); client.IgnoreNotFound(err) != nil {
 		return engine.Observed{}, err
@@ -186,6 +214,9 @@ func (postgres) Reconcile(ctx context.Context, c client.Client, db *v1alpha1.Dat
 		logical.Spec.Extensions = append(logical.Spec.Extensions, cnpgv1.ExtensionSpec{DatabaseObjectSpec: cnpgv1.DatabaseObjectSpec{Name: name, Ensure: cnpgv1.EnsurePresent}})
 	}
 	if err := own(ctx, c, db, db.Name, logical); err != nil {
+		return engine.Observed{}, err
+	}
+	if err := p.manage(ctx, c, db); err != nil {
 		return engine.Observed{}, err
 	}
 	if err := own(ctx, c, db, db.Name, daily(db)); err != nil {
@@ -261,6 +292,8 @@ func describe(db *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, catalog 
 		"max_connections":      strconv.Itoa(int(preset.Postgres.MaxConnections)),
 		// Any of its settings has the operator load and create pg_stat_statements.
 		"pg_stat_statements.track": "top",
+		// It keeps statements such as ALTER ROLE … PASSWORD as they are, with what they say.
+		"pg_stat_statements.track_utility": "off",
 	}
 	if db.Spec.Flavor == flavorVector {
 		more := preset.Postgres.MaintenanceWorkMem.DeepCopy()
@@ -331,7 +364,7 @@ func describe(db *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, catalog 
 			PrimaryUpdateMethod:     cnpgv1.PrimaryUpdateMethodSwitchover,
 			// One logical database, and an owner that is an ordinary role: no superuser, and no
 			// right to create databases or roles.
-			Bootstrap: &cnpgv1.BootstrapConfiguration{InitDB: &cnpgv1.BootstrapInitDB{Database: db.Name, Owner: db.Name}},
+			Bootstrap: &cnpgv1.BootstrapConfiguration{InitDB: &cnpgv1.BootstrapInitDB{Database: db.Name, Owner: db.Name, PostInitApplicationSQL: firstSQL(db.Name)}},
 			// The operator's certificate names its own services. The pooler presents the same one.
 			Certificates: &cnpgv1.CertificatesConfiguration{ServerAltDNSNames: hostNames(poolerName(db), db.Namespace)},
 			Plugins:      backupPlugins(db),

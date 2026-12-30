@@ -28,11 +28,13 @@ const migrateAgain = 5 * time.Second
 func main() {
 	var namespace string
 	var logAudit bool
+	var credentialLife time.Duration
 	catalyst := identity.CatalystConfig{}
 	os.Exit(process.Main("isotope-api", process.Binary{
 		Flags: func(flags *flag.FlagSet) {
 			flags.StringVar(&namespace, "namespace", cmp.Or(os.Getenv("POD_NAMESPACE"), "isotope-system"), "namespace Isotope runs in")
 			flags.BoolVar(&logAudit, "log-audit", false, "write audit entries to the log too, for a log system to collect")
+			flags.DurationVar(&credentialLife, "credential-life", api.DefaultCredentialLife, "how long a person's credential lasts when they do not say")
 			flags.StringVar(&catalyst.URL, "catalyst-url", os.Getenv("ISOTOPE_CATALYST_URL"), "address of Catalyst's API")
 			flags.StringVar(&catalyst.Resource, "public-url", os.Getenv("ISOTOPE_PUBLIC_URL"), "Isotope's own address, as registered with Catalyst")
 			flags.StringVar(&catalyst.ConsoleClientID, "console-client-id", os.Getenv("ISOTOPE_CONSOLE_CLIENT_ID"), "OAuth client the console signs people in with")
@@ -60,7 +62,7 @@ func main() {
 			if err != nil {
 				return process.Work{}, err
 			}
-			api.Register(mux, api.Options{Client: kubernetes, Engines: engine.NewSet(postgres.New()), Namespace: namespace, Authenticator: identity.NewAuthenticator(provider, store), Tokens: store, History: store, LogAudit: logAudit, Log: log}) //nolint:contextcheck // Handlers get the context of their request.
+			api.Register(mux, api.Options{Client: kubernetes, Engines: engine.NewSet(postgres.New()), Namespace: namespace, Authenticator: identity.NewAuthenticator(provider, store), Tokens: store, History: store, CredentialLife: credentialLife, LogAudit: logAudit, Log: log}) //nolint:contextcheck // Handlers get the context of their request.
 			return process.Work{Run: func(ctx context.Context) error {
 				defer store.Close()
 				// Without the history database nothing can be changed, and access tokens do not work.

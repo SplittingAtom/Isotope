@@ -21,13 +21,18 @@ rules:
   resources:
   - pods
   verbs:
+  - get
   - list
+  - watch
 - apiGroups:
   - ""
   resources:
   - secrets
   verbs:
   - create
+  - delete
+  - get
+  - update
 - apiGroups:
   - ""
   resourceNames:
@@ -64,6 +69,7 @@ rules:
   - isotope.splittingatom.io
   resources:
   - backups/finalizers
+  - credentials/finalizers
   - databases/finalizers
   - operations/finalizers
   - projects/finalizers
@@ -73,6 +79,7 @@ rules:
   - isotope.splittingatom.io
   resources:
   - backups/status
+  - credentials/status
   - databases/status
   - objectstores/status
   - operations/status
@@ -90,6 +97,16 @@ rules:
   - create
   - get
   - list
+  - watch
+- apiGroups:
+  - isotope.splittingatom.io
+  resources:
+  - credentials
+  verbs:
+  - delete
+  - get
+  - list
+  - patch
   - watch
 - apiGroups:
   - isotope.splittingatom.io
@@ -145,6 +162,7 @@ rules:
   - postgresql.cnpg.io
   resources:
   - clusters
+  - databaseroles
   - databases
   - poolers
   verbs:

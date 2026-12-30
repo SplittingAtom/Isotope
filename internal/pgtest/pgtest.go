@@ -15,7 +15,12 @@ const image = "docker.io/library/postgres:18-alpine"
 
 // Start returns the connection string of a new, empty Postgres that lasts as long as the
 // test. It fails, and does not skip, without Docker.
-func Start(t *testing.T) string {
+func Start(t *testing.T) string { return start(t, "POSTGRES_HOST_AUTH_METHOD=trust", "") }
+
+// StartWithPasswords is Start with a server that asks everybody for one.
+func StartWithPasswords(t *testing.T) string { return start(t, "POSTGRES_PASSWORD=root", ":root") }
+
+func start(t *testing.T, access, password string) string {
 	t.Helper()
 	docker := func(args ...string) string {
 		out, err := exec.Command("docker", args...).Output()
@@ -24,10 +29,10 @@ func Start(t *testing.T) string {
 		}
 		return strings.TrimSpace(string(out))
 	}
-	// Reachable from this machine only, and gone after the test, so it needs no password.
-	id := docker("run", "-d", "--rm", "--tmpfs", "/var/lib/postgresql", "-e", "POSTGRES_HOST_AUTH_METHOD=trust", "-p", "127.0.0.1::5432", image)
+	// Reachable from this machine only, and gone after the test, so its password is no secret.
+	id := docker("run", "-d", "--rm", "--tmpfs", "/var/lib/postgresql", "-e", access, "-p", "127.0.0.1::5432", image)
 	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", id).Run() })
-	connection := "postgres://postgres@" + docker("port", id, "5432/tcp") + "/postgres?sslmode=disable"
+	connection := "postgres://postgres" + password + "@" + docker("port", id, "5432/tcp") + "/postgres?sslmode=disable"
 
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
