@@ -4,12 +4,15 @@
 package e2e
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,6 +21,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kruntime "k8s.io/apimachinery/pkg/runtime"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -25,12 +29,41 @@ import (
 	"github.com/splittingatom/isotope/internal/controller"
 	"github.com/splittingatom/isotope/internal/engine"
 	"github.com/splittingatom/isotope/internal/engine/postgres"
+	"github.com/splittingatom/isotope/internal/objectstore"
 )
 
 const (
 	project   = "e2e"
 	namespace = "iso-e2e"
 )
+
+// storeKeys are those that hack/e2e.sh made up.
+var storeKeys = objectstore.Keys{AccessKeyID: os.Getenv("E2E_ACCESS_KEY_ID"), SecretAccessKey: os.Getenv("E2E_SECRET_ACCESS_KEY")}
+
+// store is the address of the object store, for the tests and the pods alike.
+func store() v1alpha1.ObjectStoreSpec {
+	return v1alpha1.ObjectStoreSpec{EndpointURL: os.Getenv("E2E_STORE"), Bucket: "backups", Region: "us-east-1"}
+}
+
+// lines collects everything the controller logs.
+type lines struct {
+	mu   sync.Mutex
+	text bytes.Buffer
+}
+
+func (l *lines) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.Write(p)
+}
+
+func (l *lines) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.String()
+}
+
+var logged lines
 
 // start runs the controller for the length of the test and returns a client that may do
 // anything, with an empty project.
@@ -47,7 +80,7 @@ func start(t *testing.T) client.Client {
 	databases := int32(50)
 	manager, err := controller.New(config, controller.Options{Namespace: "isotope-system", Engines: engine.NewSet(postgres.New()),
 		DefaultQuota: v1alpha1.Quota{CPU: q("50"), Memory: q("100Gi"), Storage: q("500Gi"), Databases: &databases},
-		Log:          slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))})
+		Log:          slog.New(slog.NewTextHandler(io.Writer(&logged), &slog.HandlerOptions{Level: slog.LevelDebug}))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,19 +89,29 @@ func start(t *testing.T) client.Client {
 	go func() { done <- manager.Start(ctx) }()
 	t.Cleanup(func() {
 		cancel()
+		if t.Failed() {
+			for line := range strings.Lines(logged.String()) {
+				if strings.Contains(line, "level=ERROR") {
+					t.Log(line)
+				}
+			}
+		}
 		if err := <-done; err != nil {
 			t.Errorf("the controller stopped with: %v", err)
 		}
 	})
 	scheme := kruntime.NewScheme()
-	if err := v1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
+	for _, add := range []func(*kruntime.Scheme) error{v1alpha1.AddToScheme, clientgoscheme.AddToScheme} {
+		if err := add(scheme); err != nil {
+			t.Fatal(err)
+		}
 	}
 	c, err := client.New(config, client.Options{Scheme: scheme})
 	if err != nil {
 		t.Fatal(err)
 	}
 	remove := func(ctx context.Context) {
+		_ = c.DeleteAllOf(ctx, &v1alpha1.Backup{}, client.InNamespace(namespace))
 		_ = c.DeleteAllOf(ctx, &v1alpha1.Database{}, client.InNamespace(namespace))
 		p := &v1alpha1.Project{ObjectMeta: metav1.ObjectMeta{Name: project}}
 		_ = c.Delete(ctx, p)
@@ -81,6 +124,11 @@ func start(t *testing.T) client.Client {
 	}
 	remove(t.Context()) // What an earlier run left.
 	t.Cleanup(func() { remove(ctx) })
+	t.Cleanup(func() {
+		if t.Failed() {
+			explain(t)
+		}
+	})
 	// Small enough for many on one machine. A second run finds it there.
 	tiny := &v1alpha1.ComputePreset{ObjectMeta: metav1.ObjectMeta{Name: "tiny"}, Spec: v1alpha1.ComputePresetSpec{CPU: *q("100m"), Memory: *q("384Mi"),
 		Postgres: v1alpha1.PostgresPreset{SharedBuffers: *q("64Mi"), EffectiveCacheSize: *q("256Mi"), WorkMem: *q("2Mi"), MaintenanceWorkMem: *q("16Mi"), MaxConnections: 50}}}
@@ -98,7 +146,11 @@ func start(t *testing.T) client.Client {
 			t.Fatal(err)
 		}
 	}
-	p := &v1alpha1.Project{ObjectMeta: metav1.ObjectMeta{Name: project}}
+	_ = c.Delete(t.Context(), &v1alpha1.ObjectStore{ObjectMeta: metav1.ObjectMeta{Name: "main"}})
+	if _, err := objectstore.Register(t.Context(), c, objectstore.Open, "isotope-system", "main", store(), storeKeys); err != nil {
+		t.Fatal(err)
+	}
+	p := &v1alpha1.Project{ObjectMeta: metav1.ObjectMeta{Name: project}, Spec: v1alpha1.ProjectSpec{ObjectStore: "main"}}
 	if err := c.Create(t.Context(), p); err != nil {
 		t.Fatal(err)
 	}
@@ -108,6 +160,25 @@ func start(t *testing.T) client.Client {
 		return isReady(&p.Status.Status, p.Generation)
 	})
 	return c
+}
+
+// explain logs what a failure may have left stuck, before it is removed.
+func explain(t *testing.T) {
+	t.Helper()
+	show := func(args ...string) string {
+		out, _ := exec.CommandContext(context.WithoutCancel(t.Context()), "kubectl", append([]string{"-n", namespace}, args...)...).CombinedOutput()
+		return string(out)
+	}
+	t.Log(show("get", "clusters.postgresql.cnpg.io,pods,jobs", "-o", "wide"))
+	for line := range strings.Lines(show("get", "pods", "--no-headers", "-l", "cnpg.io/cluster")) {
+		fields := strings.Fields(line)
+		if len(fields) < 3 || fields[2] == "Completed" {
+			continue
+		}
+		if ready, all, _ := strings.Cut(fields[1], "/"); ready != all {
+			t.Logf("%s:\n%s\n%s", fields[0], show("get", "events", "--field-selector", "involvedObject.name="+fields[0]), show("logs", fields[0], "--all-containers", "--tail=40"))
+		}
+	}
 }
 
 func within(t *testing.T, limit time.Duration, what string, check func() string) {
@@ -181,6 +252,7 @@ func TestIsotope(t *testing.T) {
 	t.Run("parts", func(t *testing.T) {
 		t.Run("databases", func(t *testing.T) { t.Parallel(); databases(t, c) })
 		t.Run("endpoints", func(t *testing.T) { t.Parallel(); endpoints(t, c) })
+		t.Run("backups", func(t *testing.T) { t.Parallel(); backups(t, c) })
 	})
 }
 

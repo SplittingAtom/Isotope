@@ -18,6 +18,10 @@ import (
 // maxNamed is how many things of one kind a refusal names.
 const maxNamed = 5
 
+// StoreSecret is the copy, in a project's namespace, of the keys of its object store. The tools
+// that make the backups read it there.
+const StoreSecret = "isotope-object-store" //nolint:gosec // A name, and no secret.
+
 // Namespace is the name of the namespace a project owns. The prefix keeps a project from
 // claiming a namespace such as kube-system.
 func Namespace(project string) string { return "iso-" + project }

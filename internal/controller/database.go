@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -17,11 +18,15 @@ import (
 // +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=databases/status,verbs=update;patch
 // +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=databases/finalizers,verbs=update
 
+// recoveryEvery is how often to look what a database could be restored to.
+const recoveryEvery = time.Minute
+
 // databaseReconciler has the engine of each database run it. What the engine creates belongs
 // to the Database and goes with it.
 type databaseReconciler struct {
 	client.Client
 	engines engine.Set
+	stores  stores
 }
 
 func (r *databaseReconciler) setup(manager ctrl.Manager) error {
@@ -58,6 +63,9 @@ func (r *databaseReconciler) Reconcile(ctx context.Context, request ctrl.Request
 	}
 	state{seen.Phase, seen.Reason, seen.Message}.write(&db.Status.Status, db.Generation)
 	db.Status.Version, db.Status.Instances, db.Status.ReadyInstances = seen.Version, seen.Instances, seen.ReadyInstances
+	if seen.Recovery != nil {
+		db.Status.Recovery = seen.Recovery
+	}
 	if seen.Endpoints != nil {
 		db.Status.Endpoints = seen.Endpoints
 	}
@@ -73,10 +81,15 @@ func (r *databaseReconciler) Reconcile(ctx context.Context, request ctrl.Request
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	if seen.Phase != v1alpha1.PhaseReady && seen.Phase != v1alpha1.PhaseStopped {
+	switch seen.Phase {
+	case v1alpha1.PhaseStopped:
+		return ctrl.Result{}, nil
+	case v1alpha1.PhaseReady:
+		// Nothing tells about a log that reached the store.
+		return ctrl.Result{RequeueAfter: recoveryEvery}, nil
+	default:
 		return ctrl.Result{RequeueAfter: recheck}, nil
 	}
-	return ctrl.Result{}, nil
 }
 
 func (r *databaseReconciler) run(ctx context.Context, db *v1alpha1.Database) (engine.Observed, error) {
@@ -91,5 +104,13 @@ func (r *databaseReconciler) run(ctx context.Context, db *v1alpha1.Database) (en
 	} else if err != nil {
 		return engine.Observed{}, err
 	}
-	return e.Reconcile(ctx, r.Client, db, preset.Spec)
+	store, problem, err := r.stores.of(ctx, db.Namespace)
+	if err != nil {
+		return engine.Observed{}, err
+	}
+	if problem != "" {
+		return engine.Observed{Phase: v1alpha1.PhaseFailed, Reason: "NoObjectStore", Message: "Every database is backed up, and this one cannot be: " + problem + ".",
+			Version: db.Status.Version, Instances: db.Status.Instances, ReadyInstances: db.Status.ReadyInstances}, nil
+	}
+	return e.Reconcile(ctx, r.Client, db, preset.Spec, store)
 }

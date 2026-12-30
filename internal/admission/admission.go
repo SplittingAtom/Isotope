@@ -40,7 +40,7 @@ type Check struct {
 // +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-backup,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=backups,verbs=create,versions=v1alpha1,name=backup.isotope.splittingatom.io,admissionReviewVersions=v1
 // +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-restore,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=restores,verbs=create,versions=v1alpha1,name=restore.isotope.splittingatom.io,admissionReviewVersions=v1
 // +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-computepreset,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=computepresets,verbs=create;update;delete,versions=v1alpha1,name=computepreset.isotope.splittingatom.io,admissionReviewVersions=v1
-// +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-objectstore,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=objectstores,verbs=delete,versions=v1alpha1,name=objectstore.isotope.splittingatom.io,admissionReviewVersions=v1
+// +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-objectstore,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=objectstores,verbs=update;delete,versions=v1alpha1,name=objectstore.isotope.splittingatom.io,admissionReviewVersions=v1
 
 // Register serves the checks from the manager's webhook server.
 func (c *Check) Register(manager ctrl.Manager) error {
@@ -55,7 +55,7 @@ func (c *Check) Register(manager ctrl.Manager) error {
 		}}),
 		serve(manager, &v1alpha1.Restore{}, validator[*v1alpha1.Restore]{write: c.restore}),
 		serve(manager, &v1alpha1.ComputePreset{}, validator[*v1alpha1.ComputePreset]{write: c.preset, remove: c.deletePreset}),
-		serve(manager, &v1alpha1.ObjectStore{}, validator[*v1alpha1.ObjectStore]{remove: c.deleteStore}),
+		serve(manager, &v1alpha1.ObjectStore{}, validator[*v1alpha1.ObjectStore]{write: c.store, remove: c.deleteStore}),
 	)
 }
 
@@ -260,15 +260,36 @@ func (c *Check) deletePreset(ctx context.Context, p *v1alpha1.ComputePreset) err
 	return nil
 }
 
+// store refuses to move a store away from the backups that are in it.
+func (c *Check) store(ctx context.Context, before, s *v1alpha1.ObjectStore) error {
+	if before == nil || before.Spec.Bucket == s.Spec.Bucket && before.Spec.Prefix == s.Spec.Prefix {
+		return nil
+	}
+	user, err := c.userOf(ctx, s)
+	if err != nil || user == "" {
+		return err
+	}
+	return fmt.Errorf("the bucket and prefix of the object store %q cannot change while project %q uses it, because its backups are there; register another object store instead", s.Name, user)
+}
+
 func (c *Check) deleteStore(ctx context.Context, s *v1alpha1.ObjectStore) error {
+	user, err := c.userOf(ctx, s)
+	if err != nil || user == "" {
+		return err
+	}
+	return fmt.Errorf("the object store %q is in use by project %q; give the project another one first", s.Name, user)
+}
+
+// userOf names a project that uses the store, or nothing.
+func (c *Check) userOf(ctx context.Context, s *v1alpha1.ObjectStore) (string, error) {
 	var projects v1alpha1.ProjectList
 	if err := c.Reader.List(ctx, &projects); err != nil {
-		return err
+		return "", err
 	}
 	for _, p := range projects.Items {
 		if p.Spec.ObjectStore == s.Name {
-			return fmt.Errorf("the object store %q is in use by project %q; give the project another one first", s.Name, p.Name)
+			return p.Name, nil
 		}
 	}
-	return nil
+	return "", nil
 }

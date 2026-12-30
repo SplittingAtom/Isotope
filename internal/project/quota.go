@@ -11,6 +11,29 @@ import (
 	"github.com/splittingatom/isotope/api/v1alpha1"
 )
 
+// BackupCPU and BackupMemory are what the backup helper in each database pod asks Kubernetes
+// for. It is not charged to the project (R-GOV-4 counts instances at their preset).
+const (
+	BackupCPU    = "10m"
+	BackupMemory = "64Mi"
+)
+
+// maxInstances of one database: a primary, a standby and five read replicas.
+const maxInstances = 7
+
+// Compute is what Kubernetes has to allow the pods of a project for its quota to fit. The
+// helpers come on top, for as many instances as there could be. The exact limit is the
+// admission check's; this one stands behind it.
+func Compute(quota v1alpha1.Quota) (cpu, memory resource.Quantity) {
+	pods := int64(*quota.Databases) * maxInstances
+	cpu, memory = resource.MustParse(BackupCPU), resource.MustParse(BackupMemory)
+	cpu.Mul(pods)
+	memory.Mul(pods)
+	cpu.Add(*quota.CPU)
+	memory.Add(*quota.Memory)
+	return cpu, memory
+}
+
 // Amounts is a use of the four things a quota limits.
 type Amounts struct {
 	CPU, Memory, Storage resource.Quantity
@@ -83,21 +106,30 @@ func Used(ctx context.Context, reader client.Reader, project, except string) (Am
 	return total, nil
 }
 
-// Effective fills in the installation's defaults.
+// Effective fills in the installation's defaults. It copies them: a Quantity changes when it is
+// printed, and the defaults are shared by everything that runs at once.
 func Effective(quota, defaults v1alpha1.Quota) v1alpha1.Quota {
 	if quota.CPU == nil {
-		quota.CPU = defaults.CPU
+		quota.CPU = copied(defaults.CPU)
 	}
 	if quota.Memory == nil {
-		quota.Memory = defaults.Memory
+		quota.Memory = copied(defaults.Memory)
 	}
 	if quota.Storage == nil {
-		quota.Storage = defaults.Storage
+		quota.Storage = copied(defaults.Storage)
 	}
 	if quota.Databases == nil {
 		quota.Databases = defaults.Databases
 	}
 	return quota
+}
+
+func copied(q *resource.Quantity) *resource.Quantity {
+	if q == nil {
+		return nil
+	}
+	c := q.DeepCopy()
+	return &c
 }
 
 // Exceeds says which limits a change goes over, with the amounts, or nothing. others is what

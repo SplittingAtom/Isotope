@@ -19,13 +19,11 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
-	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	"github.com/splittingatom/isotope/api/v1alpha1"
+	"github.com/splittingatom/isotope/internal/apply"
 	"github.com/splittingatom/isotope/internal/engine"
 )
 
@@ -34,8 +32,6 @@ const (
 	policyName = "default"
 	// catalogName is the one catalog databases are served from.
 	catalogName = "default"
-	// fieldOwner marks what Isotope set on a CloudNativePG resource. The rest is the operator's.
-	fieldOwner = client.FieldOwner("isotope")
 	// versionAnnotation says which published version a cluster runs, since an image need not.
 	versionAnnotation = "isotope.splittingatom.io/version"
 	// hibernationAnnotation has the operator remove the pods and keep the volumes.
@@ -51,7 +47,6 @@ const (
 )
 
 // +kubebuilder:rbac:groups=postgresql.cnpg.io,resources=clusters;databases;poolers,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=postgresql.cnpg.io,resources=scheduledbackups,verbs=get;list;watch
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch
 
 type postgres struct{}
@@ -147,7 +142,7 @@ func offered(published v1alpha1.PostgresVersion, name string) (v1alpha1.CatalogE
 	return v1alpha1.CatalogExtension{}, fmt.Sprintf("the extension %q is not on offer for Postgres %s; on offer are: %s", name, published.Major, strings.Join(names, ", "))
 }
 
-func (postgres) Reconcile(ctx context.Context, c client.Client, db *v1alpha1.Database, preset v1alpha1.ComputePresetSpec) (engine.Observed, error) {
+func (postgres) Reconcile(ctx context.Context, c client.Client, db *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, store engine.Store) (engine.Observed, error) {
 	var catalog v1alpha1.PostgresCatalog
 	if err := c.Get(ctx, client.ObjectKey{Name: catalogName}, &catalog); client.IgnoreNotFound(err) != nil {
 		return engine.Observed{}, err
@@ -168,7 +163,10 @@ func (postgres) Reconcile(ctx context.Context, c client.Client, db *v1alpha1.Dat
 		}
 		return *problem, nil
 	}
-	if err := apply(ctx, c, db, cluster); err != nil {
+	if err := own(ctx, c, db, db.Name, archive(db, store)); err != nil {
+		return engine.Observed{}, err
+	}
+	if err := own(ctx, c, db, db.Name, cluster); err != nil {
 		return engine.Observed{}, err
 	}
 	logical := &cnpgv1.Database{ObjectMeta: metav1.ObjectMeta{Name: db.Name, Namespace: db.Namespace}, Spec: cnpgv1.DatabaseSpec{
@@ -179,14 +177,20 @@ func (postgres) Reconcile(ctx context.Context, c client.Client, db *v1alpha1.Dat
 	for _, name := range extensions(db) {
 		logical.Spec.Extensions = append(logical.Spec.Extensions, cnpgv1.ExtensionSpec{DatabaseObjectSpec: cnpgv1.DatabaseObjectSpec{Name: name, Ensure: cnpgv1.EnsurePresent}})
 	}
-	if err := apply(ctx, c, db, logical); err != nil {
+	if err := own(ctx, c, db, db.Name, logical); err != nil {
 		return engine.Observed{}, err
 	}
-	if err := apply(ctx, c, db, pooler(db, preset)); err != nil {
+	if err := own(ctx, c, db, db.Name, daily(db)); err != nil {
+		return engine.Observed{}, err
+	}
+	if err := own(ctx, c, db, db.Name, pooler(db, preset)); err != nil {
 		return engine.Observed{}, err
 	}
 	o, err := observe(ctx, c, db, cluster, running)
 	o.Endpoints = endpoints(db)
+	if err == nil && o.Phase == v1alpha1.PhaseReady {
+		o.Recovery, err = recovery(ctx, c, db, store)
+	}
 	return o, err
 }
 
@@ -299,6 +303,7 @@ func describe(db *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, catalog 
 			Bootstrap: &cnpgv1.BootstrapConfiguration{InitDB: &cnpgv1.BootstrapInitDB{Database: db.Name, Owner: db.Name}},
 			// The operator's certificate names its own services. The pooler presents the same one.
 			Certificates: &cnpgv1.CertificatesConfiguration{ServerAltDNSNames: hostNames(poolerName(db), db.Namespace)},
+			Plugins:      backupPlugins(db),
 			PostgresConfiguration: cnpgv1.PostgresConfiguration{
 				Parameters: parameters,
 				// The operator ends pg_hba with a rule that accepts connections without TLS too.
@@ -316,27 +321,9 @@ func count(n int) int32 { return int32(min(n, math.MaxInt32)) } //nolint:gosec /
 // kilobytes writes an amount in the unit Postgres takes for every memory setting.
 func kilobytes(q resource.Quantity) string { return strconv.FormatInt(q.Value()/1024, 10) + "kB" }
 
-// apply sets the fields given, and takes away those Isotope set before and does not now. It
-// leaves the operator's own defaults alone.
-func apply(ctx context.Context, c client.Client, db *v1alpha1.Database, object client.Object) error {
-	labels := map[string]string{"app.kubernetes.io/managed-by": "isotope", "isotope.splittingatom.io/database": db.Name}
-	object.SetLabels(labels)
-	if err := controllerutil.SetControllerReference(db, object, c.Scheme()); err != nil {
-		return err
-	}
-	gvk, err := apiutil.GVKForObject(object, c.Scheme())
-	if err != nil {
-		return err
-	}
-	content, err := runtime.DefaultUnstructuredConverter.ToUnstructured(object)
-	if err != nil {
-		return err
-	}
-	u := &unstructured.Unstructured{Object: content}
-	u.SetGroupVersionKind(gvk)
-	unstructured.RemoveNestedField(u.Object, "status")
-	unstructured.RemoveNestedField(u.Object, "metadata", "creationTimestamp")
-	return c.Apply(ctx, client.ApplyConfigurationFromUnstructured(u), fieldOwner, client.ForceOwnership)
+// own writes an object that belongs to a resource of Isotope and is about a database.
+func own(ctx context.Context, c client.Client, owner client.Object, database string, object client.Object) error {
+	return apply.Object(ctx, c, owner, object, map[string]string{"isotope.splittingatom.io/database": database})
 }
 
 // observe says how far the operator has got.

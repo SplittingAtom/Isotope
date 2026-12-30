@@ -19,7 +19,19 @@ func (c *Check) project(ctx context.Context, before, p *v1alpha1.Project) error 
 		}
 	}
 	store := p.Spec.ObjectStore
-	if store == "" || before != nil && before.Spec.ObjectStore == store {
+	if before != nil && before.Spec.ObjectStore == store || before == nil && store == "" {
+		return nil
+	}
+	if before != nil && before.Spec.ObjectStore != "" {
+		remaining, err := project.Remaining(ctx, c.Reader, before)
+		if err != nil {
+			return err
+		}
+		if remaining != "" {
+			return fmt.Errorf("the project's object store cannot change from %q while it has %s, because their backups are there", before.Spec.ObjectStore, remaining)
+		}
+	}
+	if store == "" {
 		return nil
 	}
 	err := c.Reader.Get(ctx, client.ObjectKey{Name: store}, &v1alpha1.ObjectStore{})

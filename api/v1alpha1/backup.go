@@ -41,6 +41,16 @@ type BackupStatus struct {
 	Version string `json:"version,omitempty"`
 	// +optional
 	Size *resource.Quantity `json:"size,omitempty"`
+	// Engine that took the backup.
+	// +optional
+	Engine EngineName `json:"engine,omitempty"`
+	// Path is the folder in the object store that holds the backup and the logs it needs, and
+	// ID the engine's own name for the backup in there. A restore needs both, also after the
+	// database is gone.
+	// +optional
+	Path string `json:"path,omitempty"`
+	// +optional
+	ID string `json:"id,omitempty"`
 	// CompletedAt is the time a restore of this backup returns to.
 	// +optional
 	CompletedAt *metav1.Time `json:"completedAt,omitempty"`

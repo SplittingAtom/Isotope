@@ -102,9 +102,14 @@ func endpoints(t *testing.T, c client.Client) {
 				return ""
 			})
 		}
-		if out, err := query(first.Pooled, verified, "select count(*) from kept"); err != nil || out != fmt.Sprint(writes) {
-			t.Errorf("%q rows, %v; want %d", out, err, writes)
-		}
+		// A new primary stores the owner's password under a new salt a moment after it starts, and
+		// the pooler refuses one login when that comes between. A client has to connect again.
+		within(t, 10*time.Second, fmt.Sprintf("all %d rows", writes), func() string {
+			if out, err := query(first.Pooled, verified, "select count(*) from kept"); err != nil || out != fmt.Sprint(writes) {
+				return out
+			}
+			return ""
+		})
 	}
 	change := func(t *testing.T, change func(*v1alpha1.DatabaseSpec)) {
 		t.Helper()
