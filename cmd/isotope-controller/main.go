@@ -2,11 +2,83 @@
 package main
 
 import (
+	"cmp"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
 	"os"
+	"strconv"
 
+	"k8s.io/apimachinery/pkg/api/resource"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/webhook"
+
+	"github.com/splittingatom/isotope/internal/controller"
 	"github.com/splittingatom/isotope/internal/process"
 )
 
 func main() {
-	os.Exit(process.Main("isotope-controller", nil))
+	options := controller.Options{}
+	var certificates string
+	var port int
+	os.Exit(process.Main("isotope-controller", process.Binary{
+		Flags: func(flags *flag.FlagSet) {
+			flags.StringVar(&options.Namespace, "namespace", cmp.Or(os.Getenv("POD_NAMESPACE"), "isotope-system"), "namespace Isotope runs in")
+			flags.StringVar(&options.DefaultProject, "default-project", "default", "project to create when there is none, or empty for none")
+			flags.StringVar(&certificates, "admission-certificates", "", "folder with tls.crt and tls.key to serve the admission check with; without it the check is off")
+			flags.IntVar(&port, "admission-port", 9443, "port of the admission check")
+			for _, limit := range []struct {
+				name, value string
+				to          **resource.Quantity
+			}{
+				{"cpu", "8", &options.DefaultQuota.CPU},
+				{"memory", "16Gi", &options.DefaultQuota.Memory},
+				{"storage", "200Gi", &options.DefaultQuota.Storage},
+			} {
+				quantity := resource.MustParse(limit.value)
+				*limit.to = &quantity
+				flags.Func("default-quota-"+limit.name, "limit of a project that sets none (default "+limit.value+")", func(value string) error {
+					quantity, err := resource.ParseQuantity(value)
+					if err != nil || quantity.Sign() < 0 {
+						return errors.New("give an amount such as " + limit.value)
+					}
+					*limit.to = &quantity
+					return nil
+				})
+			}
+			databases := int32(10)
+			options.DefaultQuota.Databases = &databases
+			flags.Func("default-quota-databases", "limit of a project that sets none (default 10)", func(value string) error {
+				n, err := strconv.ParseInt(value, 10, 32)
+				if err != nil || n < 0 {
+					return errors.New("give a number such as 10")
+				}
+				databases = int32(n)
+				return nil
+			})
+		},
+		Setup: func(_ context.Context, log *slog.Logger, _ *http.ServeMux) (process.Work, error) {
+			options.Log = log
+			cluster, err := ctrl.GetConfig()
+			if err != nil {
+				return process.Work{}, fmt.Errorf("no access to a Kubernetes cluster: %w", err)
+			}
+			ready := func() bool { return true }
+			if certificates != "" {
+				options.Webhook = webhook.NewServer(webhook.Options{CertDir: certificates, Port: port})
+				started := options.Webhook.StartedChecker()
+				ready = func() bool { return started(nil) == nil }
+			} else {
+				log.Warn("the admission check is off, because --admission-certificates is not set")
+			}
+			manager, err := controller.New(cluster, options)
+			if err != nil {
+				return process.Work{}, err
+			}
+			return process.Work{Run: manager.Start, Ready: ready}, nil
+		},
+	}))
 }

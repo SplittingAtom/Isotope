@@ -6,27 +6,59 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kruntime "k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
+	"sigs.k8s.io/yaml"
 
 	"github.com/splittingatom/isotope/api/v1alpha1"
 )
 
-// Start returns a typed client for a new API server that lasts as long as the test. It fails,
-// and does not skip, when the server's binaries are missing.
+// Cluster is an API server that lasts as long as the test.
+type Cluster struct {
+	// Client may do anything.
+	Client client.Client
+	// Webhooks says where the API server expects the admission check, with its certificate.
+	Webhooks    envtest.WebhookInstallOptions
+	environment *envtest.Environment
+}
+
+// Start returns a typed client for a new API server that lasts as long as the test.
 func Start(t *testing.T) client.Client {
+	t.Helper()
+	return start(t, envtest.WebhookInstallOptions{}).Client
+}
+
+// StartWithAdmission starts one that asks the admission check about every write. Until a test
+// serves it, those writes fail.
+func StartWithAdmission(t *testing.T) *Cluster {
+	t.Helper()
+	return start(t, envtest.WebhookInstallOptions{Paths: []string{path("config/webhook")}})
+}
+
+func path(inRepository string) string {
+	_, file, _, _ := runtime.Caller(0)
+	return filepath.Join(filepath.Dir(file), "../..", inRepository)
+}
+
+// start fails, and does not skip, when the server's binaries are missing.
+func start(t *testing.T, webhooks envtest.WebhookInstallOptions) *Cluster {
 	t.Helper()
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		t.Fatal("KUBEBUILDER_ASSETS is not set; run the tests with: make test-go")
 	}
-	_, file, _, _ := runtime.Caller(0)
 	environment := &envtest.Environment{
-		CRDDirectoryPaths:     []string{filepath.Join(filepath.Dir(file), "../../config/crd")},
+		CRDDirectoryPaths:     []string{path("config/crd")},
 		ErrorIfCRDPathMissing: true,
+		WebhookInstallOptions: webhooks,
 	}
 	config, err := environment.Start()
 	if err != nil {
@@ -47,5 +79,51 @@ func Start(t *testing.T) client.Client {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return c
+	return &Cluster{Client: c, Webhooks: environment.WebhookInstallOptions, environment: environment}
+}
+
+// AsController returns access for a user with the permissions in config/rbac and no others.
+func (c *Cluster) AsController(t *testing.T) *rest.Config {
+	t.Helper()
+	const user = "isotope-controller"
+	manifest, err := os.ReadFile(path("config/rbac/role.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	objects := []client.Object{&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "isotope-system"}}}
+	subjects := []rbacv1.Subject{{Kind: "User", Name: user, APIGroup: rbacv1.GroupName}}
+	for _, document := range strings.Split(string(manifest), "\n---\n") {
+		var kind metav1.TypeMeta
+		if err := yaml.Unmarshal([]byte(document), &kind); err != nil {
+			t.Fatal(err)
+		}
+		switch kind.Kind {
+		case "ClusterRole":
+			role := &rbacv1.ClusterRole{}
+			if err := yaml.UnmarshalStrict([]byte(document), role); err != nil {
+				t.Fatal(err)
+			}
+			objects = append(objects, role, &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: role.Name}, Subjects: subjects,
+				RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: kind.Kind, Name: role.Name}})
+		case "Role":
+			role := &rbacv1.Role{}
+			if err := yaml.UnmarshalStrict([]byte(document), role); err != nil {
+				t.Fatal(err)
+			}
+			objects = append(objects, role, &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: role.Name, Namespace: role.Namespace}, Subjects: subjects,
+				RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: kind.Kind, Name: role.Name}})
+		default:
+			t.Fatalf("config/rbac holds a %q, which this helper does not know", kind.Kind)
+		}
+	}
+	for _, object := range objects {
+		if err := c.Client.Create(t.Context(), object); err != nil {
+			t.Fatal(err)
+		}
+	}
+	added, err := c.environment.AddUser(envtest.User{Name: user}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return added.Config()
 }

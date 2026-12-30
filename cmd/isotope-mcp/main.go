@@ -8,5 +8,5 @@ import (
 )
 
 func main() {
-	os.Exit(process.Main("isotope-mcp", nil))
+	os.Exit(process.Main("isotope-mcp", process.Binary{}))
 }

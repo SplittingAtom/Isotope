@@ -47,7 +47,10 @@ decisions Chris took. Do not reopen them: if one is unworkable, stop and ask.
 |---|---|
 | `cmd/isotope-controller`, `cmd/isotope-api`, `cmd/isotope-mcp` | The three binaries, one Go module. Entry points only; logic goes in `internal/`. |
 | `api/v1alpha1` | The ten resources, as Go types. After changing one, run `make generate`. |
-| `config/crd` | The resource definitions, generated. ISO-25 puts them in the chart. |
+| `config/` | Generated: the resource definitions (`crd`), the controller's permissions (`rbac`) and the admission check's registration (`webhook`). ISO-25 puts them in the chart. |
+| `internal/controller` | Turns resources into what they describe. Its permissions are markers beside the code; the tests run with exactly those. |
+| `internal/admission` | The check every write passes, served by the controller binary. |
+| `internal/project` | What both of these know about a project. |
 | `internal/engine` | The seam to the software that runs a database. Only `internal/engine/postgres` may import CloudNativePG, and only `cmd/` may import that package; a test checks both. |
 | `internal/identity` | Who a caller is and what they may do: the `Provider` seam with Catalyst behind it, access tokens, roles. Every check of rights goes through `Principal.May`. `catalysttest` stands in for Catalyst in tests only. |
 | `internal/history` | The control plane's own Postgres. Migrations are numbered files, applied in order at start; never edit one that is on `main`. |
@@ -70,7 +73,7 @@ Keep this table and the commands below true as the repository grows.
 make -j test    # Go tests with the race detector, console tests
 make -j lint    # go vet, golangci-lint, console lint and build, chart lint, licences
 make build      # binaries into bin/
-make generate   # config/crd and generated Go, from the types in api/
+make generate   # config/ and generated Go, from the types in api/ and the markers in internal/
 ```
 
 Needs Go, Node and Docker. `make` builds pinned `golangci-lint`, `helm` and `kind` into `bin/`

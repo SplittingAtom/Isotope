@@ -13,8 +13,18 @@ if [ -n "$expected" ]; then
   [ "$actual" = "$expected" ] || { echo "version is \"$actual\", want \"$expected\"" >&2; exit 1; }
 fi
 
-container=$(docker run -d "${locked[@]}" -p 127.0.0.1::8080 "$image")
-trap 'docker rm -f "$container" >/dev/null' EXIT
+# The controller needs to know of a cluster to start. This one does not answer, and the process
+# has to be alive all the same.
+kubeconfig=$(mktemp)
+trap 'rm -f "$kubeconfig"' EXIT
+cat >"$kubeconfig" <<'EOF'
+{"apiVersion": "v1", "kind": "Config", "current-context": "none",
+ "clusters": [{"name": "none", "cluster": {"server": "http://127.0.0.1:1"}}],
+ "contexts": [{"name": "none", "context": {"cluster": "none", "user": ""}}]}
+EOF
+chmod 644 "$kubeconfig"
+container=$(docker run -d "${locked[@]}" -v "$kubeconfig:/kubeconfig:ro" -e KUBECONFIG=/kubeconfig -p 127.0.0.1::8080 "$image")
+trap 'docker rm -f "$container" >/dev/null; rm -f "$kubeconfig"' EXIT
 address=$(docker port "$container" 8080/tcp)
 for _ in $(seq 1 50); do
   if curl -fsS -m 2 "http://$address/healthz" 2>/dev/null; then exit 0; fi
