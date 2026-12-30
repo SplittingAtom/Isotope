@@ -94,7 +94,8 @@ when a target needs them. TypeScript stays on 6.0 until `typescript-eslint` supp
 
 - The images in the default catalog are pinned by digest and change together: an extension built
   for a newer minor version of Postgres can stop an older server from starting. After changing
-  one, run `make e2e ARGS='-run TestIsotope/parts/extensions'`, which loads them all.
+  one, run `hack/postgres-settings.sh`, which asks the new images for the settings they know, and
+  then `make e2e`, which loads every extension and sets every parameter of the default policy.
 
 ## Workflow
 

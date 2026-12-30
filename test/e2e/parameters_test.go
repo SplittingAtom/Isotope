@@ -50,13 +50,10 @@ func parameters(t *testing.T, c client.Client) {
 				t.Fatal(err)
 			}
 			waitReady(t, c, name)
+			// As the server's own administrator: nobody else may read what is in its files.
 			query := func(t *testing.T, statement string) string {
 				t.Helper()
-				out, err := sql(t, name, statement)
-				if err != nil {
-					t.Fatalf("%s: %s", statement, out)
-				}
-				return out
+				return must(t, "exec", name+"-1", "-c", "postgres", "--", "psql", "-qAt", "-v", "ON_ERROR_STOP=1", "-d", name, "-c", statement)
 			}
 			// What the server has against its configuration, and what it has not taken yet.
 			accepted := func(t *testing.T, wanted map[string]string) {
