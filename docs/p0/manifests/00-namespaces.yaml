@@ -1,0 +1,14 @@
+# The project, the application that gets a credential, and one that does not.
+apiVersion: v1
+kind: Namespace
+metadata: {name: iso-p0}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: iso-p0-app
+  labels: {isotope.splittingatom.io/accept-credentials: "true"}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: iso-p0-other}

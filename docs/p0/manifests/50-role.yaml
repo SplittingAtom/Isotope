@@ -1,0 +1,12 @@
+# One role for one consumer. The operator generates its password into the Secret
+# "notes-web-password"; build.sh turns that into the application's Secret.
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata: {name: notes-web, namespace: iso-p0}
+spec:
+  cluster: {name: notes}
+  name: notes_web
+  login: true
+  inRoles: [notes]
+  password: {mode: generate}
+  databaseRoleReclaimPolicy: delete
