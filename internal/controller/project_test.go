@@ -2,6 +2,7 @@ package controller_test
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
@@ -342,6 +343,13 @@ func TestProjects(t *testing.T) {
 		if err := c.DeleteAllOf(t.Context(), &v1alpha1.Database{}, client.InNamespace("iso-apps")); err != nil {
 			t.Fatal(err)
 		}
+		eventually(t, "the databases to be gone", func() string {
+			var left v1alpha1.DatabaseList
+			if err := c.List(t.Context(), &left, client.InNamespace("iso-apps")); err != nil || len(left.Items) > 0 {
+				return fmt.Sprintf("%d are left, %v", len(left.Items), err)
+			}
+			return ""
+		})
 		refused(`still has 1 retained backup (before-upgrade); a project can be deleted when it has no databases and no retained backups`)
 		if err := c.DeleteAllOf(t.Context(), &v1alpha1.Backup{}, client.InNamespace("iso-apps")); err != nil {
 			t.Fatal(err)
