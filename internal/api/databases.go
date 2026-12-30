@@ -1,0 +1,336 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/splittingatom/isotope/api/v1alpha1"
+	"github.com/splittingatom/isotope/internal/identity"
+	"github.com/splittingatom/isotope/internal/project"
+)
+
+// BackupPolicy is what can be chosen about the backups every database has.
+type BackupPolicy struct {
+	RetentionDays int32 `json:"retentionDays" minimum:"1" doc:"How many days back the database can be restored to."`
+}
+
+// Exposure is about access from outside the cluster.
+type Exposure struct {
+	External         bool     `json:"external"`
+	AllowedAddresses []string `json:"allowedAddresses,omitempty" maxItems:"50" example:"[\"203.0.113.7/32\"]" doc:"Address ranges that may connect. Needed when external is on."`
+}
+
+// Postgres is what only Postgres has.
+type Postgres struct {
+	Version    string            `json:"version" example:"18" doc:"Major version. The catalog lists those on offer."`
+	Extensions []string          `json:"extensions,omitempty" doc:"Extensions to have enabled. The catalog lists those on offer."`
+	Parameters map[string]string `json:"parameters,omitempty" doc:"Settings that differ from their default."`
+}
+
+// Owner is the person who created something.
+type Owner struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// Endpoints are the addresses inside the cluster. They never change.
+type Endpoints struct {
+	Pooled   string `json:"pooled" doc:"For applications."`
+	Direct   string `json:"direct" doc:"For tools that need a session of their own."`
+	ReadOnly string `json:"readOnly,omitempty" doc:"The replicas, when there are any."`
+}
+
+// Recovery says how well a database is backed up.
+type Recovery struct {
+	EarliestPoint        *time.Time `json:"earliestPoint,omitempty"`
+	LatestPoint          *time.Time `json:"latestPoint,omitempty"`
+	LastBackupAt         *time.Time `json:"lastBackupAt,omitempty"`
+	LastArchivedPosition string     `json:"lastArchivedPosition,omitempty"`
+}
+
+// Database is one Postgres database.
+type Database struct {
+	Project            string       `json:"project"`
+	Name               string       `json:"name"`
+	Engine             string       `json:"engine" enum:"postgres"`
+	Flavor             string       `json:"flavor" enum:"standard,vector"`
+	Preset             string       `json:"preset"`
+	Storage            string       `json:"storage"`
+	StorageGrowthLimit string       `json:"storageGrowthLimit,omitempty"`
+	Shape              string       `json:"shape" enum:"single,highly-available"`
+	ReadReplicas       int32        `json:"readReplicas"`
+	State              string       `json:"state" enum:"running,stopped" doc:"The state it should be in."`
+	DeletionProtection bool         `json:"deletionProtection"`
+	Backup             BackupPolicy `json:"backup"`
+	MaintenanceWindow  *Window      `json:"maintenanceWindow,omitempty" doc:"Left out, the project's applies."`
+	Exposure           Exposure     `json:"exposure"`
+	Postgres           Postgres     `json:"postgres"`
+	CreatedBy          *Owner       `json:"createdBy,omitempty"`
+	CreatedAt          time.Time    `json:"createdAt"`
+	CanManage          bool         `json:"canManage" doc:"Whether you may change it."`
+	RunningVersion     string       `json:"runningVersion,omitempty" example:"18.6"`
+	Instances          int32        `json:"instances"`
+	ReadyInstances     int32        `json:"readyInstances"`
+	Endpoints          *Endpoints   `json:"endpoints,omitempty"`
+	Recovery           *Recovery    `json:"recovery,omitempty"`
+	Status             Status       `json:"status"`
+}
+
+// NewDatabase asks for one.
+type NewDatabase struct {
+	Name               string        `json:"name" minLength:"1" maxLength:"40" example:"notes"`
+	Flavor             string        `json:"flavor,omitempty" enum:"standard,vector" default:"standard" doc:"vector comes with the vector extension and memory settings for it."`
+	Preset             string        `json:"preset" minLength:"1" example:"small" doc:"Compute size. The presets are listed at /presets."`
+	Storage            string        `json:"storage" example:"10Gi" doc:"Storage of each instance. It can grow and never shrink."`
+	StorageGrowthLimit string        `json:"storageGrowthLimit,omitempty" example:"50Gi" doc:"Turns on automatic growth, up to this size."`
+	Shape              string        `json:"shape,omitempty" enum:"single,highly-available" default:"single"`
+	ReadReplicas       int32         `json:"readReplicas,omitempty" minimum:"0" maximum:"5"`
+	DeletionProtection *bool         `json:"deletionProtection,omitempty" doc:"Left out, it is on for highly-available and off for single."`
+	Backup             *BackupPolicy `json:"backup,omitempty" doc:"Left out, backups are kept for 7 days."`
+	MaintenanceWindow  *Window       `json:"maintenanceWindow,omitempty"`
+	Exposure           *Exposure     `json:"exposure,omitempty"`
+	Postgres           Postgres      `json:"postgres"`
+}
+
+// PostgresChange changes what it has.
+type PostgresChange struct {
+	Extensions *[]string          `json:"extensions,omitempty" doc:"Replaces the list."`
+	Parameters *map[string]string `json:"parameters,omitempty" doc:"Replaces all of them."`
+}
+
+// DatabaseChange changes what it has, and leaves the rest.
+type DatabaseChange struct {
+	Preset             *string         `json:"preset,omitempty" minLength:"1"`
+	Storage            *string         `json:"storage,omitempty" minLength:"1"`
+	StorageGrowthLimit *string         `json:"storageGrowthLimit,omitempty" doc:"An empty text turns automatic growth off."`
+	Shape              *string         `json:"shape,omitempty" enum:"single,highly-available"`
+	ReadReplicas       *int32          `json:"readReplicas,omitempty" minimum:"0" maximum:"5"`
+	State              *string         `json:"state,omitempty" enum:"running,stopped" doc:"Stops or starts it. A stopped database keeps its data, backups and endpoints."`
+	DeletionProtection *bool           `json:"deletionProtection,omitempty"`
+	Backup             *BackupPolicy   `json:"backup,omitempty"`
+	MaintenanceWindow  *Window         `json:"maintenanceWindow,omitempty"`
+	Exposure           *Exposure       `json:"exposure,omitempty"`
+	Postgres           *PostgresChange `json:"postgres,omitempty"`
+}
+
+func databaseOf(who identity.Principal, p *v1alpha1.Project, db *v1alpha1.Database) Database {
+	spec := db.Spec
+	out := Database{Project: p.Name, Name: db.Name, Engine: string(spec.Engine), Flavor: spec.Flavor, Preset: spec.Preset, Storage: spec.Storage.String(), Shape: spec.Shape,
+		ReadReplicas: spec.ReadReplicas, State: spec.State, DeletionProtection: spec.Shape == v1alpha1.ShapeHighlyAvailable, Backup: BackupPolicy{spec.Backup.RetentionDays},
+		MaintenanceWindow: windowOf(spec.MaintenanceWindow), Exposure: Exposure{spec.Exposure.External, spec.Exposure.AllowedAddresses}, CreatedAt: db.CreationTimestamp.UTC(),
+		CanManage:      who.May(identity.ManageDatabase, identity.Target{Project: p.Name, Groups: p.Spec.Groups, Database: db.Name, CreatedBy: db.Annotations[AnnotationCreatedBy]}),
+		RunningVersion: db.Status.Version, Instances: db.Status.Instances, ReadyInstances: db.Status.ReadyInstances, Status: statusOf(db, db.Status.Status)}
+	if spec.DeletionProtection != nil {
+		out.DeletionProtection = *spec.DeletionProtection
+	}
+	if spec.StorageGrowthLimit != nil {
+		out.StorageGrowthLimit = spec.StorageGrowthLimit.String()
+	}
+	if spec.Postgres != nil {
+		out.Postgres = Postgres{spec.Postgres.Version, spec.Postgres.Extensions, spec.Postgres.Parameters}
+	}
+	if id := db.Annotations[AnnotationCreatedBy]; id != "" {
+		out.CreatedBy = &Owner{id, db.Annotations[AnnotationCreatedByName]}
+	}
+	if e := db.Status.Endpoints; e != nil {
+		out.Endpoints = &Endpoints{e.Pooled, e.Direct, e.ReadOnly}
+	}
+	if r := db.Status.Recovery; r != nil {
+		out.Recovery = &Recovery{timeOf(r.EarliestPoint), timeOf(r.LatestPoint), timeOf(r.LastBackupAt), r.LastArchivedPosition}
+	}
+	return out
+}
+
+// OnDatabase names a database.
+type OnDatabase struct {
+	InProject
+	Database string `path:"database" doc:"Name of the database."`
+}
+
+func (s *server) databases(api huma.API) {
+	add(api, s, "databases", "list-all-databases", http.MethodGet, "/databases", "The databases of every project you have a role in", http.StatusOK,
+		func(ctx context.Context, _ *nothing) (*body[list[Database]], error) {
+			var projects v1alpha1.ProjectList
+			if err := s.Client.List(ctx, &projects); err != nil {
+				return nil, err
+			}
+			var all v1alpha1.DatabaseList
+			if err := s.Client.List(ctx, &all); err != nil {
+				return nil, err
+			}
+			who, byNamespace := caller(ctx), map[string]*v1alpha1.Project{}
+			for i := range projects.Items {
+				if p := &projects.Items[i]; visible(who, p) {
+					byNamespace[project.Namespace(p.Name)] = p
+				}
+			}
+			var out []Database
+			for i := range all.Items {
+				db := &all.Items[i]
+				if p := byNamespace[db.Namespace]; p != nil && mayView(who, p, db) {
+					out = append(out, databaseOf(who, p, db))
+				}
+			}
+			return listed(out), nil
+		})
+	add(api, s, "databases", "list-databases", http.MethodGet, "/projects/{project}/databases", "The databases of a project", http.StatusOK,
+		func(ctx context.Context, in *InProject) (*body[list[Database]], error) {
+			p, err := s.in(ctx, in.Project, identity.View, nil)
+			if err != nil {
+				return nil, err
+			}
+			var all v1alpha1.DatabaseList
+			if err := s.Client.List(ctx, &all, client.InNamespace(project.Namespace(p.Name))); err != nil {
+				return nil, err
+			}
+			var out []Database
+			for i := range all.Items {
+				if db := &all.Items[i]; mayView(caller(ctx), p, db) {
+					out = append(out, databaseOf(caller(ctx), p, db))
+				}
+			}
+			return listed(out), nil
+		})
+	add(api, s, "databases", "get-database", http.MethodGet, "/projects/{project}/databases/{database}", "One database", http.StatusOK,
+		func(ctx context.Context, in *OnDatabase) (*body[Database], error) {
+			db, err := s.database(ctx, in.Project, in.Database, identity.View)
+			if err != nil {
+				return nil, err
+			}
+			return s.answer(ctx, in.Project, db)
+		})
+	add(api, s, "databases", "create-database", http.MethodPost, "/projects/{project}/databases", "Create a database", http.StatusCreated,
+		func(ctx context.Context, in *struct {
+			InProject
+			Body NewDatabase
+		}) (*body[Database], error) {
+			if _, err := s.in(ctx, in.Project, identity.CreateDatabase, nil); err != nil {
+				return nil, err
+			}
+			db, err := in.Body.database(caller(ctx).Person)
+			if err != nil {
+				return nil, err
+			}
+			db.Namespace = project.Namespace(in.Project)
+			if err := s.Client.Create(ctx, db); err != nil {
+				return nil, err
+			}
+			return s.answer(ctx, in.Project, db)
+		})
+	add(api, s, "databases", "update-database", http.MethodPatch, "/projects/{project}/databases/{database}", "Change, stop or start a database", http.StatusOK,
+		func(ctx context.Context, in *struct {
+			OnDatabase
+			Body DatabaseChange
+		}) (*body[Database], error) {
+			db, err := s.database(ctx, in.Project, in.Database, identity.ManageDatabase)
+			if err != nil {
+				return nil, err
+			}
+			before := db.DeepCopy()
+			if err := in.Body.apply(&db.Spec); err != nil {
+				return nil, err
+			}
+			if err := s.change(ctx, db, before); err != nil {
+				return nil, err
+			}
+			return s.answer(ctx, in.Project, db)
+		})
+	add(api, s, "databases", "delete-database", http.MethodDelete, "/projects/{project}/databases/{database}", "Delete a database", http.StatusNoContent,
+		func(ctx context.Context, in *OnDatabase) (*nothing, error) {
+			db, err := s.database(ctx, in.Project, in.Database, identity.ManageDatabase)
+			if err != nil {
+				return nil, err
+			}
+			return nil, s.Client.Delete(ctx, db, client.Preconditions{UID: &db.UID})
+		})
+}
+
+func mayView(who identity.Principal, p *v1alpha1.Project, db *v1alpha1.Database) bool {
+	return who.May(identity.View, identity.Target{Project: p.Name, Groups: p.Spec.Groups, Database: db.Name})
+}
+
+func (s *server) answer(ctx context.Context, in string, db *v1alpha1.Database) (*body[Database], error) {
+	var p v1alpha1.Project
+	if err := s.Client.Get(ctx, client.ObjectKey{Name: in}, &p); err != nil {
+		return nil, err
+	}
+	return &body[Database]{databaseOf(caller(ctx), &p, db)}, nil
+}
+
+func (n NewDatabase) database(by identity.Person) (*v1alpha1.Database, error) {
+	storage, err := amount("storage", n.Storage)
+	if err != nil {
+		return nil, err
+	}
+	if storage == nil {
+		return nil, badField("storage", "storage is needed; give an amount such as 10Gi")
+	}
+	limit, err := amount("storageGrowthLimit", n.StorageGrowthLimit)
+	if err != nil {
+		return nil, err
+	}
+	db := &v1alpha1.Database{
+		ObjectMeta: metav1.ObjectMeta{Name: n.Name, Annotations: map[string]string{AnnotationCreatedBy: by.ID, AnnotationCreatedByName: by.Name}},
+		Spec: v1alpha1.DatabaseSpec{Engine: v1alpha1.EnginePostgres, Flavor: n.Flavor, Preset: n.Preset, Storage: *storage, StorageGrowthLimit: limit, Shape: n.Shape, ReadReplicas: n.ReadReplicas,
+			State: v1alpha1.StateRunning, DeletionProtection: n.DeletionProtection, Backup: v1alpha1.BackupPolicy{RetentionDays: defaultRetentionDays}, MaintenanceWindow: n.MaintenanceWindow.spec(),
+			Postgres: &v1alpha1.PostgresSpec{Version: n.Postgres.Version, Extensions: n.Postgres.Extensions, Parameters: n.Postgres.Parameters}},
+	}
+	if n.Backup != nil {
+		db.Spec.Backup.RetentionDays = n.Backup.RetentionDays
+	}
+	if n.Exposure != nil {
+		db.Spec.Exposure = v1alpha1.Exposure{External: n.Exposure.External, AllowedAddresses: n.Exposure.AllowedAddresses}
+	}
+	return db, nil
+}
+
+const defaultRetentionDays = 7
+
+func set[T any](to *T, value *T) {
+	if value != nil {
+		*to = *value
+	}
+}
+
+func (c DatabaseChange) apply(spec *v1alpha1.DatabaseSpec) error {
+	set(&spec.Preset, c.Preset)
+	set(&spec.Shape, c.Shape)
+	set(&spec.ReadReplicas, c.ReadReplicas)
+	set(&spec.State, c.State)
+	if c.Storage != nil {
+		storage, err := amount("storage", *c.Storage)
+		if err != nil {
+			return err
+		}
+		set(&spec.Storage, storage)
+	}
+	if c.StorageGrowthLimit != nil {
+		limit, err := amount("storageGrowthLimit", *c.StorageGrowthLimit)
+		if err != nil {
+			return err
+		}
+		spec.StorageGrowthLimit = limit
+	}
+	if c.DeletionProtection != nil {
+		spec.DeletionProtection = c.DeletionProtection
+	}
+	if c.Backup != nil {
+		spec.Backup.RetentionDays = c.Backup.RetentionDays
+	}
+	if c.MaintenanceWindow != nil {
+		spec.MaintenanceWindow = c.MaintenanceWindow.spec()
+	}
+	if c.Exposure != nil {
+		spec.Exposure = v1alpha1.Exposure{External: c.Exposure.External, AllowedAddresses: c.Exposure.AllowedAddresses}
+	}
+	if c.Postgres != nil && spec.Postgres != nil {
+		set(&spec.Postgres.Extensions, c.Postgres.Extensions)
+		set(&spec.Postgres.Parameters, c.Postgres.Parameters)
+	}
+	return nil
+}

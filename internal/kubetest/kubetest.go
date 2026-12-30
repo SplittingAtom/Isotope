@@ -99,15 +99,28 @@ func start(t *testing.T, webhooks envtest.WebhookInstallOptions) *Cluster {
 	return &Cluster{Client: c, Webhooks: environment.WebhookInstallOptions, environment: environment}
 }
 
-// AsController returns access for a user with the permissions in config/rbac and no others.
+// AsController returns access with the controller's permissions in config/rbac and no others.
 func (c *Cluster) AsController(t *testing.T) *rest.Config {
 	t.Helper()
-	const user = "isotope-controller"
-	manifest, err := os.ReadFile(path("config/rbac/role.yaml"))
+	return c.as(t, "isotope-controller", "config/rbac/role.yaml")
+}
+
+// AsAPI returns access with the API server's permissions and no others.
+func (c *Cluster) AsAPI(t *testing.T) *rest.Config {
+	t.Helper()
+	return c.as(t, "isotope-api", "config/rbac/api.yaml")
+}
+
+func (c *Cluster) as(t *testing.T, user, roles string) *rest.Config {
+	t.Helper()
+	manifest, err := os.ReadFile(path(roles))
 	if err != nil {
 		t.Fatal(err)
 	}
-	objects := []client.Object{&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "isotope-system"}}}
+	if err := c.Client.Create(t.Context(), &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "isotope-system"}}); client.IgnoreAlreadyExists(err) != nil {
+		t.Fatal(err)
+	}
+	var objects []client.Object
 	subjects := []rbacv1.Subject{{Kind: "User", Name: user, APIGroup: rbacv1.GroupName}}
 	for _, document := range strings.Split(string(manifest), "\n---\n") {
 		var kind metav1.TypeMeta

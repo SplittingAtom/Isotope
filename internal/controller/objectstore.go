@@ -72,7 +72,7 @@ type storeReconciler struct {
 func (r *storeReconciler) setup(manager ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(manager).
 		// Not its own reports.
-		For(&v1alpha1.ObjectStore{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		For(&v1alpha1.ObjectStore{}, builder.WithPredicates(predicate.Or(predicate.GenerationChangedPredicate{}, predicate.AnnotationChangedPredicate{}))).
 		Complete(r)
 }
 

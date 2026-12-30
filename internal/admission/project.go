@@ -9,13 +9,14 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/splittingatom/isotope/api/v1alpha1"
+	"github.com/splittingatom/isotope/internal/invalid"
 	"github.com/splittingatom/isotope/internal/project"
 )
 
 func (c *Check) project(ctx context.Context, before, p *v1alpha1.Project) error {
 	for name, limit := range map[string]*resource.Quantity{"cpu": p.Spec.Quota.CPU, "memory": p.Spec.Quota.Memory, "storage": p.Spec.Quota.Storage} {
 		if limit != nil && limit.Sign() < 0 {
-			return fmt.Errorf("the quota for %s is %s; it cannot be less than 0", name, limit.String())
+			return invalid.At("spec.quota."+name, "the quota for %s is %s; it cannot be less than 0", name, limit.String())
 		}
 	}
 	store := p.Spec.ObjectStore
@@ -28,7 +29,7 @@ func (c *Check) project(ctx context.Context, before, p *v1alpha1.Project) error 
 			return err
 		}
 		if remaining != "" {
-			return fmt.Errorf("the project's object store cannot change from %q while it has %s, because their backups are there", before.Spec.ObjectStore, remaining)
+			return invalid.At("spec.objectStore", "the project's object store cannot change from %q while it has %s, because their backups are there", before.Spec.ObjectStore, remaining)
 		}
 	}
 	if store == "" {
@@ -36,7 +37,7 @@ func (c *Check) project(ctx context.Context, before, p *v1alpha1.Project) error 
 	}
 	err := c.Reader.Get(ctx, client.ObjectKey{Name: store}, &v1alpha1.ObjectStore{})
 	if apierrors.IsNotFound(err) {
-		return fmt.Errorf("there is no object store %q; register it first", store)
+		return invalid.At("spec.objectStore", "there is no object store %q; register it first", store)
 	}
 	return err
 }
@@ -48,7 +49,7 @@ func (c *Check) deleteProject(ctx context.Context, p *v1alpha1.Project) error {
 		return fmt.Errorf("project %q was not deleted, because what it still has could not be checked: %w", p.Name, err)
 	}
 	if remaining != "" {
-		return fmt.Errorf("project %q still has %s; a project can be deleted when it has no databases and no retained backups", p.Name, remaining)
+		return invalid.At("metadata.name", "project %q still has %s; a project can be deleted when it has no databases and no retained backups", p.Name, remaining)
 	}
 	return nil
 }

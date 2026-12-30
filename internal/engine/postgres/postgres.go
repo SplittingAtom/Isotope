@@ -4,7 +4,6 @@ package postgres
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -25,6 +24,7 @@ import (
 	"github.com/splittingatom/isotope/api/v1alpha1"
 	"github.com/splittingatom/isotope/internal/apply"
 	"github.com/splittingatom/isotope/internal/engine"
+	"github.com/splittingatom/isotope/internal/invalid"
 )
 
 const (
@@ -69,7 +69,7 @@ func failed(reason, format string, args ...any) engine.Observed {
 // Validate checks a database against the catalog and the parameter policy.
 func (postgres) Validate(ctx context.Context, reader client.Reader, before, after *v1alpha1.Database) error {
 	if reserved(after.Name) {
-		return errors.New(reservedMessage(after.Name))
+		return invalid.At("metadata.name", "%s", reservedMessage(after.Name))
 	}
 	var catalog v1alpha1.PostgresCatalog
 	if err := reader.Get(ctx, client.ObjectKey{Name: catalogName}, &catalog); client.IgnoreNotFound(err) != nil {
@@ -77,7 +77,7 @@ func (postgres) Validate(ctx context.Context, reader client.Reader, before, afte
 	}
 	major := after.Spec.Postgres.Version
 	if before != nil && before.Spec.Postgres.Version != major {
-		return fmt.Errorf("this database runs Postgres %s; a change to %s is a major upgrade, which is not made by changing the version", before.Spec.Postgres.Version, major)
+		return invalid.At("spec.postgres.version", "this database runs Postgres %s; a change to %s is a major upgrade, which is not made by changing the version", before.Spec.Postgres.Version, major)
 	}
 	had := func(string) bool { return false }
 	var parameters map[string]string
@@ -87,11 +87,11 @@ func (postgres) Validate(ctx context.Context, reader client.Reader, before, afte
 	}
 	published, message := find(&catalog, major)
 	if message != "" && before == nil {
-		return errors.New(message)
+		return invalid.At("spec.postgres.version", "%s", message)
 	}
 	for _, name := range extensions(after) {
 		if _, message := offered(published, name); message != "" && !had(name) {
-			return errors.New(message)
+			return invalid.At("spec.postgres.extensions", "%s", message)
 		}
 	}
 	var policy v1alpha1.ParameterPolicy
@@ -103,7 +103,7 @@ func (postgres) Validate(ctx context.Context, reader client.Reader, before, afte
 			continue
 		}
 		if !slices.ContainsFunc(policy.Spec.Parameters, func(r v1alpha1.ParameterRule) bool { return r.Name == name }) {
-			return fmt.Errorf("the parameter %q cannot be set; the parameter policy lists those that can", name)
+			return invalid.At("spec.postgres.parameters", "the parameter %q cannot be set; the parameter policy lists those that can", name)
 		}
 	}
 	return nil

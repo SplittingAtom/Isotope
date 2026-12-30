@@ -3,7 +3,7 @@ package objectstore
 import (
 	"context"
 	"errors"
-	"fmt"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -21,6 +21,11 @@ const (
 	SecretRegion = "REGION"
 )
 
+// TestError is a store that did not work with what was given. It says why, without the keys.
+type TestError struct{ cause error }
+
+func (e *TestError) Error() string { return "the object store was not saved: " + e.cause.Error() }
+
 // SecretName is the Secret, in Isotope's own namespace, with the keys of a store.
 func SecretName(store string) string { return "object-store-" + store }
 
@@ -28,10 +33,10 @@ func SecretName(store string) string { return "object-store-" + store }
 // both. namespace is Isotope's own. Nobody makes the Secret by hand (R-BKP-3).
 func Register(ctx context.Context, c client.Client, open Opener, namespace, name string, spec v1alpha1.ObjectStoreSpec, keys Keys) (*v1alpha1.ObjectStore, error) {
 	if keys.AccessKeyID == "" || keys.SecretAccessKey == "" {
-		return nil, errors.New("an object store needs an access key id and a secret access key")
+		return nil, &TestError{errors.New("it needs an access key id and a secret access key")}
 	}
 	if err := Test(ctx, open(spec, keys), spec); err != nil {
-		return nil, fmt.Errorf("the object store was not registered: %w", err)
+		return nil, &TestError{err}
 	}
 	spec.CredentialsSecret = SecretName(name)
 	store := &v1alpha1.ObjectStore{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: spec}
@@ -42,6 +47,22 @@ func Register(ctx context.Context, c client.Client, open Opener, namespace, name
 		return nil, errors.Join(err, c.Delete(context.WithoutCancel(ctx), store))
 	}
 	return store, nil
+}
+
+// keysChanged says when the keys last changed, which has the controller use the new ones at once.
+const keysChanged = "isotope.splittingatom.io/keys-changed"
+
+// ReplaceKeys tests new keys, and only if they work uses them from now on.
+func ReplaceKeys(ctx context.Context, c client.Client, open Opener, namespace string, store *v1alpha1.ObjectStore, keys Keys) error {
+	if err := Test(ctx, open(store.Spec, keys), store.Spec); err != nil {
+		return &TestError{err}
+	}
+	if err := SetKeys(ctx, c, namespace, store, keys); err != nil {
+		return err
+	}
+	before := store.DeepCopy()
+	metav1.SetMetaDataAnnotation(&store.ObjectMeta, keysChanged, time.Now().UTC().Format(time.RFC3339Nano))
+	return c.Patch(ctx, store, client.MergeFrom(before))
 }
 
 // SetKeys writes the Secret of a store, which goes when the store does.

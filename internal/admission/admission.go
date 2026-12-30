@@ -6,7 +6,6 @@ package admission
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -19,6 +18,7 @@ import (
 
 	"github.com/splittingatom/isotope/api/v1alpha1"
 	"github.com/splittingatom/isotope/internal/engine"
+	"github.com/splittingatom/isotope/internal/invalid"
 	"github.com/splittingatom/isotope/internal/project"
 )
 
@@ -74,21 +74,21 @@ func (v validator[T]) ValidateCreate(ctx context.Context, object T) (admission.W
 		return nil, nil
 	}
 	var none T
-	return nil, v.write(ctx, none, object)
+	return nil, invalid.ToKubernetes(v.write(ctx, none, object))
 }
 
 func (v validator[T]) ValidateUpdate(ctx context.Context, before, after T) (admission.Warnings, error) {
 	if v.write == nil {
 		return nil, nil
 	}
-	return nil, v.write(ctx, before, after)
+	return nil, invalid.ToKubernetes(v.write(ctx, before, after))
 }
 
 func (v validator[T]) ValidateDelete(ctx context.Context, object T) (admission.Warnings, error) {
 	if v.remove == nil {
 		return nil, nil
 	}
-	return nil, v.remove(ctx, object)
+	return nil, invalid.ToKubernetes(v.remove(ctx, object))
 }
 
 // projectOf finds the project whose namespace an object is in.
@@ -110,11 +110,11 @@ func (c *Check) projectOf(ctx context.Context, object client.Object) (*v1alpha1.
 			break
 		}
 		if !p.DeletionTimestamp.IsZero() {
-			return nil, fmt.Errorf("project %q is being deleted", p.Name)
+			return nil, invalid.At("metadata.namespace", "project %q is being deleted", p.Name)
 		}
 		return p, nil
 	}
-	return nil, fmt.Errorf("the namespace %q does not belong to a project; use the namespace that a project's status names", object.GetNamespace())
+	return nil, invalid.At("metadata.namespace", "the namespace %q does not belong to a project; use the namespace that a project's status names", object.GetNamespace())
 }
 
 func (c *Check) database(ctx context.Context, before, db *v1alpha1.Database) error {
@@ -124,16 +124,16 @@ func (c *Check) database(ctx context.Context, before, db *v1alpha1.Database) err
 		return nil
 	}
 	if db.Spec.Storage.Sign() <= 0 {
-		return errors.New("storage must be more than nothing, such as 10Gi")
+		return invalid.At("spec.storage", "storage must be more than nothing, such as 10Gi")
 	}
 	if before != nil && db.Spec.Storage.Cmp(before.Spec.Storage) < 0 {
-		return fmt.Errorf("storage cannot shrink: it is %s, and %s was requested", before.Spec.Storage.String(), db.Spec.Storage.String())
+		return invalid.At("spec.storage", "storage cannot shrink: it is %s, and %s was requested", before.Spec.Storage.String(), db.Spec.Storage.String())
 	}
 	if limit := db.Spec.StorageGrowthLimit; limit != nil && limit.Cmp(db.Spec.Storage) < 0 {
-		return fmt.Errorf("storageGrowthLimit is %s, which is less than the storage of %s", limit.String(), db.Spec.Storage.String())
+		return invalid.At("spec.storageGrowthLimit", "storageGrowthLimit is %s, which is less than the storage of %s", limit.String(), db.Spec.Storage.String())
 	}
 	if days := db.Spec.Backup.RetentionDays; days > c.MaxRetentionDays && (before == nil || days > before.Spec.Backup.RetentionDays) {
-		return fmt.Errorf("backups can be kept for at most %d days here, and %d were requested", c.MaxRetentionDays, days)
+		return invalid.At("spec.backup.retentionDays", "backups can be kept for at most %d days here, and %d were requested", c.MaxRetentionDays, days)
 	}
 	p, err := c.projectOf(ctx, db)
 	if err != nil {
@@ -157,12 +157,12 @@ func (c *Check) database(ctx context.Context, before, db *v1alpha1.Database) err
 // storeWorks refuses a database that could not be backed up (R-BKP-3).
 func (c *Check) storeWorks(ctx context.Context, p *v1alpha1.Project) error {
 	if p.Spec.ObjectStore == "" {
-		return fmt.Errorf("project %q has no object store for backups, and every database is backed up; a platform administrator can give it one", p.Name)
+		return invalid.At("metadata.namespace", "project %q has no object store for backups, and every database is backed up; a platform administrator can give it one", p.Name)
 	}
 	var store v1alpha1.ObjectStore
 	err := c.Reader.Get(ctx, client.ObjectKey{Name: p.Spec.ObjectStore}, &store)
 	if apierrors.IsNotFound(err) || err == nil && store.Status.Phase != v1alpha1.PhaseReady {
-		return fmt.Errorf("the object store %q of project %q is not working, and every database is backed up; a platform administrator can check it", p.Spec.ObjectStore, p.Name)
+		return invalid.At("metadata.namespace", "the object store %q of project %q is not working, and every database is backed up; a platform administrator can check it", p.Spec.ObjectStore, p.Name)
 	}
 	return err
 }
@@ -183,7 +183,7 @@ func (c *Check) withinQuota(ctx context.Context, p *v1alpha1.Project, before, db
 		for i, p := range presets.Items {
 			names[i] = p.Name
 		}
-		return fmt.Errorf("there is no compute preset %q; the presets are: %s", db.Spec.Preset, strings.Join(names, ", "))
+		return invalid.At("spec.preset", "there is no compute preset %q; the presets are: %s", db.Spec.Preset, strings.Join(names, ", "))
 	}
 	if err != nil {
 		return err
@@ -199,7 +199,7 @@ func (c *Check) withinQuota(ctx context.Context, p *v1alpha1.Project, before, db
 		return err
 	}
 	if over := project.Exceeds(project.Effective(p.Spec.Quota, c.DefaultQuota), others, was, after); over != "" {
-		return fmt.Errorf("project %q does not have enough quota left: %s", p.Name, over)
+		return invalid.At("spec", "project %q does not have enough quota left: %s", p.Name, over)
 	}
 	return nil
 }
@@ -213,7 +213,7 @@ func (c *Check) databaseExists(ctx context.Context, object client.Object, name s
 	var db v1alpha1.Database
 	err = c.Reader.Get(ctx, client.ObjectKey{Namespace: object.GetNamespace(), Name: name}, &db)
 	if apierrors.IsNotFound(err) || err == nil && !db.DeletionTimestamp.IsZero() {
-		return fmt.Errorf("project %q has no database %q", p.Name, name)
+		return invalid.At("spec.database", "project %q has no database %q", p.Name, name)
 	}
 	return err
 }
@@ -227,7 +227,7 @@ func (c *Check) restore(ctx context.Context, _, r *v1alpha1.Restore) error {
 	}
 	err = c.Reader.Get(ctx, client.ObjectKey{Namespace: r.Namespace, Name: r.Spec.Target.Name}, &v1alpha1.Database{})
 	if err == nil {
-		return fmt.Errorf("project %q already has a database %q; a restore makes a new one, so give another name", p.Name, r.Spec.Target.Name)
+		return invalid.At("spec.target.name", "project %q already has a database %q; a restore makes a new one, so give another name", p.Name, r.Spec.Target.Name)
 	}
 	return client.IgnoreNotFound(err)
 }
@@ -239,10 +239,10 @@ func (c *Check) preset(_ context.Context, before, p *v1alpha1.ComputePreset) err
 	s := p.Spec
 	if s.CPU.Sign() <= 0 || s.Memory.Sign() <= 0 || s.Postgres.SharedBuffers.Sign() <= 0 || s.Postgres.EffectiveCacheSize.Sign() <= 0 ||
 		s.Postgres.WorkMem.Sign() <= 0 || s.Postgres.MaintenanceWorkMem.Sign() <= 0 {
-		return errors.New("every amount of a compute preset must be more than nothing")
+		return invalid.At("spec", "every amount of a compute preset must be more than nothing")
 	}
 	if s.Postgres.SharedBuffers.Cmp(s.Memory) >= 0 {
-		return fmt.Errorf("sharedBuffers is %s, which has to be less than the memory of %s", s.Postgres.SharedBuffers.String(), s.Memory.String())
+		return invalid.At("spec.postgres.sharedBuffers", "sharedBuffers is %s, which has to be less than the memory of %s", s.Postgres.SharedBuffers.String(), s.Memory.String())
 	}
 	return nil
 }
@@ -254,7 +254,7 @@ func (c *Check) deletePreset(ctx context.Context, p *v1alpha1.ComputePreset) err
 	}
 	for _, db := range databases.Items {
 		if db.Spec.Preset == p.Name {
-			return fmt.Errorf("the compute preset %q is in use, by database %q in %q among others; give those another preset first", p.Name, db.Name, db.Namespace)
+			return invalid.At("metadata.name", "the compute preset %q is in use, by database %q in %q among others; give those another preset first", p.Name, db.Name, db.Namespace)
 		}
 	}
 	return nil
@@ -269,7 +269,7 @@ func (c *Check) store(ctx context.Context, before, s *v1alpha1.ObjectStore) erro
 	if err != nil || user == "" {
 		return err
 	}
-	return fmt.Errorf("the bucket and prefix of the object store %q cannot change while project %q uses it, because its backups are there; register another object store instead", s.Name, user)
+	return invalid.At("spec.bucket", "the bucket and prefix of the object store %q cannot change while project %q uses it, because its backups are there; register another object store instead", s.Name, user)
 }
 
 func (c *Check) deleteStore(ctx context.Context, s *v1alpha1.ObjectStore) error {
@@ -277,7 +277,7 @@ func (c *Check) deleteStore(ctx context.Context, s *v1alpha1.ObjectStore) error 
 	if err != nil || user == "" {
 		return err
 	}
-	return fmt.Errorf("the object store %q is in use by project %q; give the project another one first", s.Name, user)
+	return invalid.At("metadata.name", "the object store %q is in use by project %q; give the project another one first", s.Name, user)
 }
 
 // userOf names a project that uses the store, or nothing.

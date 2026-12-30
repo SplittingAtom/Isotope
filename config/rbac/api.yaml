@@ -1,0 +1,43 @@
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: isotope-api
+rules:
+- apiGroups:
+  - isotope.splittingatom.io
+  resources:
+  - backups
+  - computepresets
+  - databases
+  - objectstores
+  - postgrescatalogs
+  - projects
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+- apiGroups:
+  - isotope.splittingatom.io
+  resources:
+  - objectstores/finalizers
+  verbs:
+  - update
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: isotope-api
+  namespace: isotope-system
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - create
+  - get
+  - update

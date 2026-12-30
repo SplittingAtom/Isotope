@@ -29,6 +29,20 @@ var _ identity.TokenStore = (*Store)(nil)
 
 // Open connects and brings the schema up to date.
 func Open(ctx context.Context, connection string) (*Store, error) {
+	store, err := New(ctx, connection)
+	if err != nil {
+		return nil, err
+	}
+	if err := store.Migrate(ctx); err != nil {
+		store.Close()
+		return nil, err
+	}
+	return store, nil
+}
+
+// New returns a store that connects when it is used. Until Migrate has succeeded once, on any
+// replica, what is asked of it fails.
+func New(ctx context.Context, connection string) (*Store, error) {
 	config, err := pgxpool.ParseConfig(connection)
 	if err != nil {
 		// The cause may quote the connection string, which holds a password.
@@ -38,11 +52,15 @@ func Open(ctx context.Context, connection string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := migrate(ctx, pool); err != nil {
-		pool.Close()
-		return nil, fmt.Errorf("migrating the history database: %w", err)
-	}
 	return &Store{pool}, nil
+}
+
+// Migrate brings the schema up to date.
+func (s *Store) Migrate(ctx context.Context) error {
+	if err := migrate(ctx, s.pool); err != nil {
+		return fmt.Errorf("migrating the history database: %w", err)
+	}
+	return nil
 }
 
 // Close ends the connections.
