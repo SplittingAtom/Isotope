@@ -62,10 +62,25 @@ spec:
                         description: CatalogExtension is an extension databases may
                           enable.
                         properties:
+                          environment:
+                            additionalProperties:
+                              type: string
+                            description: Environment variables that it needs. ${image_root}
+                              stands for where the image is.
+                            maxProperties: 20
+                            type: object
                           image:
                             description: Image that carries the extension. Left out,
                               it is built into Postgres.
                             type: string
+                          libraryPaths:
+                            description: LibraryPaths are folders in the image with
+                              system libraries that it needs.
+                            items:
+                              type: string
+                            maxItems: 20
+                            type: array
+                            x-kubernetes-list-type: set
                           name:
                             description: Name as CREATE EXTENSION takes it.
                             maxLength: 63
@@ -75,6 +90,20 @@ spec:
                             description: PreloadLibrary the server loads at start,
                               if the extension needs one.
                             type: string
+                          requires:
+                            description: Requires lists extensions that have to be
+                              enabled with it.
+                            items:
+                              type: string
+                            maxItems: 20
+                            type: array
+                            x-kubernetes-list-type: set
+                          settings:
+                            additionalProperties:
+                              type: string
+                            description: Settings of Postgres that it needs to work.
+                            maxProperties: 20
+                            type: object
                         required:
                         - name
                         type: object

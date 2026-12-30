@@ -253,6 +253,7 @@ func TestIsotope(t *testing.T) {
 		t.Run("databases", func(t *testing.T) { t.Parallel(); databases(t, c) })
 		t.Run("endpoints", func(t *testing.T) { t.Parallel(); endpoints(t, c) })
 		t.Run("backups", func(t *testing.T) { t.Parallel(); backups(t, c) })
+		t.Run("extensions", func(t *testing.T) { t.Parallel(); extensions(t, c) })
 	})
 }
 

@@ -67,6 +67,24 @@ type CatalogExtension struct {
 	// PreloadLibrary the server loads at start, if the extension needs one.
 	// +optional
 	PreloadLibrary string `json:"preloadLibrary,omitempty"`
+	// Requires lists extensions that have to be enabled with it.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=20
+	// +optional
+	Requires []string `json:"requires,omitempty"`
+	// Settings of Postgres that it needs to work.
+	// +kubebuilder:validation:MaxProperties=20
+	// +optional
+	Settings map[string]string `json:"settings,omitempty"`
+	// LibraryPaths are folders in the image with system libraries that it needs.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=20
+	// +optional
+	LibraryPaths []string `json:"libraryPaths,omitempty"`
+	// Environment variables that it needs. ${image_root} stands for where the image is.
+	// +kubebuilder:validation:MaxProperties=20
+	// +optional
+	Environment map[string]string `json:"environment,omitempty"`
 }
 
 // PostgresCatalogStatus is the observed state of a PostgresCatalog.

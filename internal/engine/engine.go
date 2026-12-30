@@ -22,6 +22,8 @@ import (
 type Observed struct {
 	Phase           v1alpha1.Phase
 	Reason, Message string
+	// Lasting is set with a Failed phase that waiting does not change.
+	Lasting bool
 	// Version running, such as "18.4".
 	Version string
 	// Instances that should run, and that are ready.
@@ -65,6 +67,9 @@ type Engine interface {
 	// published. before is nil for a new database. What a database has already is not refused,
 	// even if it is no longer on offer.
 	Validate(ctx context.Context, reader client.Reader, before, after *v1alpha1.Database) error
+	// Restarts says why a change that Validate accepts restarts the database, a reason each, or
+	// nothing when it does not. A stopped database does not restart.
+	Restarts(ctx context.Context, reader client.Reader, before, after *v1alpha1.Database) ([]string, error)
 	// Reconcile makes the database what its spec says, as far as is possible now, and says how
 	// far that is. Something wrong that a person has to put right is a Failed phase and not an
 	// error.

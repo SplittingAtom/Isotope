@@ -166,7 +166,7 @@ func (r operations) follow(ctx context.Context, db *v1alpha1.Database, seen *eng
 			finish(s, v1alpha1.OperationSucceeded, seen.Message)
 		case looksRight:
 			step(s, "Checking", "The change is made, and is being checked.")
-		case failing && failingFor >= failsAfter:
+		case failing && (seen.Lasting || failingFor >= failsAfter):
 			finish(s, v1alpha1.OperationFailed, seen.Message)
 		default:
 			step(s, seen.Reason, seen.Message)

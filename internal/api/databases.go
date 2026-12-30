@@ -78,7 +78,7 @@ type Database struct {
 	CreatedBy          *Owner            `json:"createdBy,omitempty"`
 	CreatedAt          time.Time         `json:"createdAt"`
 	CanManage          bool              `json:"canManage" doc:"Whether you may change it."`
-	RunningVersion     string            `json:"runningVersion,omitempty" example:"18.6"`
+	RunningVersion     string            `json:"runningVersion,omitempty" example:"18.7"`
 	Instances          int32             `json:"instances"`
 	ReadyInstances     int32             `json:"readyInstances"`
 	Endpoints          *Endpoints        `json:"endpoints,omitempty"`
@@ -122,6 +122,17 @@ type DatabaseChange struct {
 	MaintenanceWindow  *Window         `json:"maintenanceWindow,omitempty"`
 	Exposure           *Exposure       `json:"exposure,omitempty"`
 	Postgres           *PostgresChange `json:"postgres,omitempty"`
+}
+
+// previewChange is the one request with a body that changes nothing, and so is not audited.
+const previewChange = "preview-database-change"
+
+// Preview says what a change would do.
+type Preview struct {
+	Operation string   `json:"operation,omitempty" doc:"The type of operation it would be. Left out when nothing would change."`
+	Changes   string   `json:"changes" doc:"What would change."`
+	Restarts  bool     `json:"restarts" doc:"Whether the database restarts. With replicas, one takes over and connections are interrupted for seconds."`
+	Because   []string `json:"because" nullable:"false" doc:"Why it restarts."`
 }
 
 func databaseOf(who identity.Principal, p *v1alpha1.Project, db *v1alpha1.Database) Database {
@@ -260,6 +271,37 @@ func (s *server) databases(api huma.API) {
 				return nil, err
 			}
 			return s.answer(ctx, in.Project, db)
+		})
+	add(api, s, "databases", previewChange, http.MethodPost, "/projects/{project}/databases/{database}/preview", "What a change would do, and whether it restarts the database, without making it", http.StatusOK,
+		func(ctx context.Context, in *struct {
+			OnDatabase
+			Body DatabaseChange
+		}) (*body[Preview], error) {
+			db, err := s.database(ctx, in.Project, in.Database, identity.ManageDatabase)
+			if err != nil {
+				return nil, err
+			}
+			before := db.DeepCopy()
+			if err := in.Body.apply(&db.Spec); err != nil {
+				return nil, err
+			}
+			wanted := db.DeepCopy()
+			// The same checks as for the change itself.
+			if err := s.Client.Patch(ctx, db, client.MergeFrom(before), client.DryRunAll); err != nil {
+				return nil, err
+			}
+			e, err := s.Engines.For(before)
+			if err != nil {
+				return nil, err
+			}
+			because, err := e.Restarts(ctx, s.Client, before, wanted)
+			if err != nil {
+				return nil, err
+			}
+			if because == nil {
+				because = []string{}
+			}
+			return &body[Preview]{Preview{string(operation.TypeOf(&before.Spec, &wanted.Spec)), differences(&before.Spec, &wanted.Spec), len(because) > 0, because}}, nil
 		})
 	add(api, s, "databases", "delete-database", http.MethodDelete, "/projects/{project}/databases/{database}", "Delete a database. The answer has the operation, to follow it", http.StatusAccepted,
 		func(ctx context.Context, in *OnDatabase) (*body[OperationSummary], error) {

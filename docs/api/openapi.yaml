@@ -72,7 +72,7 @@ components:
           $ref: "#/components/schemas/Status"
         version:
           examples:
-            - "18.6"
+            - "18.7"
           type: string
       required:
         - project
@@ -105,9 +105,21 @@ components:
     CatalogExtension:
       additionalProperties: false
       properties:
+        environment:
+          additionalProperties:
+            type: string
+          description: Environment variables that it needs. ${image_root} stands for where the image is.
+          type: object
         image:
           description: Image that carries it. Left out, it is built into Postgres.
           type: string
+        libraryPaths:
+          description: Folders in the image with system libraries that it needs.
+          items:
+            type: string
+          type:
+            - array
+            - "null"
         name:
           maxLength: 63
           minLength: 1
@@ -115,6 +127,18 @@ components:
         preloadLibrary:
           description: Library the server loads at start, when it needs one.
           type: string
+        requires:
+          description: Extensions that have to be enabled with it.
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+        settings:
+          additionalProperties:
+            type: string
+          description: Settings of Postgres that it needs.
+          type: object
       required:
         - name
       type: object
@@ -137,7 +161,7 @@ components:
           type: string
         version:
           examples:
-            - "18.6"
+            - "18.7"
           type: string
       required:
         - major
@@ -199,7 +223,7 @@ components:
           $ref: "#/components/schemas/Recovery"
         runningVersion:
           examples:
-            - "18.6"
+            - "18.7"
           type: string
         shape:
           enum:
@@ -902,6 +926,28 @@ components:
         - cpu
         - memory
         - postgres
+      type: object
+    Preview:
+      additionalProperties: false
+      properties:
+        because:
+          description: Why it restarts.
+          items:
+            type: string
+          type: array
+        changes:
+          description: What would change.
+          type: string
+        operation:
+          description: The type of operation it would be. Left out when nothing would change.
+          type: string
+        restarts:
+          description: Whether the database restarts. With replicas, one takes over and connections are interrupted for seconds.
+          type: boolean
+      required:
+        - changes
+        - restarts
+        - because
       type: object
     Project:
       additionalProperties: false
@@ -2834,6 +2880,82 @@ paths:
                 $ref: "#/components/schemas/Error"
           description: Service Unavailable
       summary: Change, stop or start a database
+      tags:
+        - databases
+  /api/v1/projects/{project}/databases/{database}/preview:
+    post:
+      operationId: preview-database-change
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+        - description: Name of the database.
+          in: path
+          name: database
+          required: true
+          schema:
+            description: Name of the database.
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DatabaseChange"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Preview"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: What a change would do, and whether it restarts the database, without making it
       tags:
         - databases
   /api/v1/projects/{project}/operations:

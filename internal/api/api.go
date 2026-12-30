@@ -21,6 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/splittingatom/isotope/api/v1alpha1"
+	"github.com/splittingatom/isotope/internal/engine"
 	"github.com/splittingatom/isotope/internal/history"
 	"github.com/splittingatom/isotope/internal/identity"
 	"github.com/splittingatom/isotope/internal/objectstore"
@@ -50,6 +51,8 @@ const (
 type Options struct {
 	// Client reads and writes without a cache, so that what was just changed is seen.
 	Client client.Client
+	// Engines say what a change does to a database.
+	Engines engine.Set
 	// Namespace of the control plane.
 	Namespace     string
 	Authenticator *identity.Authenticator
@@ -127,7 +130,7 @@ func describe(mux *http.ServeMux, options Options) huma.API {
 // add registers one operation. tag groups it in the description.
 func add[I, O any](api huma.API, s *server, tag, id, method, path, summary string, status int, handler func(context.Context, *I) (*O, error)) {
 	var middlewares huma.Middlewares
-	if method != http.MethodGet {
+	if method != http.MethodGet && id != previewChange {
 		middlewares = huma.Middlewares{s.audited(api, id)}
 	}
 	huma.Register(api, huma.Operation{Middlewares: middlewares, OperationID: id, Method: method, Path: Base + path, Summary: summary, Tags: []string{tag}, DefaultStatus: status,

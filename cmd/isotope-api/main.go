@@ -15,6 +15,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/splittingatom/isotope/internal/api"
+	"github.com/splittingatom/isotope/internal/engine"
+	"github.com/splittingatom/isotope/internal/engine/postgres"
 	"github.com/splittingatom/isotope/internal/history"
 	"github.com/splittingatom/isotope/internal/identity"
 	"github.com/splittingatom/isotope/internal/process"
@@ -58,7 +60,7 @@ func main() {
 			if err != nil {
 				return process.Work{}, err
 			}
-			api.Register(mux, api.Options{Client: kubernetes, Namespace: namespace, Authenticator: identity.NewAuthenticator(provider, store), Tokens: store, History: store, LogAudit: logAudit, Log: log}) //nolint:contextcheck // Handlers get the context of their request.
+			api.Register(mux, api.Options{Client: kubernetes, Engines: engine.NewSet(postgres.New()), Namespace: namespace, Authenticator: identity.NewAuthenticator(provider, store), Tokens: store, History: store, LogAudit: logAudit, Log: log}) //nolint:contextcheck // Handlers get the context of their request.
 			return process.Work{Run: func(ctx context.Context) error {
 				defer store.Close()
 				// Without the history database nothing can be changed, and access tokens do not work.

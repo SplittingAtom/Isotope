@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -103,7 +104,7 @@ func newWorld(t *testing.T) *world {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	api.Register(mux, api.Options{Client: own, Namespace: "isotope-system", Authenticator: identity.NewAuthenticator(w.catalyst.Provider(t), records), Tokens: records, History: records, LogAudit: true, OpenStore: stores.Open, Log: log})
+	api.Register(mux, api.Options{Client: own, Engines: engine.NewSet(postgres.New()), Namespace: "isotope-system", Authenticator: identity.NewAuthenticator(w.catalyst.Provider(t), records), Tokens: records, History: records, LogAudit: true, OpenStore: stores.Open, Log: log})
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 	w.url = server.URL
@@ -371,7 +372,8 @@ func TestAPI(t *testing.T) {
 		for _, test := range []struct{ method, path, body, field, says string }{
 			{"POST", "", `{"name":"n","preset":"huge","storage":"1Gi","postgres":{"version":"18"}}`, "preset", "the presets are: large, medium, small"},
 			{"POST", "", `{"name":"n","preset":"small","storage":"1Gi","postgres":{"version":"17"}}`, "postgres.version", "the published versions are: 18, 19"},
-			{"POST", "", `{"name":"n","preset":"small","storage":"1Gi","postgres":{"version":"18","extensions":["postgis"]}}`, "postgres.extensions", "on offer are: vector"},
+			{"POST", "", `{"name":"n","preset":"small","storage":"1Gi","postgres":{"version":"18","extensions":["plperl"]}}`, "postgres.extensions", "on offer are: amcheck, "},
+			{"POST", "", `{"name":"n","preset":"small","storage":"1Gi","postgres":{"version":"18","extensions":["pgrouting"]}}`, "postgres.extensions", `needs "postgis"; enable or disable both`},
 			{"POST", "", `{"name":"n","preset":"small","storage":"big","postgres":{"version":"18"}}`, "storage", "give an amount such as 10Gi"},
 			{"POST", "", `{"name":"n","preset":"small","storage":"1Gi","shape":"round","postgres":{"version":"18"}}`, "shape", "single, highly-available"},
 			{"POST", "", `{"name":"n","preset":"small","postgres":{"version":"18"}}`, "storage", "it is needed"},
@@ -390,6 +392,38 @@ func TestAPI(t *testing.T) {
 			if strings.Contains(a.text, "admission webhook") || strings.Contains(a.text, "isotope.splittingatom.io") {
 				t.Errorf("it speaks of Kubernetes: %s", a.text)
 			}
+		}
+	})
+
+	t.Run("a preview says whether the database restarts, and changes nothing", func(t *testing.T) {
+		for _, test := range []struct {
+			body, operation, changes string
+			because                  []string
+		}{
+			{`{"postgres":{"extensions":["vector","citext"]}}`, "update", "postgres.extensions: none → vector, citext", []string{`the extension "vector" is added to the server or taken from it`}},
+			{`{"postgres":{"extensions":["citext"]}}`, "update", "postgres.extensions: none → citext", nil},
+			{`{"preset":"medium"}`, "resize", "preset: small → medium", []string{"the memory settings change"}},
+			{`{"storage":"3Gi"}`, "resize", "storage: 1Gi → 3Gi", nil},
+			{`{"state":"stopped","preset":"medium"}`, "stop", "state: running → stopped; preset: small → medium", nil},
+			{`{}`, "", "", nil},
+		} {
+			a := w.must(t, "key-member", "POST", "/projects/shop/databases/mine/preview", test.body, 200)
+			because, _ := a.body["because"].([]any)
+			said := make([]string, len(because))
+			for i, b := range because {
+				said[i] = b.(string)
+			}
+			operation, _ := a.body["operation"].(string)
+			if operation != test.operation || a.at("changes") != test.changes || a.at("restarts") != (len(test.because) > 0) || !slices.Equal(said, test.because) {
+				t.Errorf("%s: %s", test.body, a.text)
+			}
+		}
+		if a := w.must(t, "key-member", "POST", "/projects/shop/databases/mine/preview", `{"storage":"900Gi"}`, 422); !strings.Contains(a.text, "available of 100Gi") {
+			t.Error(a.text)
+		}
+		w.must(t, "key-viewer", "POST", "/projects/shop/databases/mine/preview", `{}`, 403)
+		if a := w.must(t, "key-member", "GET", "/projects/shop/databases/mine", "", 200); a.at("storage") != "1Gi" || a.at("preset") != "small" || a.at("operation.phase") != "Succeeded" {
+			t.Error(a.text)
 		}
 	})
 
