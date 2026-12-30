@@ -46,12 +46,15 @@ done </dev/null >/tmp/pressure 2>/dev/null &`, host, name))
 	return func(t *testing.T) (time.Duration, time.Duration, string) {
 		t.Helper()
 		var gaps []int
-		var start int
+		var start, first int
 		for line := range strings.Lines(in(t, `for w in 1 2 3 4; do awk -v from=`+from+` '$1 >= from { if (last) print int(($1 - last) / 1e6), int(last / 1e9); last = $1 }' /tmp/$w; done`)) {
 			var gap, at int
 			_, err := fmt.Sscan(line, &gap, &at)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if first == 0 || at < first {
+				first = at
 			}
 			if len(gaps) == 0 || gap > slices.Max(gaps) {
 				start = at
@@ -64,11 +67,12 @@ done </dev/null >/tmp/pressure 2>/dev/null &`, host, name))
 		}
 		slices.Sort(gaps)
 		longest := gaps[len(gaps)-1]
+		together := in(t, fmt.Sprintf(`sort -n /tmp/[1-4] | awk -v from=%d '$1 >= from * 1e9 { if (last && $1 - last > most) most = $1 - last; last = $1 } END { printf "%%d", most / 1e6 }'`, first))
 		// How long something on this machine waited for its disk or processor meanwhile. It tells a
 		// database that was away from a machine that was too busy.
 		during := in(t, fmt.Sprintf(`awk -v from=%d -v to=%d '$1 >= from && $1 <= to + 1 { if (!n++) { t = $1; io = $2; cpu = $3 } last = $1; i = $2; c = $3 }
 END { if (last > t) printf "from %%s, for %%d s, something waited %%d%%%% of the time for the disk and %%d%%%% for a processor", strftime("%%T", t), last - t, (i - io) / (last - t) / 1e4, (c - cpu) / (last - t) / 1e4 }' /tmp/pressure`, start, start+longest/1000+1))
-		return time.Duration(longest) * time.Millisecond, time.Duration(gaps[len(gaps)/2]) * time.Millisecond, during
+		return time.Duration(longest) * time.Millisecond, time.Duration(gaps[len(gaps)/2]) * time.Millisecond, "all of them for at most " + together + "ms; " + during
 	}
 }
 
@@ -134,9 +138,9 @@ func scaling(t *testing.T, c client.Client) {
 		db := waitReady(t, c, name)
 		time.Sleep(3 * time.Second)
 		longest, usual, during := waited(t)
-		t.Logf("no writes for at most %s, usually %s; %s", longest, usual, during)
+		t.Logf("a client could not write for at most %s, usually %s; %s", longest, usual, during)
 		if longest > most {
-			t.Errorf("nothing could be written for %s, and %s is allowed", longest, most)
+			t.Errorf("a client could not write for %s, and %s is allowed", longest, most)
 			t.Logf("the primary's log:\n%s", must(t, "logs", primary(t, name), "-c", "postgres", "--since=3m"))
 			t.Logf("the poolers' logs:\n%s", must(t, "logs", "-l", "cnpg.io/poolerName="+name+"-pooled", "--since=3m", "--prefix", "--tail=200"))
 		}

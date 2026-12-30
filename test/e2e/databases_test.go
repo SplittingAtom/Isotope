@@ -255,18 +255,19 @@ func sql(t *testing.T, name, statements string) (string, error) {
 }
 
 // TestIsotope shares one controller and one project. Its parts run side by side, each with
-// databases of its own.
+// databases of its own. The one that measures how long clients cannot write runs by itself: beside
+// the others on a small machine, a client can wait 20 seconds for a processor.
 func TestIsotope(t *testing.T) {
 	c := start(t)
 	t.Run("parts", func(t *testing.T) {
 		t.Run("databases", func(t *testing.T) { t.Parallel(); databases(t, c) })
 		t.Run("endpoints", func(t *testing.T) { t.Parallel(); endpoints(t, c) })
 		t.Run("credentials", func(t *testing.T) { t.Parallel(); credentials(t, c) })
-		t.Run("scaling", func(t *testing.T) { t.Parallel(); scaling(t, c) })
 		t.Run("backups", func(t *testing.T) { t.Parallel(); backups(t, c) })
 		t.Run("parameters", func(t *testing.T) { t.Parallel(); parameters(t, c) })
 		t.Run("extensions", func(t *testing.T) { t.Parallel(); extensions(t, c) })
 	})
+	t.Run("scaling", func(t *testing.T) { scaling(t, c) })
 }
 
 func databases(t *testing.T, c client.Client) {
