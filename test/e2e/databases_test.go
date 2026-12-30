@@ -112,7 +112,25 @@ func start(t *testing.T) client.Client {
 	}
 	remove := func(ctx context.Context) {
 		_ = c.DeleteAllOf(ctx, &v1alpha1.Backup{}, client.InNamespace(namespace))
-		_ = c.DeleteAllOf(ctx, &v1alpha1.Database{}, client.InNamespace(namespace))
+		within(t, 5*time.Minute, "the databases to be gone", func() string {
+			var left v1alpha1.DatabaseList
+			if err := c.List(ctx, &left, client.InNamespace(namespace)); err != nil || len(left.Items) == 0 {
+				return errorText(err)
+			}
+			var waits []string
+			for i := range left.Items {
+				db := &left.Items[i]
+				if off := false; db.Spec.Protected() {
+					before := db.DeepCopy()
+					db.Spec.DeletionProtection = &off
+					_ = c.Patch(ctx, db, client.MergeFrom(before))
+				}
+				_ = c.Delete(ctx, db)
+				waits = append(waits, db.Name)
+			}
+			return strings.Join(waits, ", ")
+		})
+		_ = c.DeleteAllOf(ctx, &v1alpha1.DeletedDatabase{}, client.InNamespace(namespace))
 		p := &v1alpha1.Project{ObjectMeta: metav1.ObjectMeta{Name: project}}
 		_ = c.Delete(ctx, p)
 		within(t, 3*time.Minute, "the project to be gone", func() string {
@@ -263,6 +281,7 @@ func TestIsotope(t *testing.T) {
 		t.Run("databases", func(t *testing.T) { t.Parallel(); databases(t, c) })
 		t.Run("endpoints", func(t *testing.T) { t.Parallel(); endpoints(t, c) })
 		t.Run("credentials", func(t *testing.T) { t.Parallel(); credentials(t, c) })
+		t.Run("deletion", func(t *testing.T) { t.Parallel(); deletion(t, c) })
 		t.Run("backups", func(t *testing.T) { t.Parallel(); backups(t, c) })
 		t.Run("parameters", func(t *testing.T) { t.Parallel(); parameters(t, c) })
 		t.Run("extensions", func(t *testing.T) { t.Parallel(); extensions(t, c) })
@@ -372,4 +391,11 @@ func failsOver(t *testing.T, c client.Client, name string) {
 	if got, err := sql(t, name, "insert into kept values (2); select count(*) from kept"); err != nil || got != "2" {
 		t.Errorf("after the failover: %q, %v", got, err)
 	}
+}
+
+func errorText(err error) string {
+	if err != nil {
+		return err.Error()
+	}
+	return ""
 }

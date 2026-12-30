@@ -42,10 +42,15 @@ func pooler(db *v1alpha1.Database, preset v1alpha1.ComputePresetSpec) *cnpgv1.Po
 	n := poolers(db)
 	// All poolers together leave a fifth of the connections to direct clients and the operator.
 	server := max(preset.Postgres.MaxConnections*4/5/n, 1)
+	// With the database stopped there is nothing to connect to, and its quota is given back.
+	running := n
+	if db.Spec.State == v1alpha1.StateStopped {
+		running = 0
+	}
 	return &cnpgv1.Pooler{
 		ObjectMeta: metav1.ObjectMeta{Name: poolerName(db), Namespace: db.Namespace},
 		Spec: cnpgv1.PoolerSpec{
-			Cluster: cnpgv1.LocalObjectReference{Name: db.Name}, Type: cnpgv1.PoolerTypeRW, Instances: &n,
+			Cluster: cnpgv1.LocalObjectReference{Name: db.Name}, Type: cnpgv1.PoolerTypeRW, Instances: &running,
 			PgBouncer: &cnpgv1.PgBouncerSpec{PoolMode: cnpgv1.PgBouncerPoolModeTransaction, Parameters: map[string]string{
 				"client_tls_sslmode": "require",
 				"max_client_conn":    strconv.Itoa(int(preset.Postgres.MaxConnections) * 10),

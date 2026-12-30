@@ -66,6 +66,7 @@ func firstSQL(owner string) []string {
 		"CREATE ROLE " + manager + " NOLOGIN CREATEROLE",
 		"GRANT " + identifier(owner) + " TO " + manager + " WITH ADMIN TRUE, INHERIT TRUE, SET TRUE",
 		"GRANT pg_signal_backend, pg_monitor TO " + manager,
+		"GRANT EXECUTE ON FUNCTION pg_switch_wal() TO " + manager,
 	}
 	for _, setting := range quiet {
 		statements = append(statements, "GRANT SET ON PARAMETER "+setting[0]+" TO "+manager)
@@ -299,6 +300,27 @@ func (p postgres) dismiss(ctx context.Context, c client.Client, db *v1alpha1.Dat
 	}
 	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
 	return dismiss(ctx, conn, role)
+}
+
+func archiveNow(ctx context.Context, conn *pgx.Conn) error {
+	var last string
+	if err := conn.QueryRow(ctx, "SELECT pg_walfile_name(pg_switch_wal())").Scan(&last); err != nil {
+		return err
+	}
+	for deadline := time.Now().Add(30 * time.Second); ; {
+		var archived bool
+		if err := conn.QueryRow(ctx, "SELECT coalesce(last_archived_wal >= $1, false) FROM pg_stat_archiver", last).Scan(&archived); err != nil || archived {
+			return err
+		}
+		if time.Now().After(deadline) {
+			return errors.New("the log does not reach the object store")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
 }
 
 func dismiss(ctx context.Context, conn *pgx.Conn, role string) error {

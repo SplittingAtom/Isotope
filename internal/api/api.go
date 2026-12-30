@@ -34,7 +34,7 @@ import (
 // To admit a namespace is to set a label on it.
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;patch
 // +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=objectstores/finalizers,verbs=update
-// +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=operations,verbs=get;list
+// +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=operations;deleteddatabases,verbs=get;list
 // +kubebuilder:rbac:groups="",resources=secrets,namespace=isotope-system,verbs=get;create;update
 
 const (

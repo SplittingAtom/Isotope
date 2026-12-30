@@ -41,7 +41,7 @@ type Check struct {
 
 // +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=objectstores;parameterpolicies;projects;databases;backups,verbs=get;list
 // +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-project,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=projects,verbs=create;update;delete,versions=v1alpha1,name=project.isotope.splittingatom.io,admissionReviewVersions=v1
-// +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-database,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=databases,verbs=create;update,versions=v1alpha1,name=database.isotope.splittingatom.io,admissionReviewVersions=v1
+// +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-database,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=databases,verbs=create;update;delete,versions=v1alpha1,name=database.isotope.splittingatom.io,admissionReviewVersions=v1
 // +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-credential,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=credentials,verbs=create;update,versions=v1alpha1,name=credential.isotope.splittingatom.io,admissionReviewVersions=v1
 // +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-backup,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=backups,verbs=create,versions=v1alpha1,name=backup.isotope.splittingatom.io,admissionReviewVersions=v1
 // +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-restore,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=restores,verbs=create,versions=v1alpha1,name=restore.isotope.splittingatom.io,admissionReviewVersions=v1
@@ -56,7 +56,7 @@ const maxCredentialName = 58
 func (c *Check) Register(manager ctrl.Manager) error {
 	return errors.Join(
 		serve(manager, &v1alpha1.Project{}, validator[*v1alpha1.Project]{write: c.project, remove: c.deleteProject}),
-		serve(manager, &v1alpha1.Database{}, validator[*v1alpha1.Database]{write: c.database}),
+		serve(manager, &v1alpha1.Database{}, validator[*v1alpha1.Database]{write: c.database, remove: c.deleteDatabase}),
 		serve(manager, &v1alpha1.Credential{}, validator[*v1alpha1.Credential]{write: c.credential}),
 		serve(manager, &v1alpha1.Backup{}, validator[*v1alpha1.Backup]{write: func(ctx context.Context, _, o *v1alpha1.Backup) error {
 			return c.databaseExists(ctx, o, o.Spec.Database)
@@ -154,6 +154,9 @@ func (c *Check) database(ctx context.Context, before, db *v1alpha1.Database) err
 		return err
 	}
 	if before == nil {
+		if err := c.nameFree(ctx, db); err != nil {
+			return err
+		}
 		if err := c.storeWorks(ctx, p); err != nil {
 			return err
 		}
@@ -181,6 +184,24 @@ func (c *Check) free(ctx context.Context, db *v1alpha1.Database) error {
 		if b.Spec.Database == db.Name && b.DeletionTimestamp.IsZero() && b.Status.Phase != v1alpha1.PhaseReady && b.Status.Phase != v1alpha1.PhaseFailed {
 			return &invalid.Busy{Message: fmt.Sprintf("the backup %q of the database %q is still running, and only one operation runs at a time; try again when it has finished, or delete it", b.Name, db.Name)}
 		}
+	}
+	return nil
+}
+
+// nameFree refuses the name of a deleted database until its backups have expired (R-LIFE-4).
+func (c *Check) nameFree(ctx context.Context, db *v1alpha1.Database) error {
+	var d v1alpha1.DeletedDatabase
+	if err := c.Reader.Get(ctx, client.ObjectKeyFromObject(db), &d); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	return invalid.At("metadata.name", "the name %q belongs to a database that was deleted on %s and can still be restored; it is free again on %s. Choose another name", db.Name,
+		d.Spec.DeletedAt.UTC().Format(time.DateOnly), d.Spec.ExpiresAt.UTC().Format(time.DateOnly+" 15:04 MST"))
+}
+
+// deleteDatabase refuses while the database is protected (R-LIFE-3).
+func (c *Check) deleteDatabase(_ context.Context, db *v1alpha1.Database) error {
+	if db.Spec.Protected() {
+		return invalid.At("spec.deletionProtection", "deletion protection is on for the database %q; turn it off first", db.Name)
 	}
 	return nil
 }

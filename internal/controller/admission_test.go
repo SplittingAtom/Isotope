@@ -3,6 +3,7 @@ package controller_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -139,6 +140,49 @@ func TestAdmission(t *testing.T) {
 			t.Fatal(err)
 		}
 		refused(t, change(t, "stopped", func(db *v1alpha1.Database) { db.Spec.State = v1alpha1.StateRunning }), "CPU: 2 requested, 1 available of 4")
+	})
+
+	t.Run("a deleted database", func(t *testing.T) {
+		pair := client.ObjectKey{Namespace: "iso-apps", Name: "pair"}
+		remove := func() error {
+			var db v1alpha1.Database
+			if err := c.Get(t.Context(), pair, &db); err != nil {
+				t.Fatal(err)
+			}
+			return c.Delete(t.Context(), &db, client.DryRunAll)
+		}
+		refused(t, remove(), `deletion protection is on for the database "pair"`, "turn it off first")
+		off := false
+		if err := change(t, "pair", func(db *v1alpha1.Database) { db.Spec.DeletionProtection = &off }); err != nil {
+			t.Fatal(err)
+		}
+		if err := remove(); err != nil {
+			t.Error(err)
+		}
+		on := true
+		if err := change(t, "pair", func(db *v1alpha1.Database) { db.Spec.DeletionProtection, db.Spec.Shape = &on, v1alpha1.ShapeSingle }); err != nil {
+			t.Fatal(err)
+		}
+		refused(t, remove(), "deletion protection is on")
+		if err := change(t, "pair", func(db *v1alpha1.Database) {
+			db.Spec.DeletionProtection, db.Spec.Shape = nil, v1alpha1.ShapeHighlyAvailable
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		gone := &v1alpha1.DeletedDatabase{ObjectMeta: metav1.ObjectMeta{Namespace: "iso-apps", Name: "gone"}, Spec: v1alpha1.DeletedDatabaseSpec{UID: "12345678-0000", Database: database("gone", nil).Spec,
+			Version: "18.4", Path: "apps/gone-12345678", DeletedAt: metav1.Now(), ExpiresAt: metav1.NewTime(time.Now().Add(time.Hour))}}
+		if err := c.Create(t.Context(), gone); err != nil {
+			t.Fatal(err)
+		}
+		small := database("gone", func(db *v1alpha1.Database) { db.Spec.Preset, db.Spec.Storage = "small", *amount("1Gi") })
+		refused(t, c.Create(t.Context(), small, client.DryRunAll), `the name "gone" belongs to a database that was deleted`, "free again on")
+		if err := c.Delete(t.Context(), gone); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Create(t.Context(), small, client.DryRunAll); err != nil {
+			t.Errorf("the name is not free again: %v", err)
+		}
 	})
 
 	t.Run("a fourth database", func(t *testing.T) {

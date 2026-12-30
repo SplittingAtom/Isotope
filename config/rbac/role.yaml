@@ -83,6 +83,7 @@ rules:
   - backups/status
   - credentials/status
   - databases/status
+  - deleteddatabases/status
   - objectstores/status
   - operations/status
   - projects/status
@@ -115,6 +116,17 @@ rules:
   resources:
   - databases
   verbs:
+  - get
+  - list
+  - patch
+  - watch
+- apiGroups:
+  - isotope.splittingatom.io
+  resources:
+  - deleteddatabases
+  verbs:
+  - create
+  - delete
   - get
   - list
   - patch

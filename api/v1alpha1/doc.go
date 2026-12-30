@@ -22,7 +22,7 @@ const AcceptCredentialsLabel = "isotope.splittingatom.io/accept-credentials"
 // AddToScheme registers every kind, for a typed client.
 func AddToScheme(scheme *runtime.Scheme) error {
 	scheme.AddKnownTypes(GroupVersion,
-		&Project{}, &ProjectList{}, &Database{}, &DatabaseList{}, &Credential{}, &CredentialList{},
+		&Project{}, &ProjectList{}, &Database{}, &DatabaseList{}, &DeletedDatabase{}, &DeletedDatabaseList{}, &Credential{}, &CredentialList{},
 		&Backup{}, &BackupList{}, &Restore{}, &RestoreList{}, &Operation{}, &OperationList{},
 		&PostgresCatalog{}, &PostgresCatalogList{}, &ComputePreset{}, &ComputePresetList{},
 		&ObjectStore{}, &ObjectStoreList{}, &ParameterPolicy{}, &ParameterPolicyList{})

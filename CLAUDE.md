@@ -46,7 +46,7 @@ decisions Chris took. Do not reopen them: if one is unworkable, stop and ask.
 | Path | What |
 |---|---|
 | `cmd/isotope-controller`, `cmd/isotope-api`, `cmd/isotope-mcp` | The three binaries, one Go module. Entry points only; logic goes in `internal/`. |
-| `api/v1alpha1` | The ten resources, as Go types. After changing one, run `make generate`. |
+| `api/v1alpha1` | The resources, as Go types. After changing one, run `make generate`. |
 | `config/` | Generated: the resource definitions (`crd`), the controller's permissions (`rbac`) and the admission check's registration (`webhook`). ISO-25 puts them in the chart. |
 | `internal/controller` | Turns resources into what they describe. Its permissions are markers beside the code; the tests run with exactly those. |
 | `internal/admission` | The check every write passes, served by the controller binary. |

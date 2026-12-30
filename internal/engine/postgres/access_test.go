@@ -65,6 +65,7 @@ func TestAccess(t *testing.T) {
 	do(t, owner, `create schema "Odd ""one"; create table "Odd ""one"."a b" (id serial); create table notes (id serial, body text); insert into notes (body) values ('one')`, "")
 
 	isotope := login(t, manager, "isotope")
+	do(t, isotope, "select pg_switch_wal()", "")
 	give := func(t *testing.T, role string, access v1alpha1.Access, password string, until *time.Time) {
 		t.Helper()
 		v, err := postgres{}.Verifier(password)
