@@ -4,7 +4,10 @@ linters:
   exclusions:
     rules:
       # Tests and repository tooling run on files and commands they name themselves.
-      - path: '(_test\.go|^hack/)'
+      - path: '(_test\.go|^hack/|^internal/pgtest/)'
         linters: [gosec, noctx]
+      # A test outside its package may read as if it were inside.
+      - path: '_test\.go'
+        text: dot-imports
 formatters:
   enable: [gofmt, goimports]
