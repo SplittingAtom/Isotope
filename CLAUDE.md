@@ -49,7 +49,9 @@ decisions Chris took. Do not reopen them: if one is unworkable, stop and ask.
 | `api/v1alpha1` | The ten resources, as Go types. After changing one, run `make generate`. |
 | `config/crd` | The resource definitions, generated. ISO-25 puts them in the chart. |
 | `internal/engine` | The seam to the software that runs a database. Only `internal/engine/postgres` may import CloudNativePG, and only `cmd/` may import that package; a test checks both. |
-| `internal/kubetest` | Starts a real Kubernetes API server for a test. |
+| `internal/identity` | Who a caller is and what they may do: the `Provider` seam with Catalyst behind it, access tokens, roles. Every check of rights goes through `Principal.May`. `catalysttest` stands in for Catalyst in tests only. |
+| `internal/history` | The control plane's own Postgres. Migrations are numbered files, applied in order at start; never edit one that is on `main`. |
+| `internal/kubetest`, `internal/pgtest` | Start a real Kubernetes API server, and a real Postgres in Docker, for a test. |
 | `internal/process` | What every binary shares: `version` command, JSON logs, `/healthz`, `/readyz`, clean shutdown. |
 | `internal/version` | Version and commit, set by CI at link time. |
 | `console/` | Web console: TypeScript, React, Vite, Vitest. Follow the vault's `LLM-notes/ui-library-choices.md` for libraries. |
