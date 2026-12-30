@@ -57,7 +57,8 @@ decisions Chris took. Do not reopen them: if one is unworkable, stop and ask.
 | `internal/invalid` | A refusal that names the field at fault, kept through Kubernetes. |
 | `internal/apply` | Writes what Isotope makes for a resource, by server-side apply. |
 | `internal/identity` | Who a caller is and what they may do: the `Provider` seam with Catalyst behind it, access tokens, roles. Every check of rights goes through `Principal.May`. `catalysttest` stands in for Catalyst in tests only. |
-| `internal/history` | The control plane's own Postgres. Migrations are numbered files, applied in order at start; never edit one that is on `main`. |
+| `internal/operation` | What an operation is called, who asked for it, and when another may start. The rule for each type is in its package comment. |
+| `internal/history` | The control plane's own Postgres: access tokens, audit entries, finished operations. Migrations are numbered files, applied in order at start; never edit one that is on `main`. |
 | `internal/kubetest`, `internal/pgtest` | Start a real Kubernetes API server, and a real Postgres in Docker, for a test. |
 | `test/e2e` | End-to-end tests, with the build tag `e2e`. They run the controller against `hack/e2e.sh`'s cluster. |
 | `internal/process` | What every binary shares: `version` command, JSON logs, `/healthz`, `/readyz`, clean shutdown. |

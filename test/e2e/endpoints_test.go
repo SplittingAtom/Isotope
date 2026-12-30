@@ -118,6 +118,9 @@ func endpoints(t *testing.T, c client.Client) {
 			t.Fatal(err)
 		}
 		before := db.DeepCopy()
+		if last := db.Status.LastOperation; last == nil || last.Phase != v1alpha1.OperationSucceeded {
+			t.Errorf("the database is ready, and its last operation is %+v", last)
+		}
 		change(&db.Spec)
 		if err := c.Patch(t.Context(), &db, client.MergeFrom(before)); err != nil {
 			t.Fatal(err)

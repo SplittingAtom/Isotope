@@ -21,6 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/splittingatom/isotope/api/v1alpha1"
+	"github.com/splittingatom/isotope/internal/history"
 	"github.com/splittingatom/isotope/internal/identity"
 	"github.com/splittingatom/isotope/internal/objectstore"
 	"github.com/splittingatom/isotope/internal/project"
@@ -29,6 +30,7 @@ import (
 
 // +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=projects;databases;backups;objectstores;computepresets;postgrescatalogs,verbs=get;list;create;update;patch;delete
 // +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=objectstores/finalizers,verbs=update
+// +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=operations,verbs=get;list
 // +kubebuilder:rbac:groups="",resources=secrets,namespace=isotope-system,verbs=get;create;update
 
 const (
@@ -52,8 +54,12 @@ type Options struct {
 	Namespace     string
 	Authenticator *identity.Authenticator
 	Tokens        identity.TokenStore
-	OpenStore     objectstore.Opener
-	Log           *slog.Logger
+	// History has the audit entries and finished operations.
+	History   *history.Store
+	OpenStore objectstore.Opener
+	// LogAudit writes each audit entry to the log too.
+	LogAudit bool
+	Log      *slog.Logger
 }
 
 type server struct {
@@ -113,18 +119,25 @@ func describe(mux *http.ServeMux, options Options) huma.API {
 	s.projects(api)
 	s.databases(api)
 	s.backups(api)
+	s.operations(api)
 	s.platform(api)
 	return api
 }
 
 // add registers one operation. tag groups it in the description.
 func add[I, O any](api huma.API, s *server, tag, id, method, path, summary string, status int, handler func(context.Context, *I) (*O, error)) {
-	huma.Register(api, huma.Operation{OperationID: id, Method: method, Path: Base + path, Summary: summary, Tags: []string{tag}, DefaultStatus: status,
+	var middlewares huma.Middlewares
+	if method != http.MethodGet {
+		middlewares = huma.Middlewares{s.audited(api, id)}
+	}
+	huma.Register(api, huma.Operation{Middlewares: middlewares, OperationID: id, Method: method, Path: Base + path, Summary: summary, Tags: []string{tag}, DefaultStatus: status,
 		Errors: []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusConflict, http.StatusUnprocessableEntity, http.StatusServiceUnavailable}},
 		func(ctx context.Context, input *I) (*O, error) {
 			out, err := handler(ctx, input)
 			if err != nil {
-				return nil, s.translate(err)
+				err = s.translate(err)
+				note(ctx, func(e *history.Entry) { e.Message = err.Error() })
+				return nil, err
 			}
 			return out, nil
 		})

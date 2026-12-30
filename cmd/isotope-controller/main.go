@@ -19,6 +19,7 @@ import (
 	"github.com/splittingatom/isotope/internal/controller"
 	"github.com/splittingatom/isotope/internal/engine"
 	"github.com/splittingatom/isotope/internal/engine/postgres"
+	"github.com/splittingatom/isotope/internal/history"
 	"github.com/splittingatom/isotope/internal/process"
 )
 
@@ -34,6 +35,10 @@ func main() {
 			flags.IntVar(&port, "admission-port", 9443, "port of the admission check")
 			options.MaxRetentionDays = 35
 			number(flags, "max-retention-days", 1, &options.MaxRetentionDays, "most days a database's backups can be kept")
+			options.AuditDays, options.OperationsDays = 730, 365
+			number(flags, "keep-audit-days", 1, &options.AuditDays, "days that audit entries are kept")
+			number(flags, "keep-operations-days", 1, &options.OperationsDays, "days that finished operations are kept")
+			flags.BoolVar(&options.LogOperations, "log-operations", false, "write finished operations to the log too, for a log system to collect")
 			for _, limit := range []struct {
 				name, value string
 				to          **resource.Quantity
@@ -57,11 +62,20 @@ func main() {
 			options.DefaultQuota.Databases = &databases
 			number(flags, "default-quota-databases", 0, &databases, "limit of a project that sets none")
 		},
-		Setup: func(_ context.Context, log *slog.Logger, _ *http.ServeMux) (process.Work, error) {
+		Setup: func(ctx context.Context, log *slog.Logger, _ *http.ServeMux) (process.Work, error) {
 			options.Log = log
 			cluster, err := ctrl.GetConfig()
 			if err != nil {
 				return process.Work{}, fmt.Errorf("no access to a Kubernetes cluster: %w", err)
+			}
+			var records *history.Store
+			if connection := os.Getenv("ISOTOPE_HISTORY_DATABASE_URL"); connection != "" {
+				if records, err = history.New(ctx, connection); err != nil {
+					return process.Work{}, err
+				}
+				options.History = records
+			} else {
+				log.Warn("no history of operations is kept, because ISOTOPE_HISTORY_DATABASE_URL is not set")
 			}
 			ready := func() bool { return true }
 			if certificates != "" {

@@ -9,14 +9,19 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	"github.com/splittingatom/isotope/api/v1alpha1"
 	"github.com/splittingatom/isotope/internal/engine"
+	"github.com/splittingatom/isotope/internal/operation"
 )
 
-// +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=databases,verbs=get;list;watch
+// +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=databases,verbs=get;list;watch;patch
 // +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=databases/status,verbs=update;patch
 // +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=databases/finalizers,verbs=update
+
+// databaseFinalizer keeps a database until it has ended and its operation says so.
+const databaseFinalizer = "isotope.splittingatom.io/database"
 
 // recoveryEvery is how often to look what a database could be restored to.
 const recoveryEvery = time.Minute
@@ -25,8 +30,9 @@ const recoveryEvery = time.Minute
 // to the Database and goes with it.
 type databaseReconciler struct {
 	client.Client
-	engines engine.Set
-	stores  stores
+	engines    engine.Set
+	stores     stores
+	operations operations
 }
 
 func (r *databaseReconciler) setup(manager ctrl.Manager) error {
@@ -46,7 +52,20 @@ func (r *databaseReconciler) Reconcile(ctx context.Context, request ctrl.Request
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if !db.DeletionTimestamp.IsZero() {
-		return ctrl.Result{}, nil
+		err := r.delete(ctx, &db)
+		if apierrors.IsConflict(err) {
+			return ctrl.Result{RequeueAfter: conflictRetry}, nil
+		}
+		return ctrl.Result{RequeueAfter: recheck}, err
+	}
+	// A patch, because an update can write an amount in the spec in another way, and that would
+	// be a change.
+	if found := db.DeepCopy(); controllerutil.AddFinalizer(&db, databaseFinalizer) {
+		if err := r.Patch(ctx, &db, locked(found)); apierrors.IsConflict(err) {
+			return ctrl.Result{RequeueAfter: conflictRetry}, nil
+		} else if err != nil {
+			return ctrl.Result{}, client.IgnoreNotFound(err)
+		}
 	}
 	before := db.Status.DeepCopy()
 	seen, err := r.run(ctx, &db)
@@ -60,6 +79,11 @@ func (r *databaseReconciler) Reconcile(ctx context.Context, request ctrl.Request
 	// Once it has run, a database that is not as asked is changing, and not being made.
 	if seen.Phase == v1alpha1.PhasePending && before.Version != "" && before.Phase != v1alpha1.PhasePending {
 		seen.Phase = v1alpha1.PhaseChanging
+	}
+	if followErr := r.operations.follow(ctx, &db, &seen); apierrors.IsConflict(followErr) || apierrors.IsAlreadyExists(followErr) {
+		return ctrl.Result{RequeueAfter: conflictRetry}, nil
+	} else if followErr != nil {
+		return ctrl.Result{}, followErr
 	}
 	state{seen.Phase, seen.Reason, seen.Message}.write(&db.Status.Status, db.Generation)
 	db.Status.Version, db.Status.Instances, db.Status.ReadyInstances = seen.Version, seen.Instances, seen.ReadyInstances
@@ -90,6 +114,52 @@ func (r *databaseReconciler) Reconcile(ctx context.Context, request ctrl.Request
 	default:
 		return ctrl.Result{RequeueAfter: recheck}, nil
 	}
+}
+
+// delete ends a database, and lets it go when nothing of it runs any more.
+func (r *databaseReconciler) delete(ctx context.Context, db *v1alpha1.Database) error {
+	if !controllerutil.ContainsFinalizer(db, databaseFinalizer) {
+		return nil
+	}
+	name := operation.Name(db, operation.Delete)
+	if db.Status.LastOperation == nil || db.Status.LastOperation.Name != name {
+		if err := r.operations.supersede(ctx, db, "The database was deleted before this was finished."); err != nil {
+			return err
+		}
+	}
+	record := func(change func(*v1alpha1.OperationStatus)) (err error) {
+		db.Status.LastOperation, err = r.operations.record(ctx, db.Namespace, name, db.Name, operation.RequestOf(db, name, false, v1alpha1.OperationDelete), change)
+		return err
+	}
+	deleting := state{v1alpha1.PhaseDeleting, "Deleting", "The database is being deleted. Its backups are kept."}
+	if err := record(func(s *v1alpha1.OperationStatus) { step(s, deleting.reason, deleting.message) }); err != nil {
+		return err
+	}
+	if db.Status.Phase != v1alpha1.PhaseDeleting {
+		deleting.write(&db.Status.Status, db.Generation)
+		if err := r.Status().Update(ctx, db); err != nil {
+			return client.IgnoreNotFound(err)
+		}
+	}
+	if e, err := r.engines.For(db); err == nil { // Nothing runs a database of an unknown engine.
+		gone, err := e.Delete(ctx, r.Client, db)
+		if err != nil || !gone {
+			return err
+		}
+	}
+	if err := record(func(s *v1alpha1.OperationStatus) {
+		finish(s, v1alpha1.OperationSucceeded, "The database is deleted. Its backups are kept.")
+	}); err != nil {
+		return err
+	}
+	found := db.DeepCopy()
+	controllerutil.RemoveFinalizer(db, databaseFinalizer)
+	return client.IgnoreNotFound(r.Patch(ctx, db, locked(found)))
+}
+
+// locked is a patch that fails when somebody else wrote since before was read.
+func locked(before client.Object) client.Patch {
+	return client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})
 }
 
 func (r *databaseReconciler) run(ctx context.Context, db *v1alpha1.Database) (engine.Observed, error) {

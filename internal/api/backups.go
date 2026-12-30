@@ -10,21 +10,24 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/splittingatom/isotope/api/v1alpha1"
+	"github.com/splittingatom/isotope/internal/history"
 	"github.com/splittingatom/isotope/internal/identity"
+	"github.com/splittingatom/isotope/internal/operation"
 	"github.com/splittingatom/isotope/internal/project"
 )
 
 // Backup is a named backup.
 type Backup struct {
-	Project     string     `json:"project"`
-	Name        string     `json:"name"`
-	Database    string     `json:"database" doc:"The database it is of, which may be gone."`
-	Version     string     `json:"version,omitempty" example:"18.6"`
-	Size        string     `json:"size,omitempty"`
-	CompletedAt *time.Time `json:"completedAt,omitempty" doc:"The time a restore of it returns to."`
-	CreatedBy   *Owner     `json:"createdBy,omitempty"`
-	CreatedAt   time.Time  `json:"createdAt"`
-	Status      Status     `json:"status"`
+	Project     string            `json:"project"`
+	Name        string            `json:"name"`
+	Database    string            `json:"database" doc:"The database it is of, which may be gone."`
+	Version     string            `json:"version,omitempty" example:"18.6"`
+	Size        string            `json:"size,omitempty"`
+	CompletedAt *time.Time        `json:"completedAt,omitempty" doc:"The time a restore of it returns to."`
+	CreatedBy   *Owner            `json:"createdBy,omitempty"`
+	CreatedAt   time.Time         `json:"createdAt"`
+	Status      Status            `json:"status"`
+	Operation   *OperationSummary `json:"operation,omitempty" doc:"The operation that takes it."`
 }
 
 // NewBackup asks for one.
@@ -35,6 +38,9 @@ type NewBackup struct {
 
 func backupOf(in string, b *v1alpha1.Backup) Backup {
 	out := Backup{Project: in, Name: b.Name, Database: b.Spec.Database, Version: b.Status.Version, CompletedAt: timeOf(b.Status.CompletedAt), CreatedAt: b.CreationTimestamp.UTC(), Status: statusOf(b, b.Status.Status)}
+	if out.Operation = summaryOf(b.Status.LastOperation); out.Operation == nil {
+		out.Operation = pending(operation.Request{Type: v1alpha1.OperationBackup}, operation.Name(b, operation.Backup))
+	}
 	if b.Status.Size != nil {
 		out.Size = b.Status.Size.String()
 	}
@@ -86,6 +92,7 @@ func (s *server) backups(api huma.API) {
 			InProject
 			Body NewBackup
 		}) (*body[Backup], error) {
+			note(ctx, func(e *history.Entry) { e.Database, e.Target = in.Body.Database, in.Body.Name })
 			db, err := s.database(ctx, in.Project, in.Body.Database, identity.ManageDatabase)
 			if err != nil {
 				return nil, err
@@ -93,9 +100,11 @@ func (s *server) backups(api huma.API) {
 			by := caller(ctx).Person
 			b := &v1alpha1.Backup{ObjectMeta: metav1.ObjectMeta{Name: in.Body.Name, Namespace: db.Namespace, Annotations: map[string]string{AnnotationCreatedBy: by.ID, AnnotationCreatedByName: by.Name}},
 				Spec: v1alpha1.BackupSpec{Database: db.Name}}
+			operation.StampNew(b, v1alpha1.OperationBackup, requester(caller(ctx)))
 			if err := s.Client.Create(ctx, b); err != nil {
 				return nil, err
 			}
+			note(ctx, func(e *history.Entry) { e.Operation = operation.Name(b, operation.Backup) })
 			return &body[Backup]{backupOf(in.Project, b)}, nil
 		})
 	add(api, s, "backups", "delete-backup", http.MethodDelete, "/projects/{project}/backups/{backup}", "Delete a named backup", http.StatusNoContent,
@@ -104,6 +113,7 @@ func (s *server) backups(api huma.API) {
 			if err != nil {
 				return nil, err
 			}
+			note(ctx, func(e *history.Entry) { e.Database = b.Spec.Database })
 			return nil, s.Client.Delete(ctx, b, client.Preconditions{UID: &b.UID})
 		})
 }

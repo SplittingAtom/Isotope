@@ -69,6 +69,8 @@ type Engine interface {
 	// far that is. Something wrong that a person has to put right is a Failed phase and not an
 	// error.
 	Reconcile(ctx context.Context, c client.Client, database *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, store Store) (Observed, error)
+	// Delete ends a database, and says whether nothing of it runs any more. Its backups stay.
+	Delete(ctx context.Context, c client.Client, database *v1alpha1.Database) (bool, error)
 	// Backup takes a named backup, exempts it from retention, and says how far it is. It is asked
 	// again until the backup is Ready or Failed.
 	Backup(ctx context.Context, c client.Client, database *v1alpha1.Database, backup *v1alpha1.Backup, store Store) (ObservedBackup, error)

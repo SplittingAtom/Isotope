@@ -194,6 +194,22 @@ func (postgres) Reconcile(ctx context.Context, c client.Client, db *v1alpha1.Dat
 	return o, err
 }
 
+// Delete removes the cluster, and its pods and storage with it. The rest belongs to the Database
+// and goes when that does.
+func (postgres) Delete(ctx context.Context, c client.Client, db *v1alpha1.Database) (bool, error) {
+	var cluster cnpgv1.Cluster
+	if err := c.Get(ctx, client.ObjectKeyFromObject(db), &cluster); err != nil {
+		return apierrors.IsNotFound(err), client.IgnoreNotFound(err)
+	}
+	if !metav1.IsControlledBy(&cluster, db) {
+		return true, nil
+	}
+	if cluster.DeletionTimestamp.IsZero() {
+		return false, client.IgnoreNotFound(c.Delete(ctx, &cluster, client.Preconditions{UID: &cluster.UID}))
+	}
+	return false, nil
+}
+
 // extensions that are enabled: the flavor's, and those asked for.
 func extensions(db *v1alpha1.Database) []string {
 	enabled := slices.Clone(db.Spec.Postgres.Extensions)
@@ -350,6 +366,10 @@ func observe(ctx context.Context, c client.Client, db *v1alpha1.Database, wanted
 	case cnpgv1.PhaseHealthy:
 		if o.ReadyInstances < o.Instances {
 			o.Reason, o.Message = "Starting", fmt.Sprintf("%d of %d instances are ready.", o.ReadyInstances, o.Instances)
+			return o, nil
+		}
+		if len(running.Status.ResizingPVC) > 0 {
+			o.Reason, o.Message = "GrowingStorage", "The storage is growing."
 			return o, nil
 		}
 	case "", cnpgv1.PhaseFirstPrimary:

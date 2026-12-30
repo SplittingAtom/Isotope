@@ -23,7 +23,7 @@ type Error struct {
 
 // ErrorDetail says what was wrong and what would be accepted.
 type ErrorDetail struct {
-	Code    string       `json:"code" enum:"invalid,unauthenticated,forbidden,not_found,conflict,identity_unavailable,unavailable,internal" doc:"The kind of refusal, for programs."`
+	Code    string       `json:"code" enum:"invalid,unauthenticated,forbidden,not_found,conflict,busy,identity_unavailable,unavailable,internal" doc:"The kind of refusal, for programs."`
 	Message string       `json:"message" doc:"What was wrong and what would be accepted, for people."`
 	Fields  []FieldError `json:"fields,omitempty" doc:"The fields at fault, when it is about any."`
 }
@@ -118,6 +118,10 @@ func (s *server) translate(err error) error {
 		return refuse(http.StatusNotFound, "it does not exist, or no longer")
 	case apierrors.IsAlreadyExists(err):
 		return refuse(http.StatusConflict, "there is already one of that name; choose another name")
+	case apierrors.IsConflict(err) && message != status.Message:
+		e := refuse(http.StatusConflict, "%s", message)
+		e.Detail.Code = "busy"
+		return e
 	case apierrors.IsConflict(err):
 		return refuse(http.StatusConflict, "somebody else changed it at the same moment; read it again and repeat the change")
 	case message != status.Message:

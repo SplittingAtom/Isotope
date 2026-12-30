@@ -1,5 +1,49 @@
 components:
   schemas:
+    AuditEntry:
+      additionalProperties: false
+      properties:
+        action:
+          description: The operationId in this description.
+          examples:
+            - delete-database
+          type: string
+        agent:
+          description: The agent that acted for the person, when one did.
+          type: string
+        at:
+          format: date-time
+          type: string
+        database:
+          type: string
+        detail:
+          description: What was asked for.
+          type: string
+        message:
+          description: Why it was refused or failed.
+          type: string
+        operation:
+          description: The operation it started.
+          type: string
+        outcome:
+          description: done, refused or failed, or started while there is no answer yet.
+          type: string
+        person:
+          $ref: "#/components/schemas/Owner"
+        project:
+          type: string
+        target:
+          description: What else it was about, such as the name of a backup.
+          type: string
+        tokenId:
+          description: The access token that was used, when one was.
+          type: string
+      required:
+        - at
+        - person
+        - action
+        - outcome
+      type: object
     Backup:
       additionalProperties: false
       properties:
@@ -17,6 +61,9 @@ components:
           type: string
         name:
           type: string
+        operation:
+          $ref: "#/components/schemas/OperationSummary"
+          description: The operation that takes it.
         project:
           type: string
         size:
@@ -133,6 +180,9 @@ components:
           description: Left out, the project's applies.
         name:
           type: string
+        operation:
+          $ref: "#/components/schemas/OperationSummary"
+          description: The change that is running, or the last one. Only one runs at a time.
         postgres:
           $ref: "#/components/schemas/Postgres"
         preset:
@@ -262,6 +312,7 @@ components:
             - forbidden
             - not_found
             - conflict
+            - busy
             - identity_unavailable
             - unavailable
             - internal
@@ -626,6 +677,89 @@ components:
         - bucket
         - status
       type: object
+    Operation:
+      additionalProperties: false
+      properties:
+        database:
+          type: string
+        finishedAt:
+          format: date-time
+          type: string
+        message:
+          type: string
+        name:
+          description: To follow it at /projects/{project}/operations/{operation}.
+          type: string
+        phase:
+          description: Pending, Running, Succeeded or Failed. Others can be added; only Succeeded and Failed are an end.
+          type: string
+        project:
+          type: string
+        requester:
+          $ref: "#/components/schemas/Requester"
+        startedAt:
+          format: date-time
+          type: string
+        steps:
+          items:
+            $ref: "#/components/schemas/OperationStep"
+          type: array
+        type:
+          description: Such as create, update, resize, stop, start, delete or backup. Others can be added.
+          type: string
+      required:
+        - project
+        - database
+        - requester
+        - steps
+        - name
+        - type
+        - phase
+      type: object
+    OperationStep:
+      additionalProperties: false
+      properties:
+        finishedAt:
+          format: date-time
+          type: string
+        message:
+          type: string
+        name:
+          type: string
+        phase:
+          type: string
+        startedAt:
+          format: date-time
+          type: string
+      required:
+        - name
+        - phase
+      type: object
+    OperationSummary:
+      additionalProperties: false
+      properties:
+        finishedAt:
+          format: date-time
+          type: string
+        message:
+          type: string
+        name:
+          description: To follow it at /projects/{project}/operations/{operation}.
+          type: string
+        phase:
+          description: Pending, Running, Succeeded or Failed. Others can be added; only Succeeded and Failed are an end.
+          type: string
+        startedAt:
+          format: date-time
+          type: string
+        type:
+          description: Such as create, update, resize, stop, start, delete or backup. Others can be added.
+          type: string
+      required:
+        - name
+        - type
+        - phase
+      type: object
     Owner:
       additionalProperties: false
       properties:
@@ -636,6 +770,32 @@ components:
       required:
         - id
         - name
+      type: object
+    PageAuditEntry:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/AuditEntry"
+          type: array
+        next:
+          description: Give this as before to read on. Left out at the end.
+          type: string
+      required:
+        - items
+      type: object
+    PageOperation:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/Operation"
+          type: array
+        next:
+          description: Give this as before to read on. Left out at the end.
+          type: string
+      required:
+        - items
       type: object
     Postgres:
       additionalProperties: false
@@ -839,6 +999,23 @@ components:
           format: date-time
           type: string
       type: object
+    Requester:
+      additionalProperties: false
+      properties:
+        agent:
+          description: The agent that acted for the person, when one did.
+          type: string
+        id:
+          type: string
+        kind:
+          description: person, system for scheduled work, or administrator for a change made directly in Kubernetes.
+          type: string
+        name:
+          type: string
+      required:
+        - kind
+        - name
+      type: object
     Status:
       additionalProperties: false
       properties:
@@ -937,6 +1114,80 @@ info:
   version: v1
 openapi: 3.1.0
 paths:
+  /api/v1/audit:
+    get:
+      operationId: list-audit
+      parameters:
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 50
+            format: int64
+            maximum: 200
+            minimum: 1
+            type: integer
+        - description: The next of an earlier answer.
+          explode: false
+          in: query
+          name: before
+          schema:
+            description: The next of an earlier answer.
+            pattern: ^[0-9]{0,18}$
+            patternDescription: the next of an earlier answer
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PageAuditEntry"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: Who did what in the whole installation, as a platform administrator, latest first
+      tags:
+        - operations
   /api/v1/catalog:
     get:
       operationId: get-catalog
@@ -1879,6 +2130,94 @@ paths:
       summary: Change a project
       tags:
         - projects
+  /api/v1/projects/{project}/audit:
+    get:
+      operationId: list-project-audit
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 50
+            format: int64
+            maximum: 200
+            minimum: 1
+            type: integer
+        - description: The next of an earlier answer.
+          explode: false
+          in: query
+          name: before
+          schema:
+            description: The next of an earlier answer.
+            pattern: ^[0-9]{0,18}$
+            patternDescription: the next of an earlier answer
+            type: string
+        - description: Only what was about this database.
+          explode: false
+          in: query
+          name: database
+          schema:
+            description: Only what was about this database.
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PageAuditEntry"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: Who did what in a project, refused attempts too, latest first
+      tags:
+        - operations
   /api/v1/projects/{project}/backups:
     get:
       operationId: list-backups
@@ -2302,8 +2641,12 @@ paths:
             description: Name of the database.
             type: string
       responses:
-        "204":
-          description: No Content
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OperationSummary"
+          description: Accepted
         "401":
           content:
             application/json:
@@ -2346,7 +2689,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
           description: Service Unavailable
-      summary: Delete a database
+      summary: Delete a database. The answer has the operation, to follow it
       tags:
         - databases
     get:
@@ -2493,6 +2836,164 @@ paths:
       summary: Change, stop or start a database
       tags:
         - databases
+  /api/v1/projects/{project}/operations:
+    get:
+      operationId: list-operations
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 50
+            format: int64
+            maximum: 200
+            minimum: 1
+            type: integer
+        - description: The next of an earlier answer.
+          explode: false
+          in: query
+          name: before
+          schema:
+            description: The next of an earlier answer.
+            pattern: ^[0-9]{0,18}$
+            patternDescription: the next of an earlier answer
+            type: string
+        - description: Only those of this database.
+          explode: false
+          in: query
+          name: database
+          schema:
+            description: Only those of this database.
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PageOperation"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: What was done to the databases of a project, deleted ones too, latest first
+      tags:
+        - operations
+  /api/v1/projects/{project}/operations/{operation}:
+    get:
+      operationId: get-operation
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+        - description: Name of the operation.
+          in: path
+          name: operation
+          required: true
+          schema:
+            description: Name of the operation.
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Operation"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: One operation, to follow it until it has succeeded or failed
+      tags:
+        - operations
   /api/v1/tokens:
     get:
       operationId: list-tokens

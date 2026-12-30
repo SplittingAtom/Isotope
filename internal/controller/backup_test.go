@@ -62,7 +62,7 @@ func TestBackups(t *testing.T) {
 		}
 	})
 
-	workingStore(t, c, "main")
+	workingStore(t, c)
 	if err := c.Create(t.Context(), &v1alpha1.Project{ObjectMeta: metav1.ObjectMeta{Name: "apps"}, Spec: v1alpha1.ProjectSpec{ObjectStore: "main"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -115,6 +115,7 @@ func TestBackups(t *testing.T) {
 		if err := c.Create(t.Context(), b); err != nil {
 			t.Fatal(err)
 		}
+		finish(t, c, client.ObjectKeyFromObject(db)) // A backup waits for the database.
 		var taken cnpgv1.Backup
 		get(t, "named."+name, &taken)
 		put(t, path+"/base/"+id+"/data.tar.gz")

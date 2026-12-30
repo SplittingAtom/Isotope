@@ -53,7 +53,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, credential string) (Pr
 		}
 		a.identities.put(key, identity, now, until)
 	}
-	return Principal{Person: identity.Person, ReadOnly: identity.ReadOnly}, nil
+	return Principal{Person: identity.Person, ReadOnly: identity.ReadOnly, Agent: identity.Agent}, nil
 }
 
 // byToken reads the token on every use, so a revoked one ends at once, and asks the provider
@@ -79,7 +79,7 @@ func (a *Authenticator) byToken(ctx context.Context, secret string) (Principal, 
 		a.people.put(key, person, now, now.Add(cacheLife))
 	}
 	limits := token.Limits
-	return Principal{Person: person, TokenID: token.ID, Limits: &limits}, nil
+	return Principal{Person: person, TokenID: token.ID, Limits: &limits, Agent: token.Name}, nil
 }
 
 // ErrTokensUnavailable means the access tokens could not be read, which denies.

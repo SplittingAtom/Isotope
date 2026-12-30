@@ -6,7 +6,9 @@ package admission
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -19,6 +21,7 @@ import (
 	"github.com/splittingatom/isotope/api/v1alpha1"
 	"github.com/splittingatom/isotope/internal/engine"
 	"github.com/splittingatom/isotope/internal/invalid"
+	"github.com/splittingatom/isotope/internal/operation"
 	"github.com/splittingatom/isotope/internal/project"
 )
 
@@ -33,7 +36,7 @@ type Check struct {
 	MaxRetentionDays int32
 }
 
-// +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=objectstores;parameterpolicies;projects;databases,verbs=get;list
+// +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=objectstores;parameterpolicies;projects;databases;backups,verbs=get;list
 // +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-project,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=projects,verbs=create;update;delete,versions=v1alpha1,name=project.isotope.splittingatom.io,admissionReviewVersions=v1
 // +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-database,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=databases,verbs=create;update,versions=v1alpha1,name=database.isotope.splittingatom.io,admissionReviewVersions=v1
 // +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-credential,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=credentials,verbs=create,versions=v1alpha1,name=credential.isotope.splittingatom.io,admissionReviewVersions=v1
@@ -123,6 +126,11 @@ func (c *Check) database(ctx context.Context, before, db *v1alpha1.Database) err
 	if before != nil && equality.Semantic.DeepEqual(before.Spec, db.Spec) {
 		return nil
 	}
+	if before != nil {
+		if err := c.free(ctx, before); err != nil {
+			return err
+		}
+	}
 	if db.Spec.Storage.Sign() <= 0 {
 		return invalid.At("spec.storage", "storage must be more than nothing, such as 10Gi")
 	}
@@ -152,6 +160,23 @@ func (c *Check) database(ctx context.Context, before, db *v1alpha1.Database) err
 		return err
 	}
 	return c.withinQuota(ctx, p, before, db)
+}
+
+// free refuses a change while another operation runs on the database (R-OPS-2).
+func (c *Check) free(ctx context.Context, db *v1alpha1.Database) error {
+	if busy := operation.Busy(db, time.Now()); busy != "" {
+		return &invalid.Busy{Message: busy}
+	}
+	var backups v1alpha1.BackupList
+	if err := c.Reader.List(ctx, &backups, client.InNamespace(db.Namespace)); err != nil {
+		return err
+	}
+	for _, b := range backups.Items {
+		if b.Spec.Database == db.Name && b.DeletionTimestamp.IsZero() && b.Status.Phase != v1alpha1.PhaseReady && b.Status.Phase != v1alpha1.PhaseFailed {
+			return &invalid.Busy{Message: fmt.Sprintf("the backup %q of the database %q is still running, and only one operation runs at a time; try again when it has finished, or delete it", b.Name, db.Name)}
+		}
+	}
+	return nil
 }
 
 // storeWorks refuses a database that could not be backed up (R-BKP-3).

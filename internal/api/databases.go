@@ -2,15 +2,20 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/splittingatom/isotope/api/v1alpha1"
+	"github.com/splittingatom/isotope/internal/history"
 	"github.com/splittingatom/isotope/internal/identity"
+	"github.com/splittingatom/isotope/internal/operation"
 	"github.com/splittingatom/isotope/internal/project"
 )
 
@@ -55,30 +60,31 @@ type Recovery struct {
 
 // Database is one Postgres database.
 type Database struct {
-	Project            string       `json:"project"`
-	Name               string       `json:"name"`
-	Engine             string       `json:"engine" enum:"postgres"`
-	Flavor             string       `json:"flavor" enum:"standard,vector"`
-	Preset             string       `json:"preset"`
-	Storage            string       `json:"storage"`
-	StorageGrowthLimit string       `json:"storageGrowthLimit,omitempty"`
-	Shape              string       `json:"shape" enum:"single,highly-available"`
-	ReadReplicas       int32        `json:"readReplicas"`
-	State              string       `json:"state" enum:"running,stopped" doc:"The state it should be in."`
-	DeletionProtection bool         `json:"deletionProtection"`
-	Backup             BackupPolicy `json:"backup"`
-	MaintenanceWindow  *Window      `json:"maintenanceWindow,omitempty" doc:"Left out, the project's applies."`
-	Exposure           Exposure     `json:"exposure"`
-	Postgres           Postgres     `json:"postgres"`
-	CreatedBy          *Owner       `json:"createdBy,omitempty"`
-	CreatedAt          time.Time    `json:"createdAt"`
-	CanManage          bool         `json:"canManage" doc:"Whether you may change it."`
-	RunningVersion     string       `json:"runningVersion,omitempty" example:"18.6"`
-	Instances          int32        `json:"instances"`
-	ReadyInstances     int32        `json:"readyInstances"`
-	Endpoints          *Endpoints   `json:"endpoints,omitempty"`
-	Recovery           *Recovery    `json:"recovery,omitempty"`
-	Status             Status       `json:"status"`
+	Project            string            `json:"project"`
+	Name               string            `json:"name"`
+	Engine             string            `json:"engine" enum:"postgres"`
+	Flavor             string            `json:"flavor" enum:"standard,vector"`
+	Preset             string            `json:"preset"`
+	Storage            string            `json:"storage"`
+	StorageGrowthLimit string            `json:"storageGrowthLimit,omitempty"`
+	Shape              string            `json:"shape" enum:"single,highly-available"`
+	ReadReplicas       int32             `json:"readReplicas"`
+	State              string            `json:"state" enum:"running,stopped" doc:"The state it should be in."`
+	DeletionProtection bool              `json:"deletionProtection"`
+	Backup             BackupPolicy      `json:"backup"`
+	MaintenanceWindow  *Window           `json:"maintenanceWindow,omitempty" doc:"Left out, the project's applies."`
+	Exposure           Exposure          `json:"exposure"`
+	Postgres           Postgres          `json:"postgres"`
+	CreatedBy          *Owner            `json:"createdBy,omitempty"`
+	CreatedAt          time.Time         `json:"createdAt"`
+	CanManage          bool              `json:"canManage" doc:"Whether you may change it."`
+	RunningVersion     string            `json:"runningVersion,omitempty" example:"18.6"`
+	Instances          int32             `json:"instances"`
+	ReadyInstances     int32             `json:"readyInstances"`
+	Endpoints          *Endpoints        `json:"endpoints,omitempty"`
+	Recovery           *Recovery         `json:"recovery,omitempty"`
+	Status             Status            `json:"status"`
+	Operation          *OperationSummary `json:"operation,omitempty" doc:"The change that is running, or the last one. Only one runs at a time."`
 }
 
 // NewDatabase asks for one.
@@ -124,7 +130,7 @@ func databaseOf(who identity.Principal, p *v1alpha1.Project, db *v1alpha1.Databa
 		ReadReplicas: spec.ReadReplicas, State: spec.State, DeletionProtection: spec.Shape == v1alpha1.ShapeHighlyAvailable, Backup: BackupPolicy{spec.Backup.RetentionDays},
 		MaintenanceWindow: windowOf(spec.MaintenanceWindow), Exposure: Exposure{spec.Exposure.External, spec.Exposure.AllowedAddresses}, CreatedAt: db.CreationTimestamp.UTC(),
 		CanManage:      who.May(identity.ManageDatabase, identity.Target{Project: p.Name, Groups: p.Spec.Groups, Database: db.Name, CreatedBy: db.Annotations[AnnotationCreatedBy]}),
-		RunningVersion: db.Status.Version, Instances: db.Status.Instances, ReadyInstances: db.Status.ReadyInstances, Status: statusOf(db, db.Status.Status)}
+		RunningVersion: db.Status.Version, Instances: db.Status.Instances, ReadyInstances: db.Status.ReadyInstances, Status: statusOf(db, db.Status.Status), Operation: current(db)}
 	if spec.DeletionProtection != nil {
 		out.DeletionProtection = *spec.DeletionProtection
 	}
@@ -209,6 +215,7 @@ func (s *server) databases(api huma.API) {
 			InProject
 			Body NewDatabase
 		}) (*body[Database], error) {
+			note(ctx, func(e *history.Entry) { e.Database, e.Detail = in.Body.Name, described(in.Body) })
 			if _, err := s.in(ctx, in.Project, identity.CreateDatabase, nil); err != nil {
 				return nil, err
 			}
@@ -217,9 +224,11 @@ func (s *server) databases(api huma.API) {
 				return nil, err
 			}
 			db.Namespace = project.Namespace(in.Project)
+			operation.StampNew(db, v1alpha1.OperationCreate, requester(caller(ctx)))
 			if err := s.Client.Create(ctx, db); err != nil {
 				return nil, err
 			}
+			note(ctx, func(e *history.Entry) { e.Operation = operation.Change(db, db.Generation) })
 			return s.answer(ctx, in.Project, db)
 		})
 	add(api, s, "databases", "update-database", http.MethodPatch, "/projects/{project}/databases/{database}", "Change, stop or start a database", http.StatusOK,
@@ -227,27 +236,70 @@ func (s *server) databases(api huma.API) {
 			OnDatabase
 			Body DatabaseChange
 		}) (*body[Database], error) {
-			db, err := s.database(ctx, in.Project, in.Database, identity.ManageDatabase)
+			var db *v1alpha1.Database
+			err := s.retried(func() (err error) {
+				if db, err = s.database(ctx, in.Project, in.Database, identity.ManageDatabase); err != nil {
+					return err
+				}
+				before := db.DeepCopy()
+				if err := in.Body.apply(&db.Spec); err != nil {
+					return err
+				}
+				note(ctx, func(e *history.Entry) { e.Detail = differences(&before.Spec, &db.Spec) })
+				name := stampChange(caller(ctx), before, db)
+				if name == "" {
+					return nil
+				}
+				if err := s.change(ctx, db, before); err != nil {
+					return err
+				}
+				note(ctx, func(e *history.Entry) { e.Operation = name })
+				return nil
+			})
 			if err != nil {
-				return nil, err
-			}
-			before := db.DeepCopy()
-			if err := in.Body.apply(&db.Spec); err != nil {
-				return nil, err
-			}
-			if err := s.change(ctx, db, before); err != nil {
 				return nil, err
 			}
 			return s.answer(ctx, in.Project, db)
 		})
-	add(api, s, "databases", "delete-database", http.MethodDelete, "/projects/{project}/databases/{database}", "Delete a database", http.StatusNoContent,
-		func(ctx context.Context, in *OnDatabase) (*nothing, error) {
-			db, err := s.database(ctx, in.Project, in.Database, identity.ManageDatabase)
+	add(api, s, "databases", "delete-database", http.MethodDelete, "/projects/{project}/databases/{database}", "Delete a database. The answer has the operation, to follow it", http.StatusAccepted,
+		func(ctx context.Context, in *OnDatabase) (*body[OperationSummary], error) {
+			var db *v1alpha1.Database
+			err := s.retried(func() (err error) {
+				if db, err = s.database(ctx, in.Project, in.Database, identity.ManageDatabase); err != nil || !db.DeletionTimestamp.IsZero() {
+					return err
+				}
+				// Who asked goes first. If the delete then fails, nobody has been told that it is done.
+				before := db.DeepCopy()
+				operation.Stamp(db, operation.Request{Operation: operation.Name(db, operation.Delete), Type: v1alpha1.OperationDelete, Requester: requester(caller(ctx))})
+				if err := s.change(ctx, db, before); err != nil {
+					return err
+				}
+				return s.Client.Delete(ctx, db, client.Preconditions{UID: &db.UID})
+			})
 			if err != nil {
 				return nil, err
 			}
-			return nil, s.Client.Delete(ctx, db, client.Preconditions{UID: &db.UID})
+			name := operation.Name(db, operation.Delete)
+			note(ctx, func(e *history.Entry) { e.Operation = name })
+			if last := db.Status.LastOperation; last != nil && last.Name == name {
+				return &body[OperationSummary]{*summaryOf(last)}, nil
+			}
+			return &body[OperationSummary]{*pending(operation.Request{Type: v1alpha1.OperationDelete}, name)}, nil
 		})
+}
+
+// retried does something again that failed because the controller wrote at the same moment, as
+// it does whenever it has something new to say about a database.
+func (s *server) retried(do func() error) error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		err := do()
+		// The admission check's refusal while an operation runs is a conflict too, and does not
+		// pass that quickly.
+		if status := apierrors.APIStatus(nil); errors.As(err, &status) && deniedBy.MatchString(status.Status().Message) {
+			return s.translate(err)
+		}
+		return err
+	})
 }
 
 func mayView(who identity.Principal, p *v1alpha1.Project, db *v1alpha1.Database) bool {
