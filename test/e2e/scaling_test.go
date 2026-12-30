@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -27,7 +26,7 @@ const target = 10 * time.Second
 // startWriters has four writers in the client's pod write through the pooler, each time over a
 // new connection, as in docs/p0/switchover.sh. What it returns gives the longest and the usual
 // time that one went without a commit, since the last time it was asked.
-func startWriters(t *testing.T, name, host string) func(t *testing.T) (longest, usual time.Duration) {
+func startWriters(t *testing.T, name, host string) func(t *testing.T) (longest, usual time.Duration, during string) {
 	t.Helper()
 	pod := "client-" + name
 	in := func(t *testing.T, script string) string {
@@ -39,15 +38,23 @@ for w in 1 2 3 4; do
   while :; do
     PGCONNECT_TIMEOUT=2 timeout 3 psql "host=%[1]s user=%[2]s dbname=%[2]s sslmode=require" -qc 'insert into written default values' 2>/dev/null && date +%%s%%N >>/tmp/$w
   done </dev/null >/dev/null 2>&1 &
-done`, host, name))
+done
+while sleep 1; do
+  echo "$(date +%%s) $(awk '/^some/ { sub("total=", "", $5); printf "%%s ", $5 }' /proc/pressure/io /proc/pressure/cpu)"
+done </dev/null >/tmp/pressure 2>/dev/null &`, host, name))
 	from := "0"
-	return func(t *testing.T) (time.Duration, time.Duration) {
+	return func(t *testing.T) (time.Duration, time.Duration, string) {
 		t.Helper()
 		var gaps []int
-		for line := range strings.Lines(in(t, `for w in 1 2 3 4; do awk -v from=`+from+` '$1 >= from { if (last) print int(($1 - last) / 1e6); last = $1 }' /tmp/$w; done`)) {
-			gap, err := strconv.Atoi(strings.TrimSpace(line))
+		var start int
+		for line := range strings.Lines(in(t, `for w in 1 2 3 4; do awk -v from=`+from+` '$1 >= from { if (last) print int(($1 - last) / 1e6), int(last / 1e9); last = $1 }' /tmp/$w; done`)) {
+			var gap, at int
+			_, err := fmt.Sscan(line, &gap, &at)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if len(gaps) == 0 || gap > slices.Max(gaps) {
+				start = at
 			}
 			gaps = append(gaps, gap)
 		}
@@ -56,7 +63,12 @@ done`, host, name))
 			t.Fatalf("the writers do not write: %d commits", len(gaps))
 		}
 		slices.Sort(gaps)
-		return time.Duration(gaps[len(gaps)-1]) * time.Millisecond, time.Duration(gaps[len(gaps)/2]) * time.Millisecond
+		longest := gaps[len(gaps)-1]
+		// How long something on this machine waited for its disk or processor meanwhile. It tells a
+		// database that was away from a machine that was too busy.
+		during := in(t, fmt.Sprintf(`awk -v from=%d -v to=%d '$1 >= from && $1 <= to + 1 { if (!n++) { t = $1; io = $2; cpu = $3 } last = $1; i = $2; c = $3 }
+END { if (last > t) printf "from %%s, for %%d s, something waited %%d%%%% of the time for the disk and %%d%%%% for a processor", strftime("%%T", t), last - t, (i - io) / (last - t) / 1e4, (c - cpu) / (last - t) / 1e4 }' /tmp/pressure`, start, start+longest/1000+1))
+		return time.Duration(longest) * time.Millisecond, time.Duration(gaps[len(gaps)/2]) * time.Millisecond, during
 	}
 }
 
@@ -121,10 +133,12 @@ func scaling(t *testing.T, c client.Client) {
 		t.Helper()
 		db := waitReady(t, c, name)
 		time.Sleep(3 * time.Second)
-		longest, usual := waited(t)
-		t.Logf("no writes for at most %s, usually %s", longest, usual)
+		longest, usual, during := waited(t)
+		t.Logf("no writes for at most %s, usually %s; %s", longest, usual, during)
 		if longest > most {
 			t.Errorf("nothing could be written for %s, and %s is allowed", longest, most)
+			t.Logf("the primary's log:\n%s", must(t, "logs", primary(t, name), "-c", "postgres", "--since=3m"))
+			t.Logf("the poolers' logs:\n%s", must(t, "logs", "-l", "cnpg.io/poolerName="+name+"-pooled", "--since=3m", "--prefix", "--tail=200"))
 		}
 		// The read-only endpoint is there when there is a replica to read.
 		now := *db.Status.Endpoints
@@ -147,9 +161,18 @@ func scaling(t *testing.T, c client.Client) {
 		brief = 6 * time.Second
 	)
 
+	started := func(t *testing.T) string {
+		t.Helper()
+		pod := primary(t, name)
+		return pod + " " + must(t, "exec", pod, "-c", "postgres", "--", "psql", "-qAt", "-c", "select pg_postmaster_start_time()")
+	}
 	t.Run("single to highly available", func(t *testing.T) {
+		before := started(t)
 		change(t, func(s *v1alpha1.DatabaseSpec) { s.Shape = v1alpha1.ShapeHighlyAvailable })
 		done(t, 2, brief)
+		if now := started(t); now != before {
+			t.Errorf("the primary restarted: it was %s, and is %s", before, now)
+		}
 		if nodes := strings.Fields(must(t, "get", "pods", "-l", "cnpg.io/podRole=instance,cnpg.io/cluster="+name, "-o", "jsonpath={.items[*].spec.nodeName}")); len(nodes) != 2 || nodes[0] == nodes[1] {
 			t.Errorf("they are on %v", nodes)
 		}
