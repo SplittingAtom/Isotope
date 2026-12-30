@@ -23,6 +23,8 @@ type Observed struct {
 	Version string
 	// Instances that should run, and that are ready.
 	Instances, ReadyInstances int32
+	// Endpoints of the database, which never change (S4).
+	Endpoints *v1alpha1.Endpoints
 }
 
 // Engine runs databases of one kind. The controller tickets add to it.

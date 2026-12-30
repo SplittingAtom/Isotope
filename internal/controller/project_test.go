@@ -10,6 +10,7 @@ import (
 
 	admissionv1 "k8s.io/api/admissionregistration/v1"
 	corev1 "k8s.io/api/core/v1"
+	schedulingv1 "k8s.io/api/scheduling/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -326,8 +327,14 @@ func TestProjects(t *testing.T) {
 		if err := c.Delete(t.Context(), p); err != nil {
 			t.Fatal(err)
 		}
-		pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "iso-apps", Name: "late-1"}, Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "postgres", Image: "example.com/postgres"}}}}
-		create(t, database("iso-apps", "late"), pod)
+		// Only a database's pod holds the project; somebody's own pod does not.
+		if err := c.Create(t.Context(), &schedulingv1.PriorityClass{ObjectMeta: metav1.ObjectMeta{Name: controller.DatabasePriorityClass}}); err != nil {
+			t.Fatal(err)
+		}
+		other := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "iso-apps", Name: "other"}, Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "shell", Image: "example.com/shell"}}}}
+		pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "iso-apps", Name: "late-1"}, Spec: corev1.PodSpec{PriorityClassName: controller.DatabasePriorityClass, Containers: []corev1.Container{{Name: "postgres", Image: "example.com/postgres",
+			Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: *amount("100m"), corev1.ResourceMemory: *amount("64Mi")}}}}}}
+		create(t, database("iso-apps", "late"), pod, other)
 		startController(t, config, nil)
 		waitFor(t, "apps", v1alpha1.PhaseDeleting, "NotEmpty")
 		var namespace corev1.Namespace
