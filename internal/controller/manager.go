@@ -24,6 +24,8 @@ type Options struct {
 	Namespace string
 	// DefaultQuota applies where a project sets no limit. All four are needed.
 	DefaultQuota v1alpha1.Quota
+	// MaxRetentionDays is the most a database's backups are kept.
+	MaxRetentionDays int32
 	// DefaultProject is created in a new installation, or none when empty.
 	DefaultProject string
 	// Engines that run databases.
@@ -80,7 +82,8 @@ func New(cluster *rest.Config, options Options) (ctrl.Manager, error) {
 		return nil, err
 	}
 	if options.Webhook != nil {
-		if err := ctrl.NewWebhookManagedBy(manager, &v1alpha1.Project{}).WithValidator(admission.Project{Reader: manager.GetAPIReader()}).Complete(); err != nil {
+		if err := (&admission.Check{Reader: manager.GetAPIReader(), Engines: options.Engines, DefaultQuota: options.DefaultQuota,
+			MaxRetentionDays: options.MaxRetentionDays}).Register(manager); err != nil {
 			return nil, err
 		}
 	}

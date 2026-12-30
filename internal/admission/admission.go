@@ -1,0 +1,274 @@
+// Package admission is the check that every write to an Isotope resource passes, whoever makes
+// it (R-MODEL-3). The resource definitions check what can be seen in one resource alone; this
+// checks it against the others.
+package admission
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
+
+	"github.com/splittingatom/isotope/api/v1alpha1"
+	"github.com/splittingatom/isotope/internal/engine"
+	"github.com/splittingatom/isotope/internal/project"
+)
+
+// Check holds what the checks need to know.
+type Check struct {
+	// Reader without a cache: what was written a moment ago has to count.
+	Reader  client.Reader
+	Engines engine.Set
+	// DefaultQuota applies where a project sets no limit.
+	DefaultQuota v1alpha1.Quota
+	// MaxRetentionDays is the most a database's backups are kept (R-BKP-2).
+	MaxRetentionDays int32
+}
+
+// +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=objectstores;parameterpolicies;projects;databases,verbs=get;list
+// +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-project,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=projects,verbs=create;update;delete,versions=v1alpha1,name=project.isotope.splittingatom.io,admissionReviewVersions=v1
+// +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-database,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=databases,verbs=create;update,versions=v1alpha1,name=database.isotope.splittingatom.io,admissionReviewVersions=v1
+// +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-credential,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=credentials,verbs=create,versions=v1alpha1,name=credential.isotope.splittingatom.io,admissionReviewVersions=v1
+// +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-backup,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=backups,verbs=create,versions=v1alpha1,name=backup.isotope.splittingatom.io,admissionReviewVersions=v1
+// +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-restore,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=restores,verbs=create,versions=v1alpha1,name=restore.isotope.splittingatom.io,admissionReviewVersions=v1
+// +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-computepreset,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=computepresets,verbs=create;update;delete,versions=v1alpha1,name=computepreset.isotope.splittingatom.io,admissionReviewVersions=v1
+// +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-objectstore,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=objectstores,verbs=delete,versions=v1alpha1,name=objectstore.isotope.splittingatom.io,admissionReviewVersions=v1
+
+// Register serves the checks from the manager's webhook server.
+func (c *Check) Register(manager ctrl.Manager) error {
+	return errors.Join(
+		serve(manager, &v1alpha1.Project{}, validator[*v1alpha1.Project]{write: c.project, remove: c.deleteProject}),
+		serve(manager, &v1alpha1.Database{}, validator[*v1alpha1.Database]{write: c.database}),
+		serve(manager, &v1alpha1.Credential{}, validator[*v1alpha1.Credential]{write: func(ctx context.Context, _, o *v1alpha1.Credential) error {
+			return c.databaseExists(ctx, o, o.Spec.Database)
+		}}),
+		serve(manager, &v1alpha1.Backup{}, validator[*v1alpha1.Backup]{write: func(ctx context.Context, _, o *v1alpha1.Backup) error {
+			return c.databaseExists(ctx, o, o.Spec.Database)
+		}}),
+		serve(manager, &v1alpha1.Restore{}, validator[*v1alpha1.Restore]{write: c.restore}),
+		serve(manager, &v1alpha1.ComputePreset{}, validator[*v1alpha1.ComputePreset]{write: c.preset, remove: c.deletePreset}),
+		serve(manager, &v1alpha1.ObjectStore{}, validator[*v1alpha1.ObjectStore]{remove: c.deleteStore}),
+	)
+}
+
+func serve[T runtime.Object](manager ctrl.Manager, kind T, v validator[T]) error {
+	return ctrl.NewWebhookManagedBy(manager, kind).WithValidator(v).Complete()
+}
+
+// validator fits the checks of one kind to the library. before is nil on a create.
+type validator[T runtime.Object] struct {
+	write  func(ctx context.Context, before, after T) error
+	remove func(ctx context.Context, object T) error
+}
+
+func (v validator[T]) ValidateCreate(ctx context.Context, object T) (admission.Warnings, error) {
+	if v.write == nil {
+		return nil, nil
+	}
+	var none T
+	return nil, v.write(ctx, none, object)
+}
+
+func (v validator[T]) ValidateUpdate(ctx context.Context, before, after T) (admission.Warnings, error) {
+	if v.write == nil {
+		return nil, nil
+	}
+	return nil, v.write(ctx, before, after)
+}
+
+func (v validator[T]) ValidateDelete(ctx context.Context, object T) (admission.Warnings, error) {
+	if v.remove == nil {
+		return nil, nil
+	}
+	return nil, v.remove(ctx, object)
+}
+
+// projectOf finds the project whose namespace an object is in.
+func (c *Check) projectOf(ctx context.Context, object client.Object) (*v1alpha1.Project, error) {
+	var projects v1alpha1.ProjectList
+	if err := c.Reader.List(ctx, &projects); err != nil {
+		return nil, err
+	}
+	for i := range projects.Items {
+		p := &projects.Items[i]
+		if project.Namespace(p.Name) != object.GetNamespace() {
+			continue
+		}
+		var namespace corev1.Namespace
+		if err := c.Reader.Get(ctx, client.ObjectKey{Name: object.GetNamespace()}, &namespace); err != nil {
+			return nil, err
+		}
+		if !project.Owns(p, &namespace) {
+			break
+		}
+		if !p.DeletionTimestamp.IsZero() {
+			return nil, fmt.Errorf("project %q is being deleted", p.Name)
+		}
+		return p, nil
+	}
+	return nil, fmt.Errorf("the namespace %q does not belong to a project; use the namespace that a project's status names", object.GetNamespace())
+}
+
+func (c *Check) database(ctx context.Context, before, db *v1alpha1.Database) error {
+	// Labels, finalizers and the like. A database must stay changeable in these whatever has
+	// become of what it refers to.
+	if before != nil && equality.Semantic.DeepEqual(before.Spec, db.Spec) {
+		return nil
+	}
+	if db.Spec.Storage.Sign() <= 0 {
+		return errors.New("storage must be more than nothing, such as 10Gi")
+	}
+	if before != nil && db.Spec.Storage.Cmp(before.Spec.Storage) < 0 {
+		return fmt.Errorf("storage cannot shrink: it is %s, and %s was requested", before.Spec.Storage.String(), db.Spec.Storage.String())
+	}
+	if limit := db.Spec.StorageGrowthLimit; limit != nil && limit.Cmp(db.Spec.Storage) < 0 {
+		return fmt.Errorf("storageGrowthLimit is %s, which is less than the storage of %s", limit.String(), db.Spec.Storage.String())
+	}
+	if days := db.Spec.Backup.RetentionDays; days > c.MaxRetentionDays && (before == nil || days > before.Spec.Backup.RetentionDays) {
+		return fmt.Errorf("backups can be kept for at most %d days here, and %d were requested", c.MaxRetentionDays, days)
+	}
+	p, err := c.projectOf(ctx, db)
+	if err != nil {
+		return err
+	}
+	if before == nil {
+		if err := c.storeWorks(ctx, p); err != nil {
+			return err
+		}
+	}
+	e, err := c.Engines.For(db)
+	if err != nil {
+		return err
+	}
+	if err := e.Validate(ctx, c.Reader, before, db); err != nil {
+		return err
+	}
+	return c.withinQuota(ctx, p, before, db)
+}
+
+// storeWorks refuses a database that could not be backed up (R-BKP-3).
+func (c *Check) storeWorks(ctx context.Context, p *v1alpha1.Project) error {
+	if p.Spec.ObjectStore == "" {
+		return fmt.Errorf("project %q has no object store for backups, and every database is backed up; a platform administrator can give it one", p.Name)
+	}
+	var store v1alpha1.ObjectStore
+	err := c.Reader.Get(ctx, client.ObjectKey{Name: p.Spec.ObjectStore}, &store)
+	if apierrors.IsNotFound(err) || err == nil && store.Status.Phase != v1alpha1.PhaseReady {
+		return fmt.Errorf("the object store %q of project %q is not working, and every database is backed up; a platform administrator can check it", p.Spec.ObjectStore, p.Name)
+	}
+	return err
+}
+
+func (c *Check) withinQuota(ctx context.Context, p *v1alpha1.Project, before, db *v1alpha1.Database) error {
+	use := func(db *v1alpha1.Database) (project.Amounts, error) {
+		var preset v1alpha1.ComputePreset
+		err := c.Reader.Get(ctx, client.ObjectKey{Name: db.Spec.Preset}, &preset)
+		return project.Use(db, &preset), err
+	}
+	after, err := use(db)
+	if apierrors.IsNotFound(err) {
+		var presets v1alpha1.ComputePresetList
+		if err := c.Reader.List(ctx, &presets); err != nil {
+			return err
+		}
+		names := make([]string, len(presets.Items))
+		for i, p := range presets.Items {
+			names[i] = p.Name
+		}
+		return fmt.Errorf("there is no compute preset %q; the presets are: %s", db.Spec.Preset, strings.Join(names, ", "))
+	}
+	if err != nil {
+		return err
+	}
+	var was project.Amounts
+	if before != nil {
+		if was, err = use(before); err != nil {
+			return err
+		}
+	}
+	others, err := project.Used(ctx, c.Reader, p.Name, db.Name)
+	if err != nil {
+		return err
+	}
+	if over := project.Exceeds(project.Effective(p.Spec.Quota, c.DefaultQuota), others, was, after); over != "" {
+		return fmt.Errorf("project %q does not have enough quota left: %s", p.Name, over)
+	}
+	return nil
+}
+
+// databaseExists checks what a resource refers to in its own project.
+func (c *Check) databaseExists(ctx context.Context, object client.Object, name string) error {
+	p, err := c.projectOf(ctx, object)
+	if err != nil {
+		return err
+	}
+	var db v1alpha1.Database
+	err = c.Reader.Get(ctx, client.ObjectKey{Namespace: object.GetNamespace(), Name: name}, &db)
+	if apierrors.IsNotFound(err) || err == nil && !db.DeletionTimestamp.IsZero() {
+		return fmt.Errorf("project %q has no database %q", p.Name, name)
+	}
+	return err
+}
+
+// restore checks the target only. The source may be a database that was deleted. What the new
+// one takes from the quota is checked when it is created.
+func (c *Check) restore(ctx context.Context, _, r *v1alpha1.Restore) error {
+	p, err := c.projectOf(ctx, r)
+	if err != nil {
+		return err
+	}
+	err = c.Reader.Get(ctx, client.ObjectKey{Namespace: r.Namespace, Name: r.Spec.Target.Name}, &v1alpha1.Database{})
+	if err == nil {
+		return fmt.Errorf("project %q already has a database %q; a restore makes a new one, so give another name", p.Name, r.Spec.Target.Name)
+	}
+	return client.IgnoreNotFound(err)
+}
+
+func (c *Check) preset(_ context.Context, before, p *v1alpha1.ComputePreset) error {
+	if before != nil && equality.Semantic.DeepEqual(before.Spec, p.Spec) {
+		return nil
+	}
+	s := p.Spec
+	if s.CPU.Sign() <= 0 || s.Memory.Sign() <= 0 || s.Postgres.SharedBuffers.Sign() <= 0 || s.Postgres.EffectiveCacheSize.Sign() <= 0 ||
+		s.Postgres.WorkMem.Sign() <= 0 || s.Postgres.MaintenanceWorkMem.Sign() <= 0 {
+		return errors.New("every amount of a compute preset must be more than nothing")
+	}
+	if s.Postgres.SharedBuffers.Cmp(s.Memory) >= 0 {
+		return fmt.Errorf("sharedBuffers is %s, which has to be less than the memory of %s", s.Postgres.SharedBuffers.String(), s.Memory.String())
+	}
+	return nil
+}
+
+func (c *Check) deletePreset(ctx context.Context, p *v1alpha1.ComputePreset) error {
+	var databases v1alpha1.DatabaseList
+	if err := c.Reader.List(ctx, &databases); err != nil {
+		return err
+	}
+	for _, db := range databases.Items {
+		if db.Spec.Preset == p.Name {
+			return fmt.Errorf("the compute preset %q is in use, by database %q in %q among others; give those another preset first", p.Name, db.Name, db.Namespace)
+		}
+	}
+	return nil
+}
+
+func (c *Check) deleteStore(ctx context.Context, s *v1alpha1.ObjectStore) error {
+	var projects v1alpha1.ProjectList
+	if err := c.Reader.List(ctx, &projects); err != nil {
+		return err
+	}
+	for _, p := range projects.Items {
+		if p.Spec.ObjectStore == s.Name {
+			return fmt.Errorf("the object store %q is in use by project %q; give the project another one first", s.Name, p.Name)
+		}
+	}
+	return nil
+}

@@ -36,6 +36,10 @@ type Engine interface {
 	// Defaults are the resources of the platform administrator that a new installation starts
 	// with, a list for each kind.
 	Defaults() []client.ObjectList
+	// Validate refuses what the engine could not run, against what the administrator has
+	// published. before is nil for a new database. What a database has already is not refused,
+	// even if it is no longer on offer.
+	Validate(ctx context.Context, reader client.Reader, before, after *v1alpha1.Database) error
 	// Reconcile makes the database what its spec says, as far as is possible now, and says how
 	// far that is. Something wrong that a person has to put right is a Failed phase and not an
 	// error.
