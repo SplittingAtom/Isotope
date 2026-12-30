@@ -1,0 +1,7 @@
+.git
+.claude
+bin
+docs
+**/node_modules
+console/dist
+console/coverage

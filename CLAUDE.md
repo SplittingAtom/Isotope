@@ -1,0 +1,116 @@
+# Isotope
+
+The database product of the Splittingatom platform: a control plane, installed into a
+Kubernetes cluster, through which people and agents provision Postgres databases and which then
+owns their lifecycle. It runs upstream Postgres with CloudNativePG.
+
+**The spec** is `Product/Isotope/Spec - Isotope v1.md` in the factory vault, two folders above
+this repository; `docs/spec/isotope-v1.md` is a copy, and the vault file wins. Requirement ids
+(R-CONN-4) and acceptance criteria (ac-4) in tickets refer to it. Its section 12 records the
+decisions Chris took. Do not reopen them: if one is unworkable, stop and ask.
+
+## Non-negotiables
+
+- **No secret where it does not belong.** No password, key or token in a log line, event, metric,
+  audit entry, error body, MCP tool input or output, or API response. The one exception is the
+  one-time credential a person asks for. Object store keys and database passwords live in
+  Kubernetes Secrets that Isotope creates.
+- **Agents never receive a database credential.** No tool returns a password, or a connection
+  string containing one. An agent gets the Secret's name and namespace.
+- **Upstream Postgres only**, run by CloudNativePG: standard images plus the CloudNativePG
+  project's extension images. No patched Postgres, no Postgres or extension images of our own.
+- **No AGPL component**, and no dependency whose terms forbid offering it as a service. This
+  covers images and charts too, which the CI check does not see.
+- **Users and agents never need Kubernetes credentials.** The API server is the only writer of
+  Isotope resources for them. The admission check applies the same validation and quota to an
+  administrator's direct apply.
+- **Never in the data path** between an application and its database, except for SQL run through
+  the console and MCP server. With every Isotope component stopped, databases keep serving,
+  failing over and backing up.
+- **A backup stands behind every destructive action** on a database.
+- **Nothing tells a person to run a command.** After the Helm install, everything is possible in
+  the console, and everything a user does is an MCP tool. A gap is a defect.
+- **No approvals in version 1.** What role and quota allow runs at once, so the audit trail,
+  deletion protection and restore-after-delete must be complete. An operation's status leaves
+  room for a held state.
+- **Catalyst is the only identity source.** No users, passwords or login page here, no static
+  tokens, no development identity provider.
+- **The repository is private, and still:** no keys, hosts, addresses or cluster details in
+  tracked files, commit messages, pull requests or ticket text. Use `example.com`.
+- **Images are built by CI from a commit on `main`.** Never deploy a local build.
+- **Errors say what was wrong and what would be accepted.** A quota refusal states the requested
+  and the available amounts.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `cmd/isotope-controller`, `cmd/isotope-api`, `cmd/isotope-mcp` | The three binaries, one Go module. Entry points only; logic goes in `internal/`. |
+| `internal/process` | What every binary shares: `version` command, JSON logs, `/healthz`, `/readyz`, clean shutdown. |
+| `internal/version` | Version and commit, set by CI at link time. |
+| `console/` | Web console: TypeScript, React, Vite, Vitest. Follow the vault's `LLM-notes/ui-library-choices.md` for libraries. |
+| `charts/isotope/` | The Helm chart. A skeleton until ISO-25. |
+| `build/` | `Dockerfile` for the Go binaries (`--build-arg BINARY=`), `console.Dockerfile`, `nginx.conf`. |
+| `hack/licencecheck` | The licence check. Add a licence to its accepted list only after reading its terms. |
+| `hack/smoke-image.sh` | Runs an image non-root with a read-only root filesystem. |
+| `docs/spec/` | The copy of the spec. |
+
+Keep this table and the commands below true as the repository grows.
+
+## Build and test
+
+```bash
+make -j test    # Go tests with the race detector, console tests
+make -j lint    # go vet, golangci-lint, console lint and build, chart lint, licences
+make build      # binaries into bin/
+```
+
+Needs Go, Node and Docker. `make` builds pinned `golangci-lint`, `helm` and `kind` into `bin/`
+when a target needs them. TypeScript stays on 6.0 until `typescript-eslint` supports 7.
+
+- Write tests with the code, refusals as well as the happy path. Controller and API tests run
+  against a real Kubernetes API with a real CloudNativePG, not a fake.
+- When something fails, fix the defect and add the test that would have caught it. Never weaken a
+  test, widen a check or add a bypass to get to green.
+- Measure rather than assume, and record how. Report a partial run as partial.
+
+## Workflow
+
+**Hadron** holds the tickets: project `isotope`, spec `ISO-S1`. There is no `jq` on the factory
+machine; use `python3`. From the vault root:
+
+```bash
+eval "$(Secrets/hadron-env.sh isotope)"
+BASE="$HADRON_API_URL/api/v1/projects/$HADRON_PROJECT"; AUTH="X-API-Key: $HADRON_API_KEY"
+curl -s -H "$AUTH" "$BASE/ignite?agent=<your-id>"     # start every session here
+curl -s "$HADRON_API_URL/api/v1/agent-api"            # the API reference
+```
+
+1. Follow the recorded dependencies, not the ticket numbers. When a ticket's blockers are done and
+   you are about to start it, move it from `backlog` to `ready` (`POST /tickets/{id}/transition`)
+   and claim it. One at a time.
+2. Log progress. Record each acceptance criterion with its evidence
+   (`POST /tickets/{id}/criteria/{ac-id}`).
+3. Complete it with a summary that says what was and was not verified, the commit, the pull
+   request and the real test output. After the merge the ticket moves to `done`; Hadron does not
+   do that by itself.
+4. Store durable conventions and gotchas with `POST $BASE/memories`.
+
+**Git.** One branch and one pull request per ticket: `iso-<n>-<short-name>`, `(ISO-n)` in commit
+messages, merged to `main`. Get CI green and tell Chris; do not merge your own pull request unless
+he says you may. Use a git worktree when another session may be in this clone.
+
+**Stop and ask Chris**, with a decision in Hadron, when a spec decision is unworkable, a measured
+figure misses the spec's target, something cluster-wide or a credential is needed, a `catalyst`
+ticket is in the way, or a gate (ISO-6, ISO-27, ISO-51) is ready. Carry on with other tickets
+meanwhile. Other choices are yours: make them, and write the reason on the ticket and in the pull
+request.
+
+## The shared cluster
+
+It is live and other products run on it. Use a local throwaway cluster first. On the shared one,
+work only in namespaces you create, named `iso-…`, and delete them afterwards; never touch another
+namespace. Anything cluster-wide (operators, custom resource definitions, cluster roles, storage
+classes, shared ingress, nodes) needs Chris first. Never upgrade Kubernetes, k3s or containerd,
+never read another product's data, and never point a test at the platform's live buckets. Say in
+the ticket and the pull request what you deployed and whether it is still there.
