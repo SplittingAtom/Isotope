@@ -136,6 +136,11 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              engine:
+                description: Engine that took the backup.
+                type: string
+              id:
+                type: string
               lastOperation:
                 description: LastOperation is the latest operation on this resource.
                 properties:
@@ -167,6 +172,12 @@ spec:
                   status describes.
                 format: int64
                 type: integer
+              path:
+                description: |-
+                  Path is the folder in the object store that holds the backup and the logs it needs, and
+                  ID the engine's own name for the backup in there. A restore needs both, also after the
+                  database is gone.
+                type: string
               phase:
                 description: Phase sums up the state in one word.
                 type: string

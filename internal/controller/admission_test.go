@@ -170,6 +170,18 @@ func TestAdmission(t *testing.T) {
 		negative := project("negative", "")
 		negative.Spec.Quota.Storage = amount("-1Gi")
 		refused(t, c.Create(t.Context(), negative), "cannot be less than 0")
+		var store v1alpha1.ObjectStore
+		if err := c.Get(t.Context(), client.ObjectKey{Name: "main"}, &store); err != nil {
+			t.Fatal(err)
+		}
+		store.Spec.Prefix = "elsewhere"
+		refused(t, c.Update(t.Context(), &store), `cannot change while project "apps" uses it`)
+		var apps v1alpha1.Project
+		if err := c.Get(t.Context(), client.ObjectKey{Name: "apps"}, &apps); err != nil {
+			t.Fatal(err)
+		}
+		apps.Spec.ObjectStore = "broken"
+		refused(t, c.Update(t.Context(), &apps), `cannot change from "main" while it has 3 databases`)
 		refused(t, c.Delete(t.Context(), &v1alpha1.ObjectStore{ObjectMeta: metav1.ObjectMeta{Name: "main"}}), `in use by project "apps"`)
 		refused(t, c.Delete(t.Context(), &v1alpha1.ComputePreset{ObjectMeta: metav1.ObjectMeta{Name: "medium"}}), `in use, by database "pair"`)
 		var preset v1alpha1.ComputePreset

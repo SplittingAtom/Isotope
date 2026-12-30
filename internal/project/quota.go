@@ -11,6 +11,29 @@ import (
 	"github.com/splittingatom/isotope/api/v1alpha1"
 )
 
+// BackupCPU and BackupMemory are what the backup helper in each database pod asks Kubernetes
+// for. It is not charged to the project (R-GOV-4 counts instances at their preset).
+var (
+	BackupCPU    = resource.MustParse("10m")
+	BackupMemory = resource.MustParse("64Mi")
+)
+
+// maxInstances of one database: a primary, a standby and five read replicas.
+const maxInstances = 7
+
+// Compute is what Kubernetes has to allow the pods of a project for its quota to fit. The
+// helpers come on top, for as many instances as there could be. The exact limit is the
+// admission check's; this one stands behind it.
+func Compute(quota v1alpha1.Quota) (cpu, memory resource.Quantity) {
+	pods := int64(*quota.Databases) * maxInstances
+	cpu, memory = BackupCPU.DeepCopy(), BackupMemory.DeepCopy()
+	cpu.Mul(pods)
+	memory.Mul(pods)
+	cpu.Add(*quota.CPU)
+	memory.Add(*quota.Memory)
+	return cpu, memory
+}
+
 // Amounts is a use of the four things a quota limits.
 type Amounts struct {
 	CPU, Memory, Storage resource.Quantity

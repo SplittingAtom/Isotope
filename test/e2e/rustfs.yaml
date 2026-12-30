@@ -1,0 +1,57 @@
+# A throwaway object store for the end-to-end tests. hack/e2e.sh makes its namespace and keys.
+apiVersion: v1
+kind: Service
+metadata: {name: rustfs, namespace: iso-store}
+spec:
+  selector: {app: rustfs}
+  type: NodePort
+  ports: [{port: 9000, nodePort: 30900}]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: rustfs, namespace: iso-store}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 5Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: rustfs, namespace: iso-store}
+spec:
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: rustfs}}
+  template:
+    metadata: {labels: {app: rustfs}}
+    spec:
+      securityContext: {fsGroup: 10001}
+      containers:
+        - name: rustfs
+          image: docker.io/rustfs/rustfs:1.1.0
+          env:
+            - {name: RUSTFS_VOLUMES, value: /data}
+            - {name: RUSTFS_ADDRESS, value: ":9000"}
+            - {name: RUSTFS_CONSOLE_ENABLE, value: "false"}
+            - {name: RUSTFS_ACCESS_KEY, valueFrom: {secretKeyRef: {name: object-store, key: ACCESS_KEY_ID}}}
+            - {name: RUSTFS_SECRET_KEY, valueFrom: {secretKeyRef: {name: object-store, key: SECRET_ACCESS_KEY}}}
+          readinessProbe: {tcpSocket: {port: 9000}, periodSeconds: 2}
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: rustfs}
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: create-bucket, namespace: iso-store}
+spec:
+  backoffLimit: 20
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: aws
+          image: docker.io/amazon/aws-cli:2.31.0
+          args: [--endpoint-url, "http://rustfs:9000", s3api, create-bucket, --bucket, backups]
+          env:
+            - {name: AWS_DEFAULT_REGION, value: us-east-1}
+            - {name: AWS_ACCESS_KEY_ID, valueFrom: {secretKeyRef: {name: object-store, key: ACCESS_KEY_ID}}}
+            - {name: AWS_SECRET_ACCESS_KEY, valueFrom: {secretKeyRef: {name: object-store, key: SECRET_ACCESS_KEY}}}

@@ -16,6 +16,7 @@ import (
 	"github.com/splittingatom/isotope/api/v1alpha1"
 	"github.com/splittingatom/isotope/internal/admission"
 	"github.com/splittingatom/isotope/internal/engine"
+	"github.com/splittingatom/isotope/internal/objectstore"
 )
 
 // Options are the settings of an installation.
@@ -30,6 +31,8 @@ type Options struct {
 	DefaultProject string
 	// Engines that run databases.
 	Engines engine.Set
+	// OpenStore connects to object stores; left out, it is objectstore.Open.
+	OpenStore objectstore.Opener
 	// Webhook serves the admission check, or nil to leave it out.
 	Webhook webhook.Server
 	Log     *slog.Logger
@@ -72,10 +75,20 @@ func New(cluster *rest.Config, options Options) (ctrl.Manager, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := (&projectReconciler{Client: manager.GetClient(), live: manager.GetAPIReader(), defaults: options.DefaultQuota}).setup(manager); err != nil {
+	if options.OpenStore == nil {
+		options.OpenStore = objectstore.Open
+	}
+	stores := stores{reader: manager.GetClient(), live: manager.GetAPIReader(), namespace: options.Namespace, open: options.OpenStore}
+	if err := (&storeReconciler{Client: manager.GetClient(), stores: stores}).setup(manager); err != nil {
 		return nil, err
 	}
-	if err := (&databaseReconciler{Client: manager.GetClient(), engines: options.Engines}).setup(manager); err != nil {
+	if err := (&backupReconciler{Client: manager.GetClient(), stores: stores, engines: options.Engines}).setup(manager); err != nil {
+		return nil, err
+	}
+	if err := (&projectReconciler{Client: manager.GetClient(), live: manager.GetAPIReader(), namespace: options.Namespace, defaults: options.DefaultQuota}).setup(manager); err != nil {
+		return nil, err
+	}
+	if err := (&databaseReconciler{Client: manager.GetClient(), engines: options.Engines, stores: stores}).setup(manager); err != nil {
 		return nil, err
 	}
 	if err := manager.Add(&firstInstall{client: manager.GetClient(), live: manager.GetAPIReader(), project: options.DefaultProject, engines: options.Engines, log: options.Log}); err != nil {

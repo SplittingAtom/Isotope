@@ -18,6 +18,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 
 	"github.com/splittingatom/isotope/api/v1alpha1"
+	"github.com/splittingatom/isotope/internal/apply"
+	"github.com/splittingatom/isotope/internal/objectstore"
 	"github.com/splittingatom/isotope/internal/project"
 )
 
@@ -45,6 +47,10 @@ const (
 // +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=projects/status,verbs=update;patch
 // +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=projects/finalizers,verbs=update
 // +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=databases;backups,verbs=list
+// Kubernetes cannot limit who may create a Secret by its name, and it can for the rest.
+// +kubebuilder:rbac:groups="",resources=secrets,verbs=create
+// +kubebuilder:rbac:groups="",resources=secrets,resourceNames=isotope-object-store,verbs=patch
+// +kubebuilder:rbac:groups="",resources=secrets,namespace=isotope-system,verbs=get
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch;create;update;delete
 // +kubebuilder:rbac:groups="",resources=pods,verbs=list
 // +kubebuilder:rbac:groups="",resources=resourcequotas,verbs=get;list;watch;create;update;delete
@@ -52,8 +58,10 @@ const (
 // projectReconciler gives each project its namespace and quota.
 type projectReconciler struct {
 	client.Client
-	live     client.Reader
-	defaults v1alpha1.Quota
+	live client.Reader
+	// namespace of Isotope, where the keys of the object stores are.
+	namespace string
+	defaults  v1alpha1.Quota
 }
 
 func (r *projectReconciler) setup(manager ctrl.Manager) error {
@@ -61,6 +69,20 @@ func (r *projectReconciler) setup(manager ctrl.Manager) error {
 		For(&v1alpha1.Project{}).
 		Owns(&corev1.Namespace{}).
 		Owns(&corev1.ResourceQuota{}).
+		// New keys of its store have to reach it. The store's status changes with every test.
+		Watches(&v1alpha1.ObjectStore{}, handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, store client.Object) []ctrl.Request {
+			var projects v1alpha1.ProjectList
+			if err := r.List(ctx, &projects); err != nil {
+				return nil
+			}
+			var requests []ctrl.Request
+			for _, p := range projects.Items {
+				if p.Spec.ObjectStore == store.GetName() {
+					requests = append(requests, ctrl.Request{NamespacedName: client.ObjectKey{Name: p.Name}})
+				}
+			}
+			return requests
+		})).
 		// What its databases use is in its status.
 		Watches(&v1alpha1.Database{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, db client.Object) []ctrl.Request {
 			name, ok := strings.CutPrefix(db.GetNamespace(), project.Namespace(""))
@@ -167,7 +189,28 @@ func (r *projectReconciler) provide(ctx context.Context, p *v1alpha1.Project) (s
 	if p.Spec.ObjectStore == "" {
 		return state{v1alpha1.PhaseReady, "NoObjectStore", "Ready, but no database can be created until the project has an object store for backups."}, nil
 	}
+	if ok, err := r.copyKeys(ctx, p); err != nil {
+		return state{}, err
+	} else if !ok {
+		return state{v1alpha1.PhaseReady, "NoObjectStoreKeys", fmt.Sprintf("Ready, but no database can be created: the object store %q does not exist or has no keys.", p.Spec.ObjectStore)}, nil
+	}
 	return state{v1alpha1.PhaseReady, "Ready", "The project's namespace and quota are in place."}, nil
+}
+
+// copyKeys puts the keys of the project's store where its databases can use them, and says
+// whether there are any.
+func (r *projectReconciler) copyKeys(ctx context.Context, p *v1alpha1.Project) (bool, error) {
+	var store v1alpha1.ObjectStore
+	if err := r.Get(ctx, client.ObjectKey{Name: p.Spec.ObjectStore}, &store); err != nil {
+		return false, client.IgnoreNotFound(err)
+	}
+	keys, err := objectstore.KeysOf(ctx, r.live, r.namespace, store.Spec)
+	if err != nil {
+		return false, client.IgnoreNotFound(err)
+	}
+	return true, apply.Object(ctx, r.Client, p, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: project.StoreSecret, Namespace: project.Namespace(p.Name)}, Data: map[string][]byte{
+		objectstore.SecretKeyID: []byte(keys.AccessKeyID), objectstore.SecretAccess: []byte(keys.SecretAccessKey), objectstore.SecretRegion: []byte(store.Spec.Region),
+	}}, map[string]string{LabelProject: p.Name})
 }
 
 // counts says whether Kubernetes enforces the quota as it is written now. Before that it
@@ -209,13 +252,14 @@ func (r *projectReconciler) own(p *v1alpha1.Project, object client.Object) error
 
 // quotas mirrors a project's quota in Kubernetes' terms, by object name.
 func quotas(quota v1alpha1.Quota) map[string]corev1.ResourceQuotaSpec {
+	cpu, memory := project.Compute(quota)
 	return map[string]corev1.ResourceQuotaSpec{
 		resourceQuota: {Hard: corev1.ResourceList{
 			corev1.ResourceRequestsStorage:                                        *quota.Storage,
 			"count/databases." + corev1.ResourceName(v1alpha1.GroupVersion.Group): *resource.NewQuantity(int64(*quota.Databases), resource.DecimalSI),
 		}},
 		computeQuota: {
-			Hard: corev1.ResourceList{corev1.ResourceRequestsCPU: *quota.CPU, corev1.ResourceRequestsMemory: *quota.Memory},
+			Hard: corev1.ResourceList{corev1.ResourceRequestsCPU: cpu, corev1.ResourceRequestsMemory: memory},
 			ScopeSelector: &corev1.ScopeSelector{MatchExpressions: []corev1.ScopedResourceSelectorRequirement{{
 				ScopeName: corev1.ResourceQuotaScopePriorityClass, Operator: corev1.ScopeSelectorOpIn, Values: []string{DatabasePriorityClass},
 			}}},

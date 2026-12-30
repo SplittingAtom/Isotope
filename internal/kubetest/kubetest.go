@@ -38,6 +38,12 @@ func Start(t *testing.T) client.Client {
 	return start(t, envtest.WebhookInstallOptions{}).Client
 }
 
+// StartCluster starts an API server for a test that also runs the controller.
+func StartCluster(t *testing.T) *Cluster {
+	t.Helper()
+	return start(t, envtest.WebhookInstallOptions{})
+}
+
 // StartWithAdmission starts one that asks the admission check about every write. Until a test
 // serves it, those writes fail.
 func StartWithAdmission(t *testing.T) *Cluster {
@@ -67,7 +73,7 @@ func start(t *testing.T, webhooks envtest.WebhookInstallOptions) *Cluster {
 		t.Fatal("KUBEBUILDER_ASSETS is not set; run the tests with: make test-go")
 	}
 	environment := &envtest.Environment{
-		CRDDirectoryPaths:     []string{path("config/crd"), operatorDefinitions(t)},
+		CRDDirectoryPaths:     []string{path("config/crd"), path("internal/kubetest/testdata"), operatorDefinitions(t)},
 		ErrorIfCRDPathMissing: true,
 		WebhookInstallOptions: webhooks,
 	}

@@ -23,6 +23,20 @@ rules:
   verbs:
   - list
 - apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - create
+- apiGroups:
+  - ""
+  resourceNames:
+  - isotope-object-store
+  resources:
+  - secrets
+  verbs:
+  - patch
+- apiGroups:
   - apps
   resources:
   - deployments
@@ -31,11 +45,39 @@ rules:
   - list
   - watch
 - apiGroups:
+  - barmancloud.cnpg.io
+  resources:
+  - objectstores
+  verbs:
+  - create
+  - patch
+- apiGroups:
   - isotope.splittingatom.io
   resources:
   - backups
   verbs:
+  - get
   - list
+  - update
+  - watch
+- apiGroups:
+  - isotope.splittingatom.io
+  resources:
+  - backups/finalizers
+  - databases/finalizers
+  - projects/finalizers
+  verbs:
+  - update
+- apiGroups:
+  - isotope.splittingatom.io
+  resources:
+  - backups/status
+  - databases/status
+  - objectstores/status
+  - projects/status
+  verbs:
+  - patch
+  - update
 - apiGroups:
   - isotope.splittingatom.io
   resources:
@@ -50,6 +92,7 @@ rules:
   - isotope.splittingatom.io
   resources:
   - databases
+  - objectstores
   verbs:
   - get
   - list
@@ -57,22 +100,6 @@ rules:
 - apiGroups:
   - isotope.splittingatom.io
   resources:
-  - databases/finalizers
-  - projects/finalizers
-  verbs:
-  - update
-- apiGroups:
-  - isotope.splittingatom.io
-  resources:
-  - databases/status
-  - projects/status
-  verbs:
-  - patch
-  - update
-- apiGroups:
-  - isotope.splittingatom.io
-  resources:
-  - objectstores
   - parameterpolicies
   verbs:
   - get
@@ -91,6 +118,17 @@ rules:
 - apiGroups:
   - postgresql.cnpg.io
   resources:
+  - backups
+  - scheduledbackups
+  verbs:
+  - create
+  - get
+  - list
+  - patch
+  - watch
+- apiGroups:
+  - postgresql.cnpg.io
+  resources:
   - clusters
   - databases
   - poolers
@@ -102,14 +140,6 @@ rules:
   - patch
   - update
   - watch
-- apiGroups:
-  - postgresql.cnpg.io
-  resources:
-  - scheduledbackups
-  verbs:
-  - get
-  - list
-  - watch
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -117,6 +147,12 @@ metadata:
   name: isotope-controller
   namespace: isotope-system
 rules:
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - get
 - apiGroups:
   - ""
   - events.k8s.io

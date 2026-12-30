@@ -9,10 +9,13 @@ import (
 	"slices"
 	"strings"
 
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/splittingatom/isotope/api/v1alpha1"
+	"github.com/splittingatom/isotope/internal/objectstore"
 )
 
 // Observed is what an engine says about a database after it has done what it can for now.
@@ -25,6 +28,26 @@ type Observed struct {
 	Instances, ReadyInstances int32
 	// Endpoints of the database, which never change (S4).
 	Endpoints *v1alpha1.Endpoints
+	// Recovery says how well it is backed up, or is nil when that could not be found out now.
+	Recovery *v1alpha1.RecoveryStatus
+}
+
+// Store is where a project's backups go. In the project's namespace, its keys are in the
+// Secret project.StoreSecret.
+type Store struct {
+	Project  string
+	Spec     v1alpha1.ObjectStoreSpec
+	Contents objectstore.Store
+}
+
+// ObservedBackup is what an engine says about a named backup.
+type ObservedBackup struct {
+	Phase           v1alpha1.Phase
+	Reason, Message string
+	// The rest is there once the backup is complete.
+	Path, ID, Version string
+	Size              *resource.Quantity
+	CompletedAt       *metav1.Time
 }
 
 // Engine runs databases of one kind. The controller tickets add to it.
@@ -45,7 +68,12 @@ type Engine interface {
 	// Reconcile makes the database what its spec says, as far as is possible now, and says how
 	// far that is. Something wrong that a person has to put right is a Failed phase and not an
 	// error.
-	Reconcile(ctx context.Context, c client.Client, database *v1alpha1.Database, preset v1alpha1.ComputePresetSpec) (Observed, error)
+	Reconcile(ctx context.Context, c client.Client, database *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, store Store) (Observed, error)
+	// Backup takes a named backup, exempts it from retention, and says how far it is. It is asked
+	// again until the backup is Ready or Failed.
+	Backup(ctx context.Context, c client.Client, database *v1alpha1.Database, backup *v1alpha1.Backup, store Store) (ObservedBackup, error)
+	// DeleteBackup gives a named backup up. The database it is of may be gone.
+	DeleteBackup(ctx context.Context, c client.Client, backup *v1alpha1.Backup, store Store) error
 }
 
 // Set is the engines of a binary.
@@ -58,13 +86,16 @@ func NewSet(engines ...Engine) Set { return Set{engines} }
 func (s Set) All() []Engine { return slices.Clone(s.engines) }
 
 // For returns the engine that runs a database.
-func (s Set) For(database *v1alpha1.Database) (Engine, error) {
+func (s Set) For(database *v1alpha1.Database) (Engine, error) { return s.Named(database.Spec.Engine) }
+
+// Named returns the engine of that name.
+func (s Set) Named(name v1alpha1.EngineName) (Engine, error) {
 	names := make([]string, 0, len(s.engines))
 	for _, e := range s.engines {
-		if e.Name() == database.Spec.Engine {
+		if e.Name() == name {
 			return e, nil
 		}
 		names = append(names, string(e.Name()))
 	}
-	return nil, fmt.Errorf("no engine %q; the engines are: %s", database.Spec.Engine, strings.Join(names, ", "))
+	return nil, fmt.Errorf("no engine %q; the engines are: %s", name, strings.Join(names, ", "))
 }

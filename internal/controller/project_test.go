@@ -26,16 +26,24 @@ import (
 	"github.com/splittingatom/isotope/internal/engine"
 	"github.com/splittingatom/isotope/internal/engine/postgres"
 	"github.com/splittingatom/isotope/internal/kubetest"
+	"github.com/splittingatom/isotope/internal/objectstore"
+	"github.com/splittingatom/isotope/internal/objectstore/storetest"
 )
 
 func amount(s string) *resource.Quantity { q := resource.MustParse(s); return &q }
 
 func number(n int32) *int32 { return &n }
 
+// memory is what every object store of these tests is, and goodKeys what it accepts.
+var (
+	memory   = &storetest.Memory{}
+	goodKeys = objectstore.Keys{AccessKeyID: "good", SecretAccessKey: "good"}
+)
+
 // startController runs the controller until the test ends or stop is called.
 func startController(t *testing.T, config *rest.Config, admission webhook.Server) (stop func()) {
 	t.Helper()
-	manager, err := controller.New(config, controller.Options{Namespace: "isotope-system", DefaultProject: "default", Webhook: admission, Engines: engine.NewSet(postgres.New()), MaxRetentionDays: 35,
+	manager, err := controller.New(config, controller.Options{Namespace: "isotope-system", DefaultProject: "default", Webhook: admission, Engines: engine.NewSet(postgres.New()), MaxRetentionDays: 35, OpenStore: memory.Open,
 		DefaultQuota: v1alpha1.Quota{CPU: amount("8"), Memory: amount("16Gi"), Storage: amount("200Gi"), Databases: number(10)},
 		Log:          slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
@@ -109,17 +117,19 @@ func quotaCounting(t *testing.T, c client.Client) {
 	}()
 }
 
-// workingStore registers an object store as one whose connection was tested.
+// workingStore registers an object store as an administrator does, and waits for its test.
 func workingStore(t *testing.T, c client.Client, name string) {
 	t.Helper()
-	store := &v1alpha1.ObjectStore{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: v1alpha1.ObjectStoreSpec{Bucket: "backups", CredentialsSecret: "keys"}}
-	if err := c.Create(t.Context(), store); err != nil {
+	if _, err := objectstore.Register(t.Context(), c, memory.Open, "isotope-system", name, v1alpha1.ObjectStoreSpec{Bucket: "backups"}, goodKeys); err != nil {
 		t.Fatal(err)
 	}
-	store.Status.Phase = v1alpha1.PhaseReady
-	if err := c.Status().Update(t.Context(), store); err != nil {
-		t.Fatal(err)
-	}
+	eventually(t, "object store "+name, func() string {
+		var store v1alpha1.ObjectStore
+		if err := c.Get(t.Context(), client.ObjectKey{Name: name}, &store); err != nil || store.Status.Phase != v1alpha1.PhaseReady {
+			return string(store.Status.Phase) + " is not ready"
+		}
+		return ""
+	})
 }
 
 // waitForPresets waits for what a new installation starts with.
@@ -220,7 +230,7 @@ func TestProjects(t *testing.T) {
 			resource corev1.ResourceName
 			value    string
 		}{
-			{"isotope-compute", corev1.ResourceRequestsCPU, "1500m"}, {"isotope-compute", corev1.ResourceRequestsMemory, "16Gi"},
+			{"isotope-compute", corev1.ResourceRequestsCPU, "1640m"}, {"isotope-compute", corev1.ResourceRequestsMemory, "17280Mi"},
 			{"isotope-project", corev1.ResourceRequestsStorage, "200Gi"}, {"isotope-project", databases, "2"},
 		} {
 			if got := hard(t, "iso-apps", want.quota, want.resource); got != want.value {
@@ -232,7 +242,7 @@ func TestProjects(t *testing.T) {
 			t.Fatal(err)
 		}
 		eventually(t, "the changed quota", func() string {
-			if got := hard(t, "iso-apps", "isotope-compute", corev1.ResourceRequestsCPU); got != "4" {
+			if got := hard(t, "iso-apps", "isotope-compute", corev1.ResourceRequestsCPU); got != "4140m" {
 				return got
 			}
 			return ""
