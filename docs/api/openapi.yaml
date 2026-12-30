@@ -1,0 +1,2669 @@
+components:
+  schemas:
+    Backup:
+      additionalProperties: false
+      properties:
+        completedAt:
+          description: The time a restore of it returns to.
+          format: date-time
+          type: string
+        createdAt:
+          format: date-time
+          type: string
+        createdBy:
+          $ref: "#/components/schemas/Owner"
+        database:
+          description: The database it is of, which may be gone.
+          type: string
+        name:
+          type: string
+        project:
+          type: string
+        size:
+          type: string
+        status:
+          $ref: "#/components/schemas/Status"
+        version:
+          examples:
+            - "18.6"
+          type: string
+      required:
+        - project
+        - name
+        - database
+        - createdAt
+        - status
+      type: object
+    BackupPolicy:
+      additionalProperties: false
+      properties:
+        retentionDays:
+          description: How many days back the database can be restored to.
+          format: int32
+          minimum: 1
+          type: integer
+      required:
+        - retentionDays
+      type: object
+    Catalog:
+      additionalProperties: false
+      properties:
+        versions:
+          items:
+            $ref: "#/components/schemas/CatalogVersion"
+          type: array
+      required:
+        - versions
+      type: object
+    CatalogExtension:
+      additionalProperties: false
+      properties:
+        image:
+          description: Image that carries it. Left out, it is built into Postgres.
+          type: string
+        name:
+          maxLength: 63
+          minLength: 1
+          type: string
+        preloadLibrary:
+          description: Library the server loads at start, when it needs one.
+          type: string
+      required:
+        - name
+      type: object
+    CatalogVersion:
+      additionalProperties: false
+      properties:
+        extensions:
+          items:
+            $ref: "#/components/schemas/CatalogExtension"
+          type:
+            - array
+            - "null"
+        image:
+          minLength: 1
+          type: string
+        major:
+          enum:
+            - "18"
+            - "19"
+          type: string
+        version:
+          examples:
+            - "18.6"
+          type: string
+      required:
+        - major
+        - version
+        - image
+      type: object
+    Database:
+      additionalProperties: false
+      properties:
+        backup:
+          $ref: "#/components/schemas/BackupPolicy"
+        canManage:
+          description: Whether you may change it.
+          type: boolean
+        createdAt:
+          format: date-time
+          type: string
+        createdBy:
+          $ref: "#/components/schemas/Owner"
+        deletionProtection:
+          type: boolean
+        endpoints:
+          $ref: "#/components/schemas/Endpoints"
+        engine:
+          enum:
+            - postgres
+          type: string
+        exposure:
+          $ref: "#/components/schemas/Exposure"
+        flavor:
+          enum:
+            - standard
+            - vector
+          type: string
+        instances:
+          format: int32
+          type: integer
+        maintenanceWindow:
+          $ref: "#/components/schemas/Window"
+          description: Left out, the project's applies.
+        name:
+          type: string
+        postgres:
+          $ref: "#/components/schemas/Postgres"
+        preset:
+          type: string
+        project:
+          type: string
+        readReplicas:
+          format: int32
+          type: integer
+        readyInstances:
+          format: int32
+          type: integer
+        recovery:
+          $ref: "#/components/schemas/Recovery"
+        runningVersion:
+          examples:
+            - "18.6"
+          type: string
+        shape:
+          enum:
+            - single
+            - highly-available
+          type: string
+        state:
+          description: The state it should be in.
+          enum:
+            - running
+            - stopped
+          type: string
+        status:
+          $ref: "#/components/schemas/Status"
+        storage:
+          type: string
+        storageGrowthLimit:
+          type: string
+      required:
+        - project
+        - name
+        - engine
+        - flavor
+        - preset
+        - storage
+        - shape
+        - readReplicas
+        - state
+        - deletionProtection
+        - backup
+        - exposure
+        - postgres
+        - createdAt
+        - canManage
+        - instances
+        - readyInstances
+        - status
+      type: object
+    DatabaseChange:
+      additionalProperties: false
+      properties:
+        backup:
+          $ref: "#/components/schemas/BackupPolicy"
+        deletionProtection:
+          type: boolean
+        exposure:
+          $ref: "#/components/schemas/Exposure"
+        maintenanceWindow:
+          $ref: "#/components/schemas/Window"
+        postgres:
+          $ref: "#/components/schemas/PostgresChange"
+        preset:
+          minLength: 1
+          type: string
+        readReplicas:
+          format: int32
+          maximum: 5
+          minimum: 0
+          type: integer
+        shape:
+          enum:
+            - single
+            - highly-available
+          type: string
+        state:
+          description: Stops or starts it. A stopped database keeps its data, backups and endpoints.
+          enum:
+            - running
+            - stopped
+          type: string
+        storage:
+          minLength: 1
+          type: string
+        storageGrowthLimit:
+          description: An empty text turns automatic growth off.
+          type: string
+      type: object
+    Endpoints:
+      additionalProperties: false
+      properties:
+        direct:
+          description: For tools that need a session of their own.
+          type: string
+        pooled:
+          description: For applications.
+          type: string
+        readOnly:
+          description: The replicas, when there are any.
+          type: string
+      required:
+        - pooled
+        - direct
+      type: object
+    Error:
+      additionalProperties: false
+      properties:
+        error:
+          $ref: "#/components/schemas/ErrorDetail"
+      required:
+        - error
+      type: object
+    ErrorDetail:
+      additionalProperties: false
+      properties:
+        code:
+          description: The kind of refusal, for programs.
+          enum:
+            - invalid
+            - unauthenticated
+            - forbidden
+            - not_found
+            - conflict
+            - identity_unavailable
+            - unavailable
+            - internal
+          type: string
+        fields:
+          description: The fields at fault, when it is about any.
+          items:
+            $ref: "#/components/schemas/FieldError"
+          type:
+            - array
+            - "null"
+        message:
+          description: What was wrong and what would be accepted, for people.
+          type: string
+      required:
+        - code
+        - message
+      type: object
+    Exposure:
+      additionalProperties: false
+      properties:
+        allowedAddresses:
+          description: Address ranges that may connect. Needed when external is on.
+          examples:
+            - - 203.0.113.7/32
+          items:
+            type: string
+          maxItems: 50
+          type:
+            - array
+            - "null"
+        external:
+          type: boolean
+      required:
+        - external
+      type: object
+    FieldError:
+      additionalProperties: false
+      properties:
+        field:
+          description: Path of the field in the request, such as postgres.version.
+          type: string
+        message:
+          type: string
+      required:
+        - field
+        - message
+      type: object
+    Groups:
+      additionalProperties: false
+      properties:
+        members:
+          description: Catalyst groups whose people create databases and manage their own.
+          items:
+            type: string
+          maxItems: 50
+          type:
+            - array
+            - "null"
+        owners:
+          description: Catalyst groups whose people own the project.
+          items:
+            type: string
+          maxItems: 50
+          type:
+            - array
+            - "null"
+        viewers:
+          description: Catalyst groups whose people can look, and not connect or change.
+          items:
+            type: string
+          maxItems: 50
+          type:
+            - array
+            - "null"
+      type: object
+    IssuedToken:
+      additionalProperties: false
+      properties:
+        createdAt:
+          format: date-time
+          type: string
+        expiresAt:
+          format: date-time
+          type: string
+        id:
+          type: string
+        limits:
+          $ref: "#/components/schemas/TokenLimits"
+        name:
+          type: string
+        secret:
+          description: The token itself. It is shown once and cannot be had again.
+          type: string
+      required:
+        - secret
+        - id
+        - name
+        - limits
+        - createdAt
+        - expiresAt
+      type: object
+    ListBackup:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/Backup"
+          type: array
+      required:
+        - items
+      type: object
+    ListDatabase:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/Database"
+          type: array
+      required:
+        - items
+      type: object
+    ListObjectStore:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/ObjectStore"
+          type: array
+      required:
+        - items
+      type: object
+    ListPreset:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/Preset"
+          type: array
+      required:
+        - items
+      type: object
+    ListProject:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/Project"
+          type: array
+      required:
+        - items
+      type: object
+    ListToken:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/Token"
+          type: array
+      required:
+        - items
+      type: object
+    Me:
+      additionalProperties: false
+      properties:
+        administrator:
+          description: Whether this caller may do what is reserved to platform administrators.
+          type: boolean
+        email:
+          type: string
+        id:
+          type: string
+        name:
+          type: string
+        readOnly:
+          description: Whether this sign-in or token can only read.
+          type: boolean
+        token:
+          $ref: "#/components/schemas/TokenLimits"
+          description: What the access token is limited to, when one was used.
+      required:
+        - id
+        - name
+        - email
+        - administrator
+        - readOnly
+      type: object
+    NewBackup:
+      additionalProperties: false
+      properties:
+        database:
+          minLength: 1
+          type: string
+        name:
+          examples:
+            - before-launch
+          maxLength: 63
+          minLength: 1
+          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+          patternDescription: lowercase letters, digits and dashes
+          type: string
+      required:
+        - name
+        - database
+      type: object
+    NewDatabase:
+      additionalProperties: false
+      properties:
+        backup:
+          $ref: "#/components/schemas/BackupPolicy"
+          description: Left out, backups are kept for 7 days.
+        deletionProtection:
+          description: Left out, it is on for highly-available and off for single.
+          type: boolean
+        exposure:
+          $ref: "#/components/schemas/Exposure"
+        flavor:
+          default: standard
+          description: vector comes with the vector extension and memory settings for it.
+          enum:
+            - standard
+            - vector
+          type: string
+        maintenanceWindow:
+          $ref: "#/components/schemas/Window"
+        name:
+          examples:
+            - notes
+          maxLength: 40
+          minLength: 1
+          type: string
+        postgres:
+          $ref: "#/components/schemas/Postgres"
+        preset:
+          description: Compute size. The presets are listed at /presets.
+          examples:
+            - small
+          minLength: 1
+          type: string
+        readReplicas:
+          format: int32
+          maximum: 5
+          minimum: 0
+          type: integer
+        shape:
+          default: single
+          enum:
+            - single
+            - highly-available
+          type: string
+        storage:
+          description: Storage of each instance. It can grow and never shrink.
+          examples:
+            - 10Gi
+          type: string
+        storageGrowthLimit:
+          description: Turns on automatic growth, up to this size.
+          examples:
+            - 50Gi
+          type: string
+      required:
+        - name
+        - preset
+        - storage
+        - postgres
+      type: object
+    NewObjectStore:
+      additionalProperties: false
+      properties:
+        bucket:
+          maxLength: 63
+          minLength: 3
+          type: string
+        endpointURL:
+          description: Left out, it is AWS S3.
+          examples:
+            - https://s3.example.com
+          type: string
+        keys:
+          $ref: "#/components/schemas/StoreKeys"
+        name:
+          maxLength: 63
+          minLength: 1
+          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+          patternDescription: lowercase letters, digits and dashes
+          type: string
+        prefix:
+          type: string
+        region:
+          type: string
+      required:
+        - name
+        - bucket
+        - keys
+      type: object
+    NewProject:
+      additionalProperties: false
+      properties:
+        groups:
+          $ref: "#/components/schemas/Groups"
+        maintenanceWindow:
+          $ref: "#/components/schemas/Window"
+        name:
+          examples:
+            - team-apps
+          maxLength: 40
+          minLength: 1
+          pattern: ^[a-z]([-a-z0-9]*[a-z0-9])?$
+          patternDescription: lowercase letters, digits and dashes, starting with a letter
+          type: string
+        objectStore:
+          type: string
+        quota:
+          $ref: "#/components/schemas/Quota"
+          description: A limit left out is the installation's default.
+      required:
+        - name
+      type: object
+    NewToken:
+      additionalProperties: false
+      properties:
+        expiresInDays:
+          format: int64
+          maximum: 365
+          minimum: 1
+          type: integer
+        limits:
+          $ref: "#/components/schemas/TokenLimits"
+        name:
+          examples:
+            - coding agent
+          maxLength: 100
+          minLength: 1
+          type: string
+      required:
+        - name
+        - limits
+        - expiresInDays
+      type: object
+    ObjectStore:
+      additionalProperties: false
+      properties:
+        bucket:
+          type: string
+        endpointURL:
+          description: Left out, it is AWS S3.
+          type: string
+        name:
+          type: string
+        prefix:
+          type: string
+        region:
+          type: string
+        status:
+          $ref: "#/components/schemas/Status"
+        testedAt:
+          description: When it last worked.
+          format: date-time
+          type: string
+      required:
+        - name
+        - bucket
+        - status
+      type: object
+    Owner:
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+      required:
+        - id
+        - name
+      type: object
+    Postgres:
+      additionalProperties: false
+      properties:
+        extensions:
+          description: Extensions to have enabled. The catalog lists those on offer.
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+        parameters:
+          additionalProperties:
+            type: string
+          description: Settings that differ from their default.
+          type: object
+        version:
+          description: Major version. The catalog lists those on offer.
+          examples:
+            - "18"
+          type: string
+      required:
+        - version
+      type: object
+    PostgresChange:
+      additionalProperties: false
+      properties:
+        extensions:
+          description: Replaces the list.
+          items:
+            type: string
+          type: array
+        parameters:
+          additionalProperties:
+            type: string
+          description: Replaces all of them.
+          type: object
+      type: object
+    Preset:
+      additionalProperties: false
+      properties:
+        cpu:
+          examples:
+            - "1"
+          type: string
+        memory:
+          examples:
+            - 2Gi
+          type: string
+        name:
+          type: string
+        postgres:
+          $ref: "#/components/schemas/PresetPostgres"
+      required:
+        - name
+        - cpu
+        - memory
+        - postgres
+      type: object
+    PresetPostgres:
+      additionalProperties: false
+      properties:
+        effectiveCacheSize:
+          examples:
+            - 1536Mi
+          type: string
+        maintenanceWorkMem:
+          examples:
+            - 128Mi
+          type: string
+        maxConnections:
+          format: int32
+          minimum: 10
+          type: integer
+        sharedBuffers:
+          examples:
+            - 512Mi
+          type: string
+        workMem:
+          examples:
+            - 8Mi
+          type: string
+      required:
+        - sharedBuffers
+        - effectiveCacheSize
+        - workMem
+        - maintenanceWorkMem
+        - maxConnections
+      type: object
+    PresetSize:
+      additionalProperties: false
+      properties:
+        cpu:
+          examples:
+            - "1"
+          type: string
+        memory:
+          examples:
+            - 2Gi
+          type: string
+        postgres:
+          $ref: "#/components/schemas/PresetPostgres"
+      required:
+        - cpu
+        - memory
+        - postgres
+      type: object
+    Project:
+      additionalProperties: false
+      properties:
+        createdAt:
+          format: date-time
+          type: string
+        groups:
+          $ref: "#/components/schemas/Groups"
+        maintenanceWindow:
+          $ref: "#/components/schemas/Window"
+          description: The default for the project's databases.
+        name:
+          type: string
+        objectStore:
+          description: Where the backups go. Without one, the project cannot have databases.
+          type: string
+        quota:
+          $ref: "#/components/schemas/Quota"
+          description: The limits in force.
+        role:
+          description: Your role in the project.
+          enum:
+            - viewer
+            - member
+            - owner
+            - administrator
+          type: string
+        status:
+          $ref: "#/components/schemas/Status"
+        used:
+          $ref: "#/components/schemas/Quota"
+          description: What the project's databases use of them.
+      required:
+        - name
+        - role
+        - groups
+        - quota
+        - used
+        - createdAt
+        - status
+      type: object
+    ProjectChange:
+      additionalProperties: false
+      properties:
+        groups:
+          $ref: "#/components/schemas/Groups"
+          description: Replaces all three lists. For owners.
+        maintenanceWindow:
+          $ref: "#/components/schemas/Window"
+          description: For owners.
+        objectStore:
+          description: For platform administrators.
+          type: string
+        quota:
+          $ref: "#/components/schemas/Quota"
+          description: Replaces every limit. For platform administrators.
+      type: object
+    Quota:
+      additionalProperties: false
+      properties:
+        cpu:
+          description: Processors of all running instances together.
+          examples:
+            - "8"
+          type: string
+        databases:
+          examples:
+            - 10
+          format: int32
+          minimum: 0
+          type: integer
+        memory:
+          examples:
+            - 16Gi
+          type: string
+        storage:
+          description: Storage of all instances together, stopped ones too.
+          examples:
+            - 200Gi
+          type: string
+      type: object
+    Recovery:
+      additionalProperties: false
+      properties:
+        earliestPoint:
+          format: date-time
+          type: string
+        lastArchivedPosition:
+          type: string
+        lastBackupAt:
+          format: date-time
+          type: string
+        latestPoint:
+          format: date-time
+          type: string
+      type: object
+    Status:
+      additionalProperties: false
+      properties:
+        message:
+          description: Why, for people.
+          type: string
+        phase:
+          description: "The state in one word: Pending, Ready, Changing, Stopped, Failed or Deleting. Others can be added."
+          type: string
+        reason:
+          description: Why, in one word.
+          type: string
+      required:
+        - phase
+      type: object
+    StoreKeys:
+      additionalProperties: false
+      properties:
+        accessKeyId:
+          minLength: 1
+          type: string
+        secretAccessKey:
+          minLength: 1
+          type: string
+          writeOnly: true
+      required:
+        - accessKeyId
+        - secretAccessKey
+      type: object
+    Token:
+      additionalProperties: false
+      properties:
+        createdAt:
+          format: date-time
+          type: string
+        expiresAt:
+          format: date-time
+          type: string
+        id:
+          type: string
+        limits:
+          $ref: "#/components/schemas/TokenLimits"
+        name:
+          type: string
+      required:
+        - id
+        - name
+        - limits
+        - createdAt
+        - expiresAt
+      type: object
+    TokenLimits:
+      additionalProperties: false
+      properties:
+        database:
+          description: Left out, the token is for the whole project.
+          type: string
+        project:
+          type: string
+        readOnly:
+          type: boolean
+      required:
+        - project
+      type: object
+    Window:
+      additionalProperties: false
+      properties:
+        day:
+          enum:
+            - monday
+            - tuesday
+            - wednesday
+            - thursday
+            - friday
+            - saturday
+            - sunday
+          type: string
+        startUTC:
+          examples:
+            - "02:00"
+          pattern: ^([01][0-9]|2[0-3]):[0-5][0-9]$
+          patternDescription: a time of day such as 02:00
+          type: string
+      required:
+        - day
+        - startUTC
+      type: object
+  securitySchemes:
+    credential:
+      description: A Catalyst sign-in, a Catalyst personal API key or an Isotope access token.
+      scheme: bearer
+      type: http
+info:
+  description: "Postgres databases in this cluster: create them, change them, back them up and give access to them."
+  title: Isotope
+  version: v1
+openapi: 3.1.0
+paths:
+  /api/v1/catalog:
+    get:
+      operationId: get-catalog
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Catalog"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: The Postgres versions and extensions on offer
+      tags:
+        - platform
+    put:
+      operationId: put-catalog
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Catalog"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Catalog"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: Publish the Postgres versions and extensions on offer, as a platform administrator
+      tags:
+        - platform
+  /api/v1/databases:
+    get:
+      operationId: list-all-databases
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListDatabase"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: The databases of every project you have a role in
+      tags:
+        - databases
+  /api/v1/me:
+    get:
+      operationId: get-me
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Me"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: Who you are and what you may do
+      tags:
+        - people
+  /api/v1/object-stores:
+    get:
+      operationId: list-object-stores
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListObjectStore"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: The object stores for backups, as a platform administrator
+      tags:
+        - platform
+    post:
+      operationId: create-object-store
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewObjectStore"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ObjectStore"
+          description: Created
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: Test an object store and register it, as a platform administrator
+      tags:
+        - platform
+  /api/v1/object-stores/{name}:
+    delete:
+      operationId: delete-object-store
+      parameters:
+        - in: path
+          name: name
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: Forget an object store that no project uses, as a platform administrator. What is in it stays
+      tags:
+        - platform
+  /api/v1/object-stores/{name}/keys:
+    put:
+      operationId: replace-object-store-keys
+      parameters:
+        - in: path
+          name: name
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StoreKeys"
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: Test new keys for an object store and use them, as a platform administrator
+      tags:
+        - platform
+  /api/v1/presets:
+    get:
+      operationId: list-presets
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListPreset"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: The compute sizes on offer
+      tags:
+        - platform
+  /api/v1/presets/{name}:
+    delete:
+      operationId: delete-preset
+      parameters:
+        - in: path
+          name: name
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: Remove a compute size that no database uses, as a platform administrator
+      tags:
+        - platform
+    put:
+      operationId: put-preset
+      parameters:
+        - in: path
+          name: name
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PresetSize"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Preset"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: Add or change a compute size, as a platform administrator. Databases of that size restart
+      tags:
+        - platform
+  /api/v1/projects:
+    get:
+      operationId: list-projects
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListProject"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: The projects you have a role in
+      tags:
+        - projects
+    post:
+      operationId: create-project
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewProject"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+          description: Created
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: Create a project, as a platform administrator
+      tags:
+        - projects
+  /api/v1/projects/{project}:
+    delete:
+      operationId: delete-project
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: Delete an empty project, as a platform administrator
+      tags:
+        - projects
+    get:
+      operationId: get-project
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: One project, with its quota and use
+      tags:
+        - projects
+    patch:
+      operationId: update-project
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProjectChange"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: Change a project
+      tags:
+        - projects
+  /api/v1/projects/{project}/backups:
+    get:
+      operationId: list-backups
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+        - description: Only those of this database.
+          explode: false
+          in: query
+          name: database
+          schema:
+            description: Only those of this database.
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListBackup"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: The named backups of a project
+      tags:
+        - backups
+    post:
+      operationId: create-backup
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewBackup"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Backup"
+          description: Created
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: Take a backup that is kept until it is deleted
+      tags:
+        - backups
+  /api/v1/projects/{project}/backups/{backup}:
+    delete:
+      operationId: delete-backup
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+        - description: Name of the backup.
+          in: path
+          name: backup
+          required: true
+          schema:
+            description: Name of the backup.
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: Delete a named backup
+      tags:
+        - backups
+    get:
+      operationId: get-backup
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+        - description: Name of the backup.
+          in: path
+          name: backup
+          required: true
+          schema:
+            description: Name of the backup.
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Backup"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: One named backup
+      tags:
+        - backups
+  /api/v1/projects/{project}/databases:
+    get:
+      operationId: list-databases
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListDatabase"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: The databases of a project
+      tags:
+        - databases
+    post:
+      operationId: create-database
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewDatabase"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Database"
+          description: Created
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: Create a database
+      tags:
+        - databases
+  /api/v1/projects/{project}/databases/{database}:
+    delete:
+      operationId: delete-database
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+        - description: Name of the database.
+          in: path
+          name: database
+          required: true
+          schema:
+            description: Name of the database.
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: Delete a database
+      tags:
+        - databases
+    get:
+      operationId: get-database
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+        - description: Name of the database.
+          in: path
+          name: database
+          required: true
+          schema:
+            description: Name of the database.
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Database"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: One database
+      tags:
+        - databases
+    patch:
+      operationId: update-database
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+        - description: Name of the database.
+          in: path
+          name: database
+          required: true
+          schema:
+            description: Name of the database.
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DatabaseChange"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Database"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: Change, stop or start a database
+      tags:
+        - databases
+  /api/v1/tokens:
+    get:
+      operationId: list-tokens
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListToken"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: Your access tokens
+      tags:
+        - people
+    post:
+      operationId: create-token
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewToken"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IssuedToken"
+          description: Created
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: Create an access token that can do less than you
+      tags:
+        - people
+  /api/v1/tokens/{id}:
+    delete:
+      operationId: revoke-token
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: Revoke an access token, which ends it at once
+      tags:
+        - people
+security:
+  - credential: []

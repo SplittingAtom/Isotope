@@ -53,6 +53,8 @@ decisions Chris took. Do not reopen them: if one is unworkable, stop and ask.
 | `internal/project` | What both of these know about a project. |
 | `internal/engine` | The seam to the software that runs a database. Only `internal/engine/postgres` may import CloudNativePG, and only `cmd/` may import that package; a test checks both. |
 | `internal/objectstore` | Tests, registers and reads S3-compatible stores. The backups themselves are made by the Barman Cloud plugin. |
+| `internal/api` | The REST API: types, roles, errors. Its OpenAPI description, `docs/api/openapi.yaml`, is generated. |
+| `internal/invalid` | A refusal that names the field at fault, kept through Kubernetes. |
 | `internal/apply` | Writes what Isotope makes for a resource, by server-side apply. |
 | `internal/identity` | Who a caller is and what they may do: the `Provider` seam with Catalyst behind it, access tokens, roles. Every check of rights goes through `Principal.May`. `catalysttest` stands in for Catalyst in tests only. |
 | `internal/history` | The control plane's own Postgres. Migrations are numbered files, applied in order at start; never edit one that is on `main`. |
@@ -77,7 +79,7 @@ make -j test    # Go tests with the race detector, console tests
 make -j lint    # go vet, golangci-lint, console lint and build, chart lint, licences
 make e2e        # the real CloudNativePG, backup plugin and an object store on a throwaway cluster, about seven minutes; KEEP=1 keeps it
 make build      # binaries into bin/
-make generate   # config/ and generated Go, from the types in api/ and the markers in internal/
+make generate   # config/, docs/api and generated Go, from the types and markers in api/ and internal/
 ```
 
 Needs Go, Node and Docker. `make` builds pinned `golangci-lint`, `helm` and `kind` into `bin/`

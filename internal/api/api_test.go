@@ -1,0 +1,434 @@
+package api_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/webhook"
+
+	"github.com/splittingatom/isotope/api/v1alpha1"
+	"github.com/splittingatom/isotope/internal/api"
+	"github.com/splittingatom/isotope/internal/controller"
+	"github.com/splittingatom/isotope/internal/engine"
+	"github.com/splittingatom/isotope/internal/engine/postgres"
+	"github.com/splittingatom/isotope/internal/history"
+	"github.com/splittingatom/isotope/internal/identity"
+	"github.com/splittingatom/isotope/internal/identity/catalysttest"
+	"github.com/splittingatom/isotope/internal/kubetest"
+	"github.com/splittingatom/isotope/internal/objectstore/storetest"
+	"github.com/splittingatom/isotope/internal/pgtest"
+)
+
+func TestTheDescriptionIsUpToDate(t *testing.T) {
+	want, err := api.Description()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile("../../docs/api/openapi.yaml")
+	if err != nil || !bytes.Equal(got, want) {
+		t.Errorf("docs/api/openapi.yaml is not what the server says (%v); run make generate", err)
+	}
+}
+
+// world is an installation with everything real but Catalyst, the object store and the
+// databases themselves. The API server has only the permissions the chart gives it.
+type world struct {
+	url      string
+	catalyst *catalysttest.Catalyst
+	kube     client.Client
+	log      *safeBuffer
+}
+
+type safeBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *safeBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+func (s *safeBuffer) String() string { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
+
+func newWorld(t *testing.T) *world {
+	t.Helper()
+	cluster := kubetest.StartWithAdmission(t)
+	w := &world{catalyst: catalysttest.New(t), kube: cluster.Client, log: &safeBuffer{}}
+	log, stores := slog.New(slog.NewTextHandler(w.log, nil)), &storetest.Memory{}
+	q := func(s string) *resource.Quantity { v := resource.MustParse(s); return &v }
+	ten := int32(10)
+	hook := webhook.NewServer(webhook.Options{Host: cluster.Webhooks.LocalServingHost, Port: cluster.Webhooks.LocalServingPort, CertDir: cluster.Webhooks.LocalServingCertDir})
+	manager, err := controller.New(cluster.AsController(t), controller.Options{Namespace: "isotope-system", DefaultProject: "default", Webhook: hook, Engines: engine.NewSet(postgres.New()),
+		MaxRetentionDays: 35, OpenStore: stores.Open, DefaultQuota: v1alpha1.Quota{CPU: q("4"), Memory: q("8Gi"), Storage: q("100Gi"), Databases: &ten}, Log: log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
+	done := make(chan error, 1)
+	go func() { done <- manager.Start(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
+
+	scheme, err := api.Scheme()
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := client.New(cluster.AsAPI(t), client.Options{Scheme: scheme})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokens, err := history.Open(t.Context(), pgtest.Start(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(tokens.Close)
+	mux := http.NewServeMux()
+	api.Register(mux, api.Options{Client: own, Namespace: "isotope-system", Authenticator: identity.NewAuthenticator(w.catalyst.Provider(t), tokens), Tokens: tokens, OpenStore: stores.Open, Log: log})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	w.url = server.URL
+
+	w.catalyst.Set(func(c *catalysttest.Catalyst) {
+		for id, groups := range map[string][]string{"admin": {identity.AdministratorsGroup}, "owner": {"Shop Leads"}, "member": {"Shop"}, "member2": {"Shop"}, "viewer": {"Support"}, "outsider": {"Sales"}} {
+			c.People[id] = &catalysttest.Person{ID: id, Name: "Person " + id, Email: id + "@example.com", Groups: groups}
+			c.Credentials["key-"+id] = catalysttest.Credential{TokenType: "personal_key", PersonID: id}
+		}
+	})
+	eventually(t, "the admission check and the presets", func() string {
+		if err := hook.StartedChecker()(nil); err != nil {
+			return err.Error()
+		}
+		if err := w.kube.Get(t.Context(), client.ObjectKey{Name: "large"}, &v1alpha1.ComputePreset{}); err != nil {
+			return err.Error()
+		}
+		return ""
+	})
+	go w.countQuotas(t.Context())
+	return w
+}
+
+// countQuotas does what Kubernetes' quota controller does, which does not run here.
+func (w *world) countQuotas(ctx context.Context) {
+	for ctx.Err() == nil {
+		var quotas corev1.ResourceQuotaList
+		_ = w.kube.List(ctx, &quotas)
+		for _, quota := range quotas.Items {
+			quota.Status = corev1.ResourceQuotaStatus{Hard: quota.Spec.Hard, Used: corev1.ResourceList{}}
+			for name := range quota.Spec.Hard {
+				quota.Status.Used[name] = resource.Quantity{}
+			}
+			_ = w.kube.Status().Update(ctx, &quota)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func eventually(t *testing.T, what string, check func() string) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		problem := check()
+		if problem == "" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("waited 30 seconds for %s: %s", what, problem)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// answer is what the server said.
+type answer struct {
+	status int
+	text   string
+	body   map[string]any
+}
+
+// at reads a value, such as "error.message".
+func (a answer) at(path string) any {
+	var v any = a.body
+	for _, part := range strings.Split(path, ".") {
+		m, _ := v.(map[string]any)
+		v = m[part]
+	}
+	return v
+}
+
+func (a answer) fields() string {
+	var names []string
+	fields, _ := a.at("error.fields").([]any)
+	for _, f := range fields {
+		names = append(names, f.(map[string]any)["field"].(string))
+	}
+	return strings.Join(names, ",")
+}
+
+func (w *world) call(t *testing.T, credential, method, path, body string) answer {
+	t.Helper()
+	request, err := http.NewRequestWithContext(t.Context(), method, w.url+"/api/v1"+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body != "" {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	if credential != "" {
+		request.Header.Set("Authorization", "Bearer "+credential)
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	text, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := answer{status: response.StatusCode, text: string(text)}
+	if len(text) > 0 {
+		if err := json.Unmarshal(text, &a.body); err != nil {
+			t.Fatalf("%s %s: %q is not JSON", method, path, text)
+		}
+	}
+	if a.status >= 400 && (a.at("error.code") == nil || a.at("error.message") == "") {
+		t.Errorf("%s %s: a refusal without a code or message: %s", method, path, text)
+	}
+	return a
+}
+
+func (w *world) must(t *testing.T, credential, method, path, body string, status int) answer {
+	t.Helper()
+	a := w.call(t, credential, method, path, body)
+	if a.status != status {
+		t.Fatalf("%s %s as %s: %d %s; want %d", method, path, credential, a.status, a.text, status)
+	}
+	return a
+}
+
+const (
+	goodStore = `{"name":"main","bucket":"backups","keys":{"accessKeyId":"good","secretAccessKey":"good"}}`
+	small     = `"preset":"small","storage":"1Gi","postgres":{"version":"18"}`
+)
+
+func TestAPI(t *testing.T) {
+	w := newWorld(t)
+
+	t.Run("a caller without a valid credential", func(t *testing.T) {
+		w.must(t, "", "GET", "/projects", "", 401)
+		w.must(t, "nonsense", "GET", "/projects", "", 401)
+		if a := w.must(t, "", "GET", "/openapi.json", "", 200); a.at("info.title") != "Isotope" {
+			t.Errorf("the description: %.200s", a.text)
+		}
+		if a := w.must(t, "key-admin", "GET", "/nowhere", "", 404); !strings.Contains(a.text, "openapi.json") {
+			t.Error(a.text)
+		}
+	})
+
+	t.Run("an administrator sets up a project", func(t *testing.T) {
+		bad := w.must(t, "key-admin", "POST", "/object-stores", strings.Replace(goodStore, `"secretAccessKey":"good"`, `"secretAccessKey":"wr0ng-secret"`, 1), 422)
+		if !strings.Contains(bad.text, "does not accept these keys") || strings.Contains(bad.text, "wr0ng") {
+			t.Error(bad.text)
+		}
+		// A malformed request must not have its values repeated either.
+		if a := w.must(t, "key-admin", "POST", "/object-stores", `{"name":"main","bucket":"b","keys":{"accessKeyId":"good","secretAccessKey":["wr0ng-secret"]}}`, 422); strings.Contains(a.text, "wr0ng") || a.fields() == "" {
+			t.Error(a.text)
+		}
+		if a := w.must(t, "key-admin", "POST", "/object-stores", goodStore, 201); strings.Contains(a.text, "good") {
+			t.Error(a.text)
+		}
+		w.must(t, "key-admin", "PUT", "/object-stores/main/keys", `{"accessKeyId":"good","secretAccessKey":"wr0ng-secret"}`, 422)
+		w.must(t, "key-admin", "PUT", "/object-stores/main/keys", `{"accessKeyId":"good","secretAccessKey":"good"}`, 204)
+		w.must(t, "key-admin", "POST", "/projects", `{"name":"shop","objectStore":"main","groups":{"owners":["Shop Leads"],"members":["Shop"],"viewers":["Support"]}}`, 201)
+		if a := w.must(t, "key-admin", "POST", "/projects", `{"name":"shop"}`, 409); a.at("error.code") != "conflict" {
+			t.Error(a.text)
+		}
+		if a := w.must(t, "key-admin", "POST", "/projects", `{"name":"Shop 2"}`, 422); a.fields() != "name" || !strings.Contains(a.text, "lowercase letters, digits and dashes") {
+			t.Error(a.text)
+		}
+		eventually(t, "the project and store", func() string {
+			p, stores := w.call(t, "key-owner", "GET", "/projects/shop", ""), w.call(t, "key-admin", "GET", "/object-stores", "")
+			if p.at("status.reason") != "Ready" || !strings.Contains(stores.text, `"phase":"Ready"`) {
+				return p.text + stores.text
+			}
+			return ""
+		})
+	})
+
+	t.Run("who may do what", func(t *testing.T) {
+		w.must(t, "key-member", "POST", "/projects/shop/databases", `{"name":"mine",`+small+`}`, 201)
+		order := []string{"admin", "owner", "member", "member2", "viewer", "outsider"}
+		for _, test := range []struct {
+			method, path, body string
+			// want has a status for each of order. member created the database "mine".
+			want []int
+		}{
+			{"GET", "/projects/shop", "", []int{200, 200, 200, 200, 200, 404}},
+			{"GET", "/projects/shop/databases", "", []int{200, 200, 200, 200, 200, 404}},
+			{"GET", "/projects/shop/databases/mine", "", []int{200, 200, 200, 200, 200, 404}},
+			{"GET", "/projects/shop/databases/none", "", []int{404, 404, 404, 404, 404, 404}},
+			{"GET", "/projects/shop/backups", "", []int{200, 200, 200, 200, 200, 404}},
+			{"PATCH", "/projects/shop/databases/mine", `{"backup":{"retentionDays":8}}`, []int{200, 200, 200, 403, 403, 404}},
+			{"POST", "/projects/shop/backups", `{"name":"by-%s","database":"mine"}`, []int{201, 201, 201, 403, 403, 404}},
+			{"DELETE", "/projects/shop/backups/by-admin", "", []int{0, 0, 0, 403, 403, 404}},
+			{"POST", "/projects/shop/databases", `{"name":"x-%s","preset":"none","storage":"1Gi","postgres":{"version":"18"}}`, []int{422, 422, 422, 422, 403, 404}},
+			{"DELETE", "/projects/shop/databases/mine", "", []int{0, 0, 0, 403, 403, 404}},
+			{"PATCH", "/projects/shop", `{"maintenanceWindow":{"day":"monday","startUTC":"03:00"}}`, []int{200, 200, 403, 403, 403, 404}},
+			{"PATCH", "/projects/shop", `{"quota":{"cpu":"5"}}`, []int{200, 403, 403, 403, 403, 404}},
+			{"PATCH", "/projects/shop", `{"objectStore":"main"}`, []int{200, 403, 403, 403, 403, 404}},
+			{"DELETE", "/projects/shop", "", []int{422, 403, 403, 403, 403, 404}},
+			{"POST", "/projects", `{"name":"by-%s"}`, []int{201, 403, 403, 403, 403, 403}},
+			{"GET", "/presets", "", []int{200, 200, 200, 200, 200, 200}},
+			{"GET", "/catalog", "", []int{200, 200, 200, 200, 200, 200}},
+			{"PUT", "/presets/tiny", `{"cpu":"100m","memory":"512Mi","postgres":{"sharedBuffers":"64Mi","effectiveCacheSize":"256Mi","workMem":"2Mi","maintenanceWorkMem":"16Mi","maxConnections":50}}`, []int{200, 403, 403, 403, 403, 403}},
+			{"PUT", "/catalog", `{"versions":[]}`, []int{0, 403, 403, 403, 403, 403}},
+			{"DELETE", "/presets/tiny", "", []int{204, 403, 403, 403, 403, 403}},
+			{"GET", "/object-stores", "", []int{200, 403, 403, 403, 403, 403}},
+			{"POST", "/object-stores", goodStore, []int{409, 403, 403, 403, 403, 403}},
+			{"PUT", "/object-stores/main/keys", `{"accessKeyId":"good","secretAccessKey":"good"}`, []int{204, 403, 403, 403, 403, 403}},
+			{"DELETE", "/object-stores/main", "", []int{422, 403, 403, 403, 403, 403}},
+		} {
+			for i, person := range order {
+				if test.want[i] == 0 {
+					continue // It would take away what the next lines need.
+				}
+				if a := w.call(t, "key-"+person, test.method, test.path, strings.ReplaceAll(test.body, "%s", person)); a.status != test.want[i] {
+					t.Errorf("%s %s %s as %s: %d %s; want %d", test.method, test.path, test.body, person, a.status, a.text, test.want[i])
+				}
+			}
+		}
+		for person, want := range map[string]int{"admin": 1, "viewer": 1, "outsider": 0} {
+			if a := w.must(t, "key-"+person, "GET", "/databases", "", 200); len(a.body["items"].([]any)) != want {
+				t.Errorf("%s sees %s", person, a.text)
+			}
+		}
+	})
+
+	t.Run("a refusal names the field and what would be accepted", func(t *testing.T) {
+		for _, test := range []struct{ method, path, body, field, says string }{
+			{"POST", "", `{"name":"n","preset":"huge","storage":"1Gi","postgres":{"version":"18"}}`, "preset", "the presets are: large, medium, small"},
+			{"POST", "", `{"name":"n","preset":"small","storage":"1Gi","postgres":{"version":"17"}}`, "postgres.version", "the published versions are: 18, 19"},
+			{"POST", "", `{"name":"n","preset":"small","storage":"1Gi","postgres":{"version":"18","extensions":["postgis"]}}`, "postgres.extensions", "on offer are: vector"},
+			{"POST", "", `{"name":"n","preset":"small","storage":"big","postgres":{"version":"18"}}`, "storage", "give an amount such as 10Gi"},
+			{"POST", "", `{"name":"n","preset":"small","storage":"1Gi","shape":"round","postgres":{"version":"18"}}`, "shape", "single, highly-available"},
+			{"POST", "", `{"name":"n","preset":"small","postgres":{"version":"18"}}`, "storage", "it is needed"},
+			{"POST", "", `{"name":"n",` + small + `,"colour":"red"}`, "colour", "unexpected property"},
+			{"POST", "", `{"name":"n",` + small + `,"exposure":{"external":true}}`, "exposure", "at least one entry in allowedAddresses"},
+			{"POST", "", `{"name":"n","preset":"large","shape":"highly-available","readReplicas":2,"storage":"1Gi","postgres":{"version":"18"}}`, "", "CPU: 8 requested, 4500m available of 5"},
+			{"POST", "", `{"name":"No Capitals",` + small + `}`, "name", ""},
+			{"PATCH", "/mine", `{"storage":"500Mi"}`, "storage", "storage cannot shrink: it is 1Gi, and 500Mi was requested"},
+			{"PATCH", "/mine", `{"backup":{"retentionDays":99}}`, "backup.retentionDays", "at most 35 days"},
+			{"POST", "", `not json`, "", "the body is not valid JSON"},
+		} {
+			a := w.call(t, "key-owner", test.method, "/projects/shop/databases"+test.path, test.body)
+			if a.status < 400 || a.status > 422 || a.at("error.code") != "invalid" || a.fields() != test.field || !strings.Contains(a.at("error.message").(string), test.says) {
+				t.Errorf("%s: %d %s\nwant field %q and %q", test.body, a.status, a.text, test.field, test.says)
+			}
+			if strings.Contains(a.text, "admission webhook") || strings.Contains(a.text, "isotope.splittingatom.io") {
+				t.Errorf("it speaks of Kubernetes: %s", a.text)
+			}
+		}
+	})
+
+	t.Run("a database is changed, stopped and deleted", func(t *testing.T) {
+		a := w.must(t, "key-member", "PATCH", "/projects/shop/databases/mine", `{"storage":"2Gi","state":"stopped","storageGrowthLimit":"5Gi"}`, 200)
+		if a.at("storage") != "2Gi" || a.at("state") != "stopped" || a.at("storageGrowthLimit") != "5Gi" || a.at("backup.retentionDays") != 8.0 || a.at("createdBy.id") != "member" || a.at("canManage") != true {
+			t.Error(a.text)
+		}
+		if a := w.must(t, "key-member", "PATCH", "/projects/shop/databases/mine", `{"storageGrowthLimit":""}`, 200); a.at("storageGrowthLimit") != nil {
+			t.Error(a.text)
+		}
+		if a := w.must(t, "key-viewer", "GET", "/projects/shop/databases/mine", "", 200); a.at("canManage") != false {
+			t.Error(a.text)
+		}
+	})
+
+	t.Run("an access token does less than its person", func(t *testing.T) {
+		w.must(t, "key-owner", "POST", "/projects/shop/databases", `{"name":"other",`+small+`}`, 201)
+		issue := func(as, body string) string {
+			return w.must(t, as, "POST", "/tokens", body, 201).at("secret").(string)
+		}
+		one := issue("key-owner", `{"name":"one","limits":{"project":"shop","database":"mine"},"expiresInDays":1}`)
+		reads := issue("key-owner", `{"name":"reads","limits":{"project":"shop","readOnly":true},"expiresInDays":1}`)
+		admins := issue("key-admin", `{"name":"narrow","limits":{"project":"shop"},"expiresInDays":1}`)
+		for _, test := range []struct {
+			token, method, path, body string
+			want                      int
+		}{
+			{one, "GET", "/projects/shop/databases/mine", "", 200},
+			{one, "PATCH", "/projects/shop/databases/mine", `{"backup":{"retentionDays":9}}`, 200},
+			{one, "GET", "/projects/shop/databases/other", "", 404},
+			{one, "PATCH", "/projects/shop/databases/other", `{"backup":{"retentionDays":9}}`, 404},
+			{one, "POST", "/projects/shop/databases", `{"name":"n",` + small + `}`, 403},
+			{one, "PATCH", "/projects/shop", `{"groups":{}}`, 403},
+			{one, "GET", "/projects/default", "", 404},
+			{reads, "GET", "/projects/shop/databases/other", "", 200},
+			{reads, "PATCH", "/projects/shop/databases/other", `{"backup":{"retentionDays":9}}`, 403},
+			{admins, "GET", "/projects/default", "", 404},
+			{admins, "GET", "/object-stores", "", 403},
+			{admins, "POST", "/projects", `{"name":"more"}`, 403},
+			{one, "POST", "/tokens", `{"name":"another","limits":{"project":"shop"},"expiresInDays":1}`, 403},
+			{one, "GET", "/tokens", "", 403},
+		} {
+			if a := w.call(t, test.token, test.method, test.path, test.body); a.status != test.want {
+				t.Errorf("%s %s: %d %s; want %d", test.method, test.path, a.status, a.text, test.want)
+			}
+		}
+		if a := w.must(t, one, "GET", "/databases", "", 200); len(a.body["items"].([]any)) != 1 {
+			t.Errorf("a token for one database lists %s", a.text)
+		}
+		w.must(t, "key-outsider", "POST", "/tokens", `{"name":"x","limits":{"project":"shop"},"expiresInDays":1}`, 404)
+		tokens := w.must(t, "key-owner", "GET", "/tokens", "", 200)
+		if strings.Contains(tokens.text, "iso_at_") || len(tokens.body["items"].([]any)) != 2 {
+			t.Error(tokens.text)
+		}
+		id := tokens.body["items"].([]any)[0].(map[string]any)["id"].(string)
+		w.must(t, "key-admin", "DELETE", "/tokens/"+id, "", 404)
+		w.must(t, "key-owner", "DELETE", "/tokens/"+id, "", 204)
+		if strings.Contains(w.log.String(), "iso_at_") || strings.Contains(w.log.String(), "wr0ng") {
+			t.Error("the log holds a secret")
+		}
+	})
+
+	t.Run("delete", func(t *testing.T) {
+		for _, name := range []string{"mine", "other"} {
+			w.must(t, "key-owner", "DELETE", "/projects/shop/databases/"+name, "", 204)
+			w.must(t, "key-owner", "GET", "/projects/shop/databases/"+name, "", 404)
+		}
+	})
+
+	t.Run("nobody gets in while Catalyst does not answer", func(t *testing.T) {
+		w.catalyst.Set(func(c *catalysttest.Catalyst) {
+			c.Down = true
+			c.Credentials["key-late"] = catalysttest.Credential{TokenType: "personal_key", PersonID: "admin"}
+		})
+		if a := w.must(t, "key-late", "GET", "/me", "", 503); a.at("error.code") != "identity_unavailable" {
+			t.Error(a.text)
+		}
+	})
+	if strings.Contains(w.log.String(), "a request failed") {
+		for line := range strings.Lines(w.log.String()) {
+			if strings.Contains(line, "a request failed") {
+				t.Error(line)
+			}
+		}
+	}
+}

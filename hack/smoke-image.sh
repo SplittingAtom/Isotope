@@ -13,6 +13,9 @@ if [ -n "$expected" ]; then
   [ "$actual" = "$expected" ] || { echo "version is \"$actual\", want \"$expected\"" >&2; exit 1; }
 fi
 
+# The API server needs addresses to start, and nothing behind them.
+settings=(-e ISOTOPE_CATALYST_URL=http://127.0.0.1:1 -e ISOTOPE_PUBLIC_URL=http://127.0.0.1:2 -e ISOTOPE_CONSOLE_CLIENT_ID=smoke
+  -e ISOTOPE_CATALYST_DIRECTORY_KEY=smoke -e ISOTOPE_HISTORY_DATABASE_URL=postgres://127.0.0.1:1/smoke)
 # The controller needs to know of a cluster to start. This one does not answer, and the process
 # has to be alive all the same.
 kubeconfig=$(mktemp)
@@ -23,7 +26,7 @@ cat >"$kubeconfig" <<'EOF'
  "contexts": [{"name": "none", "context": {"cluster": "none", "user": ""}}]}
 EOF
 chmod 644 "$kubeconfig"
-container=$(docker run -d "${locked[@]}" -v "$kubeconfig:/kubeconfig:ro" -e KUBECONFIG=/kubeconfig -p 127.0.0.1::8080 "$image")
+container=$(docker run -d "${locked[@]}" -v "$kubeconfig:/kubeconfig:ro" -e KUBECONFIG=/kubeconfig "${settings[@]}" -p 127.0.0.1::8080 "$image")
 trap 'docker rm -f "$container" >/dev/null; rm -f "$kubeconfig"' EXIT
 address=$(docker port "$container" 8080/tcp)
 for _ in $(seq 1 50); do

@@ -25,7 +25,9 @@ e2e: $(BIN)/kind
 # Writes config/ and the generated Go code, from the types in api/ and the markers in internal/.
 generate: $(BIN)/controller-gen
 	$(BIN)/controller-gen object crd paths=./api/... output:crd:dir=config/crd
-	$(BIN)/controller-gen rbac:roleName=isotope-controller webhook paths=./internal/... output:rbac:dir=config/rbac output:webhook:dir=config/webhook
+	$(BIN)/controller-gen rbac:roleName=isotope-controller webhook paths=./internal/controller/... paths=./internal/admission/... paths=./internal/engine/... output:rbac:dir=config/rbac output:webhook:dir=config/webhook
+	$(BIN)/controller-gen rbac:roleName=isotope-api,fileName=api.yaml paths=./internal/api/... output:rbac:dir=config/rbac
+	go run ./hack/apidescription docs/api/openapi.yaml
 
 test-console: console/node_modules
 	cd console && npm test
