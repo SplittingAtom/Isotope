@@ -1,0 +1,7 @@
+apiVersion: v2
+name: isotope
+description: A self-hosted Postgres control plane for Kubernetes
+type: application
+version: 0.0.0
+appVersion: "dev"
+kubeVersion: ">=1.35.0-0"

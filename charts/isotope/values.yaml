@@ -1,0 +1,6 @@
+# The chart is a skeleton: ISO-25 adds the control plane, the history database and
+# the pinned CloudNativePG.
+image:
+  registry: ghcr.io/splittingatom
+  # The commit on main the images were built from. Defaults to the chart's appVersion.
+  tag: ""
