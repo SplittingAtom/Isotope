@@ -74,7 +74,7 @@ func archive(db *v1alpha1.Database, store engine.Store) *unstructured.Unstructur
 	}
 	// Requests only: the project's quota refuses a pod that has a container without them. A
 	// limit would slow archiving down, or end the backup of a large database.
-	requests := map[string]any{"cpu": project.BackupCPU.String(), "memory": project.BackupMemory.String()}
+	requests := map[string]any{"cpu": project.BackupCPU, "memory": project.BackupMemory}
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "barmancloud.cnpg.io/v1", "kind": "ObjectStore",
 		"metadata": map[string]any{"name": db.Name, "namespace": db.Namespace},
