@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -251,10 +252,10 @@ func (r *projectReconciler) delete(ctx context.Context, p *v1alpha1.Project) (ct
 		// one in a namespace it removes, and does not look again for half of that time, although
 		// the pod is gone in seconds.
 		var pods corev1.PodList
-		if err := r.live.List(ctx, &pods, client.InNamespace(namespace.Name), client.Limit(1)); err != nil {
+		if err := r.live.List(ctx, &pods, client.InNamespace(namespace.Name)); err != nil {
 			return ctrl.Result{}, err
 		}
-		if len(pods.Items) > 0 {
+		if slices.ContainsFunc(pods.Items, func(pod corev1.Pod) bool { return pod.Spec.PriorityClassName == DatabasePriorityClass }) {
 			return ctrl.Result{RequeueAfter: recheck}, r.report(ctx, p, state{v1alpha1.PhaseDeleting, "Stopping", "Waiting for the last databases to finish stopping."})
 		}
 		if err := r.Delete(ctx, &namespace, client.Preconditions{UID: &namespace.UID}); client.IgnoreNotFound(err) != nil {

@@ -23,6 +23,14 @@ rules:
   verbs:
   - list
 - apiGroups:
+  - apps
+  resources:
+  - deployments
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
   - isotope.splittingatom.io
   resources:
   - backups
@@ -85,6 +93,7 @@ rules:
   resources:
   - clusters
   - databases
+  - poolers
   verbs:
   - create
   - delete
@@ -96,7 +105,6 @@ rules:
 - apiGroups:
   - postgresql.cnpg.io
   resources:
-  - poolers
   - scheduledbackups
   verbs:
   - get

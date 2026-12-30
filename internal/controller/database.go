@@ -50,7 +50,7 @@ func (r *databaseReconciler) Reconcile(ctx context.Context, request ctrl.Request
 	}
 	if err != nil {
 		seen = engine.Observed{Phase: v1alpha1.PhaseFailed, Reason: "Error", Message: err.Error(),
-			Version: before.Version, Instances: before.Instances, ReadyInstances: before.ReadyInstances}
+			Version: before.Version, Instances: before.Instances, ReadyInstances: before.ReadyInstances, Endpoints: before.Endpoints}
 	}
 	// Once it has run, a database that is not as asked is changing, and not being made.
 	if seen.Phase == v1alpha1.PhasePending && before.Version != "" && before.Phase != v1alpha1.PhasePending {
@@ -58,6 +58,9 @@ func (r *databaseReconciler) Reconcile(ctx context.Context, request ctrl.Request
 	}
 	state{seen.Phase, seen.Reason, seen.Message}.write(&db.Status.Status, db.Generation)
 	db.Status.Version, db.Status.Instances, db.Status.ReadyInstances = seen.Version, seen.Instances, seen.ReadyInstances
+	if seen.Endpoints != nil {
+		db.Status.Endpoints = seen.Endpoints
+	}
 	if !equality.Semantic.DeepEqual(*before, db.Status) {
 		statusErr := r.Status().Update(ctx, &db)
 		if apierrors.IsConflict(statusErr) {
@@ -70,7 +73,7 @@ func (r *databaseReconciler) Reconcile(ctx context.Context, request ctrl.Request
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	if seen.Phase != v1alpha1.PhaseReady {
+	if seen.Phase != v1alpha1.PhaseReady && seen.Phase != v1alpha1.PhaseStopped {
 		return ctrl.Result{RequeueAfter: recheck}, nil
 	}
 	return ctrl.Result{}, nil

@@ -13,8 +13,10 @@ import (
 	"strings"
 
 	cnpgv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -36,6 +38,8 @@ const (
 	fieldOwner = client.FieldOwner("isotope")
 	// versionAnnotation says which published version a cluster runs, since an image need not.
 	versionAnnotation = "isotope.splittingatom.io/version"
+	// hibernationAnnotation has the operator remove the pods and keep the volumes.
+	hibernationAnnotation = "cnpg.io/hibernation"
 	// priorityClass is on every database pod and nothing else; the project's compute quota
 	// counts by it.
 	priorityClass = "isotope-database"
@@ -46,8 +50,9 @@ const (
 	vectorWorkMemory = 4 // times the preset's, for building vector indexes
 )
 
-// +kubebuilder:rbac:groups=postgresql.cnpg.io,resources=clusters;databases,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=postgresql.cnpg.io,resources=poolers;scheduledbackups,verbs=get;list;watch
+// +kubebuilder:rbac:groups=postgresql.cnpg.io,resources=clusters;databases;poolers,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=postgresql.cnpg.io,resources=scheduledbackups,verbs=get;list;watch
+// +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch
 
 type postgres struct{}
 
@@ -177,7 +182,12 @@ func (postgres) Reconcile(ctx context.Context, c client.Client, db *v1alpha1.Dat
 	if err := apply(ctx, c, db, logical); err != nil {
 		return engine.Observed{}, err
 	}
-	return observe(ctx, c, db, cluster, running)
+	if err := apply(ctx, c, db, pooler(db, preset)); err != nil {
+		return engine.Observed{}, err
+	}
+	o, err := observe(ctx, c, db, cluster, running)
+	o.Endpoints = endpoints(db)
+	return o, err
 }
 
 // extensions that are enabled: the flavor's, and those asked for.
@@ -265,9 +275,13 @@ func describe(db *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, catalog 
 	}
 	// With one instance a disruption budget would only keep a node from being drained.
 	budget := instances > 1
+	hibernation := "off"
+	if db.Spec.State == v1alpha1.StateStopped {
+		hibernation = "on"
+	}
 	resources := corev1.ResourceList{corev1.ResourceCPU: preset.CPU, corev1.ResourceMemory: preset.Memory}
 	return &cnpgv1.Cluster{
-		ObjectMeta: metav1.ObjectMeta{Name: db.Name, Namespace: db.Namespace, Annotations: map[string]string{versionAnnotation: version}},
+		ObjectMeta: metav1.ObjectMeta{Name: db.Name, Namespace: db.Namespace, Annotations: map[string]string{versionAnnotation: version, hibernationAnnotation: hibernation}},
 		Spec: cnpgv1.ClusterSpec{
 			Instances:         instances,
 			ImageName:         image,
@@ -283,6 +297,8 @@ func describe(db *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, catalog 
 			// One logical database, and an owner that is an ordinary role: no superuser, and no
 			// right to create databases or roles.
 			Bootstrap: &cnpgv1.BootstrapConfiguration{InitDB: &cnpgv1.BootstrapInitDB{Database: db.Name, Owner: db.Name}},
+			// The operator's certificate names its own services. The pooler presents the same one.
+			Certificates: &cnpgv1.CertificatesConfiguration{ServerAltDNSNames: hostNames(poolerName(db), db.Namespace)},
 			PostgresConfiguration: cnpgv1.PostgresConfiguration{
 				Parameters: parameters,
 				// The operator ends pg_hba with a rule that accepts connections without TLS too.
@@ -331,6 +347,18 @@ func observe(ctx context.Context, c client.Client, db *v1alpha1.Database, wanted
 		return o, nil
 	}
 	o.ReadyInstances = count(running.Status.ReadyInstances)
+	if db.Spec.State == v1alpha1.StateStopped {
+		if meta.IsStatusConditionTrue(running.Status.Conditions, hibernationAnnotation) {
+			o.Phase, o.Reason, o.Message = v1alpha1.PhaseStopped, "Stopped", "The database is stopped. Its data and endpoints are kept."
+			return o, nil
+		}
+		o.Reason, o.Message = "Stopping", "The database is stopping."
+		return o, nil
+	}
+	if condition := meta.FindStatusCondition(running.Status.Conditions, hibernationAnnotation); condition != nil && o.ReadyInstances == 0 {
+		o.Reason, o.Message = "Starting", "The database is starting."
+		return o, nil
+	}
 	switch running.Status.Phase {
 	case cnpgv1.PhaseHealthy:
 		if o.ReadyInstances < o.Instances {
@@ -362,6 +390,14 @@ func observe(ctx context.Context, c client.Client, db *v1alpha1.Database, wanted
 		return o, nil
 	} else if !*applied {
 		o.Phase, o.Reason, o.Message = v1alpha1.PhaseFailed, "DatabaseNotApplied", logical.Status.Message
+		return o, nil
+	}
+	var deployment appsv1.Deployment
+	if err := c.Get(ctx, client.ObjectKey{Namespace: db.Namespace, Name: poolerName(db)}, &deployment); client.IgnoreNotFound(err) != nil {
+		return o, err
+	}
+	if deployment.Status.ReadyReplicas < poolers(db) {
+		o.Reason, o.Message = "StartingPooler", "The pooled endpoint is starting."
 		return o, nil
 	}
 	o.Phase, o.Reason, o.Message = v1alpha1.PhaseReady, "Ready", "The database is running."

@@ -91,8 +91,12 @@ func start(t *testing.T) client.Client {
 		}
 		return ""
 	})
-	if err := c.Create(t.Context(), tiny); client.IgnoreAlreadyExists(err) != nil {
-		t.Fatal(err)
+	bigger := tiny.DeepCopy()
+	bigger.Name, bigger.Spec.Memory, bigger.Spec.Postgres.SharedBuffers = "bigger", *q("512Mi"), *q("96Mi")
+	for _, preset := range []*v1alpha1.ComputePreset{tiny, bigger} {
+		if err := c.Create(t.Context(), preset); client.IgnoreAlreadyExists(err) != nil {
+			t.Fatal(err)
+		}
 	}
 	p := &v1alpha1.Project{ObjectMeta: metav1.ObjectMeta{Name: project}}
 	if err := c.Create(t.Context(), p); err != nil {
@@ -170,8 +174,17 @@ func sql(t *testing.T, name, statements string) (string, error) {
 	return kubectl(t, "exec", primary(t, name), "-c", "postgres", "--", "psql", "-d", name, "-v", "ON_ERROR_STOP=1", "-qAt", "-c", `set role "`+name+`"`, "-c", statements)
 }
 
-func TestDatabases(t *testing.T) {
+// TestIsotope shares one controller and one project. Its parts run side by side, each with
+// databases of its own.
+func TestIsotope(t *testing.T) {
 	c := start(t)
+	t.Run("parts", func(t *testing.T) {
+		t.Run("databases", func(t *testing.T) { t.Parallel(); databases(t, c) })
+		t.Run("endpoints", func(t *testing.T) { t.Parallel(); endpoints(t, c) })
+	})
+}
+
+func databases(t *testing.T, c client.Client) {
 	type wanted struct{ flavor, shape, version string }
 	var all []wanted
 	for _, flavor := range []string{"standard", "vector"} {
