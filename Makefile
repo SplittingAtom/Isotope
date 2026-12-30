@@ -8,7 +8,7 @@ ENVTEST_VERSION  := v0.25.3
 ENVTEST_K8S      := 1.35
 BIN              := $(CURDIR)/bin
 
-.PHONY: test test-go test-console lint lint-go lint-console licences chart tools build generate
+.PHONY: e2e test test-go test-console lint lint-go lint-console licences chart tools build generate
 
 # make -j runs the parts side by side.
 test: test-go test-console
@@ -17,6 +17,10 @@ lint: lint-go lint-console chart licences
 # The API tests run against a real Kubernetes API server.
 test-go: $(BIN)/setup-envtest
 	KUBEBUILDER_ASSETS="$$($(BIN)/setup-envtest use $(ENVTEST_K8S) --bin-dir $(BIN)/envtest -p path)" go test -race ./...
+
+# The end-to-end tests, on a throwaway cluster in Docker. ARGS="-run TestDatabases" picks some.
+e2e: $(BIN)/kind
+	hack/e2e.sh $(ARGS)
 
 # Writes config/ and the generated Go code, from the types in api/ and the markers in internal/.
 generate: $(BIN)/controller-gen

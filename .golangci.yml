@@ -1,4 +1,6 @@
 version: "2"
+run:
+  build-tags: [e2e]
 linters:
   enable: [bodyclose, contextcheck, errorlint, gosec, misspell, noctx, revive, unconvert, unparam]
   exclusions:

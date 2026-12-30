@@ -22,6 +22,8 @@ import (
 
 	"github.com/splittingatom/isotope/api/v1alpha1"
 	"github.com/splittingatom/isotope/internal/controller"
+	"github.com/splittingatom/isotope/internal/engine"
+	"github.com/splittingatom/isotope/internal/engine/postgres"
 	"github.com/splittingatom/isotope/internal/kubetest"
 )
 
@@ -32,7 +34,7 @@ func number(n int32) *int32 { return &n }
 // startController runs the controller until the test ends or stop is called.
 func startController(t *testing.T, config *rest.Config, admission webhook.Server) (stop func()) {
 	t.Helper()
-	manager, err := controller.New(config, controller.Options{Namespace: "isotope-system", DefaultProject: "default", Webhook: admission,
+	manager, err := controller.New(config, controller.Options{Namespace: "isotope-system", DefaultProject: "default", Webhook: admission, Engines: engine.NewSet(postgres.New()),
 		DefaultQuota: v1alpha1.Quota{CPU: amount("8"), Memory: amount("16Gi"), Storage: amount("200Gi"), Databases: number(10)},
 		Log:          slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
@@ -221,6 +223,21 @@ func TestProjects(t *testing.T) {
 	t.Run("a project is not ready before its quota is counted", func(t *testing.T) {
 		create(t, &v1alpha1.Project{ObjectMeta: metav1.ObjectMeta{Name: "uncounted"}})
 		waitFor(t, "uncounted", v1alpha1.PhasePending, "QuotaNotCounted")
+		// Kubernetes looks at a new quota at once, and at one it did not understand much later.
+		key, first := client.ObjectKey{Namespace: "iso-uncounted", Name: "isotope-project"}, &corev1.ResourceQuota{}
+		if err := c.Get(t.Context(), key, first); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, "the quota to be replaced", func() string {
+			var now corev1.ResourceQuota
+			if err := c.Get(t.Context(), key, &now); err != nil {
+				return err.Error()
+			}
+			if now.UID == first.UID {
+				return "it is the same one"
+			}
+			return ""
+		})
 	})
 
 	t.Run("somebody else's namespace is left alone", func(t *testing.T) {
@@ -281,7 +298,8 @@ func TestProjects(t *testing.T) {
 		if err := c.Delete(t.Context(), p); err != nil {
 			t.Fatal(err)
 		}
-		create(t, database("iso-apps", "late"))
+		pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "iso-apps", Name: "late-1"}, Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "postgres", Image: "example.com/postgres"}}}}
+		create(t, database("iso-apps", "late"), pod)
 		startController(t, config, nil)
 		waitFor(t, "apps", v1alpha1.PhaseDeleting, "NotEmpty")
 		var namespace corev1.Namespace
@@ -289,6 +307,10 @@ func TestProjects(t *testing.T) {
 			t.Fatalf("the namespace is going: %v", err)
 		}
 		if err := c.Delete(t.Context(), database("iso-apps", "late")); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "apps", v1alpha1.PhaseDeleting, "Stopping")
+		if err := c.Delete(t.Context(), pod, client.GracePeriodSeconds(0)); err != nil {
 			t.Fatal(err)
 		}
 		waitFor(t, "apps", v1alpha1.PhaseDeleting, "Deleting")

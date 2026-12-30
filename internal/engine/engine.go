@@ -4,6 +4,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -14,6 +15,16 @@ import (
 	"github.com/splittingatom/isotope/api/v1alpha1"
 )
 
+// Observed is what an engine says about a database after it has done what it can for now.
+type Observed struct {
+	Phase           v1alpha1.Phase
+	Reason, Message string
+	// Version running, such as "18.4".
+	Version string
+	// Instances that should run, and that are ready.
+	Instances, ReadyInstances int32
+}
+
 // Engine runs databases of one kind. The controller tickets add to it.
 type Engine interface {
 	// Name is the value of a Database's engine field.
@@ -22,6 +33,13 @@ type Engine interface {
 	AddToScheme(*runtime.Scheme) error
 	// Owns lists the kinds the engine creates for a database, for the controller to watch.
 	Owns() []client.Object
+	// Defaults are the resources of the platform administrator that a new installation starts
+	// with, a list for each kind.
+	Defaults() []client.ObjectList
+	// Reconcile makes the database what its spec says, as far as is possible now, and says how
+	// far that is. Something wrong that a person has to put right is a Failed phase and not an
+	// error.
+	Reconcile(ctx context.Context, c client.Client, database *v1alpha1.Database, preset v1alpha1.ComputePresetSpec) (Observed, error)
 }
 
 // Set is the engines of a binary.

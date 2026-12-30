@@ -4,6 +4,7 @@ package kubetest
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -49,6 +50,16 @@ func path(inRepository string) string {
 	return filepath.Join(filepath.Dir(file), "../..", inRepository)
 }
 
+// operatorDefinitions is where the CloudNativePG module in use keeps its resource definitions.
+func operatorDefinitions(t *testing.T) string {
+	t.Helper()
+	out, err := exec.CommandContext(t.Context(), "go", "list", "-m", "-f", "{{.Dir}}", "github.com/cloudnative-pg/cloudnative-pg").Output()
+	if err != nil {
+		t.Fatalf("finding CloudNativePG's resource definitions: %v", err)
+	}
+	return filepath.Join(strings.TrimSpace(string(out)), "config/crd/bases")
+}
+
 // start fails, and does not skip, when the server's binaries are missing.
 func start(t *testing.T, webhooks envtest.WebhookInstallOptions) *Cluster {
 	t.Helper()
@@ -56,7 +67,7 @@ func start(t *testing.T, webhooks envtest.WebhookInstallOptions) *Cluster {
 		t.Fatal("KUBEBUILDER_ASSETS is not set; run the tests with: make test-go")
 	}
 	environment := &envtest.Environment{
-		CRDDirectoryPaths:     []string{path("config/crd")},
+		CRDDirectoryPaths:     []string{path("config/crd"), operatorDefinitions(t)},
 		ErrorIfCRDPathMissing: true,
 		WebhookInstallOptions: webhooks,
 	}
