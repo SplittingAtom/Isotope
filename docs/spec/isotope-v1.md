@@ -14,7 +14,7 @@ sources:
   - "Identity decision by Chris, 2026-12-27: Catalyst is the only identity source in version 1"
   - "No-terminal decision by Chris, 2026-12-29: everything is done through the console or the MCP server"
   - "Ease-of-use decisions by Chris, 2026-12-29: no approvals in version 1 (decisions 50 to 55)"
-  - "Sign-in decision by Chris, 2026-12-30: Isotope is an OAuth client of Catalyst (decision 56)"
+  - "Sign-in decision by Chris, 2026-12-30: Isotope is an OAuth client of Catalyst, and its administrators are one Catalyst group (decisions 56 and 57)"
   - "Finalized at Chris's request, 2026-12-29; filed in the Hadron project isotope (tickets ISO-n)"
   - "Product/Vision.md, Isotope section and principles, as updated 2026-12-26"
   - repo: SplittingAtom/CatalystPlatform
@@ -212,12 +212,13 @@ spec:
     unreachable Catalyst denies.
   - **Accepted credentials.** A Catalyst sign-in token issued for Isotope's address, or a
     Catalyst personal API key. Both name a person. Catalyst service-account keys are refused, because they name no person.
-  - **Break-glass.** Catalyst's setup super admin is the way back in. Isotope adds no local
-    account.
+  - **Break-glass.** Catalyst's setup super admin is the way back in: they sign in to Catalyst and
+    add somebody, or themselves, to "Isotope Administrators". Isotope adds no local account.
   - **Seam.** Identity sits behind one internal interface with Catalyst as its only
     implementation, so that direct OIDC can be added later without touching the rest.
 - **R-GOV-2.** Four fixed roles, driven by Catalyst groups. Platform administrator is held by
-  members of the Catalyst group "Isotope Administrators" and by Catalyst super admins. For
+  members of the Catalyst group "Isotope Administrators" and nobody else: a Catalyst super
+  admin has to be in the group too (decision 57). For
   the other three, a project owner binds any Catalyst group to a role in their project; a
   person's role in a project is the highest among their groups. Members are added and removed
   in Catalyst's user management, or by an Entra app-role mapping there. Catalyst seeds the
@@ -675,7 +676,8 @@ development identity provider is built.
    separate document before the first installation at a second organization.
 
 8. ~~**Whether Catalyst super admins should automatically be Isotope platform
-   administrators.**~~ Resolved 2026-12-29: yes (decision 54).
+   administrators.**~~ Resolved 2026-12-29: yes (decision 54). Changed 2026-12-30:
+   no (decision 57).
 9. **Kaiju agents.** Kaiju keeps its own accounts (owner, 2026-12-27), so a Kaiju agent
    reaches Isotope with its person's Catalyst personal API key. How a person connects their
    Kaiju account to Catalyst and how Kaiju stores and rotates that key is the Vision's open
@@ -689,10 +691,9 @@ development identity provider is built.
 13. **Approvals and the Vision.** Decision 50 sets aside the Vision's fifth principle for
     version 1. When approvals return, and whether they come back switched on or off by
     default, is not decided.
-14. **Catalyst super admins under decision 56.** Decision 54 makes them Isotope platform
-    administrators, but introspection answers `is_super_admin: false` for sign-in tokens and
-    personal keys, by design. Isotope therefore cannot see who is one. Either only the group
-    "Isotope Administrators" gives the role, or Catalyst adds a way to ask. Raised 2026-12-30.
+14. ~~**Catalyst super admins under decision 56.** Introspection does not say who is one, so
+    decision 54 could not be met.~~ Resolved 2026-12-30: only the group "Isotope
+    Administrators" gives the role (decision 57).
 
 ## 12. Decisions
 
@@ -760,9 +761,10 @@ Follow-ups decided in the same session:
 | 51 | Installation | Helm stays. The no-terminal rule starts once Isotope is running. Decided 2026-12-29. |
 | 52 | CLI | `isoctl` stays in version 1 as optional. Decided 2026-12-29. |
 | 53 | Desktop tools | Through external access, with the address list still mandatory and an "add my current address" action in the console. No gateway. Decided 2026-12-29. |
-| 54 | Catalyst super admins | Automatically Isotope platform administrators. Decided 2026-12-29. |
+| 54 | Catalyst super admins | ~~Automatically Isotope platform administrators. Decided 2026-12-29.~~ Replaced by decision 57. |
 | 55 | Console-only actions | Project group bindings and all platform-administrator actions, break-glass included, are not MCP tools. Decided 2026-12-29. |
 | 56 | How the console signs people in (changes the sign-in part of decision 47) | As a registered OAuth client of Catalyst (authorization code with PKCE), the way Hadron does, instead of a return address on the login page. Catalyst stays the only identity source. Decided 2026-12-30. |
+| 57 | Who is an Isotope platform administrator (replaces decision 54) | Members of a new Catalyst group, "Isotope Administrators", and nobody else. Catalyst super admins get nothing automatically. Decided 2026-12-30. |
 
 Choices made while applying decisions 49 to 55, not yet put to the owner: a platform
 administrator admits namespaces from the console (R-CONN-4); with approvals gone, a member

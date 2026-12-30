@@ -60,6 +60,10 @@ removes everything.
   it stops. With the store gone, a deleted pod was still waiting after a minute, inside a grace
   period of 30 (`stopDelay`). A stop, resize, upgrade or delete during a store outage will do the
   same, so ISO-16, ISO-17 and ISO-21 have to check the store first or say what they wait for.
+- **A role outlives its database and blocks the namespace.** With `databaseRoleReclaimPolicy: delete`
+  the `DatabaseRole` has a finalizer that needs a live database. Delete the database first and the
+  role never goes. ISO-17 has to delete credentials before the cluster, and a stopped database
+  cannot revoke one (ISO-12).
 - **Schedules have six fields**, seconds first.
 - **Resize in place is not the default**: `resourcesUpdateStrategy` is `recreate` unless set.
 - **Retention is counted in whole days**, so expiry cannot be tested by waiting.
