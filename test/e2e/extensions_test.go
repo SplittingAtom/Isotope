@@ -114,7 +114,7 @@ func extensions(t *testing.T, c client.Client) {
 			within(t, 3*time.Minute, "the images to be gone", func() string {
 				out, _ := kubectl(t, "get", "pod", name+"-1", "-o", "jsonpath={.spec.volumes[?(@.image)].image.reference} {.status.conditions[?(@.type=='Ready')].status}")
 				if out != "True" {
-					return out
+					return "got: " + out
 				}
 				return ""
 			})

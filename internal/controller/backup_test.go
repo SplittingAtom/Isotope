@@ -224,7 +224,7 @@ func TestBackups(t *testing.T) {
 		}
 		eventually(t, "the failure", func() string {
 			if err := c.Get(t.Context(), client.ObjectKeyFromObject(b), b); err != nil || b.Status.Phase != v1alpha1.PhaseFailed {
-				return string(b.Status.Phase)
+				return "it is " + string(b.Status.Phase)
 			}
 			return ""
 		})
