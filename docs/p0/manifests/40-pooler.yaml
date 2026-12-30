@@ -11,3 +11,8 @@ spec:
       client_tls_sslmode: require
       max_client_conn: "500"
       default_pool_size: "20"
+      # After a switchover PgBouncer first waits for an answer from the pod that is gone, and
+      # then before it tries again. Both are 15 seconds by default, and an application waits
+      # for them.
+      server_connect_timeout: "2"
+      server_login_retry: "1"

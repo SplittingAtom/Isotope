@@ -19,6 +19,7 @@ plain manifests. Every step here is something the controller has to do. Dated 20
     ./verify.sh                 # who can connect, who cannot, TLS, archiving, backup
     ./restore.sh                # restore to a point in time
     ./expiry.sh                 # backups past retention leave the store
+    ./switchover.sh             # how long a change interrupts writes, about 25 minutes
     ./extension.sh              # pgvector as a separate image, added and removed
 
 `WITHOUT_BACKUPS=1` leaves the object store and backups out of the first two. `./teardown.sh`
@@ -89,6 +90,46 @@ keeps the Postgres image, the volume, the system identifier and the data (proper
 - **The image only puts files in place.** `CREATE EXTENSION` is a separate step, by a superuser,
   and Isotope has to do it: the owner role cannot.
 
+## How long a change interrupts writes (ISO-4)
+
+`switchover.sh` measured this on the shared cluster on 2026-12-30: a primary and one replica on
+different nodes, with backups on, and four writers going through the pooler. Each figure is the
+longest that any one writer went without a commit, over five rounds. An ordinary write took 62 ms.
+
+| Change | Shortest | Longest |
+|---|---|---|
+| Minor version, 18.3 to 18.4 and back | 7.4 s | 9.5 s |
+| Compute preset: memory and the settings that follow it | 7.2 s | 9.5 s |
+| CPU alone, resized in place | 0.1 s | 0.3 s |
+| Primary's pod deleted | 6.4 s | 7.5 s |
+
+**The 10-second target of S2 holds**, with half a second to spare in the worst round.
+
+- **It holds only with two pooler settings.** With PgBouncer's defaults the same changes took 15 to
+  32 seconds: it waits 15 seconds for an answer from the pod that is gone
+  (`server_connect_timeout`), and 15 more before it tries again (`server_login_retry`). They are 2
+  and 1 in `40-pooler.yaml`, and Isotope sets them on every pooler.
+- **The figure includes the client's own patience.** The writers give up on a statement after 3
+  seconds and connect again. A client with a longer timeout can wait longer.
+- **A new image and new Postgres settings cannot go in one change.** The operator refuses it, so
+  ISO-16 and ISO-21 have to make them one after the other.
+- **A pod that has just started is refused for a moment**, until the network policy knows its
+  address. An application has to try again when it starts.
+
+## Backups with RustFS (ISO-5)
+
+`build.sh`, `verify.sh`, `restore.sh` and `expiry.sh` together prove an object store: continuous
+archiving, a base backup, a restore to a point in time as a new cluster, and expiry. All pass on the
+shared cluster against RustFS 1.1.0; the restore took 64 seconds. Only `10-rustfs.yaml` and
+`20-object-store.yaml` name the store, so the same scripts can test another one (ISO-20).
+
+| Setting | AWS S3 | RustFS |
+|---|---|---|
+| `endpointURL` | left out | the service's address |
+| Anything else | | nothing: no checksum, signature or path-style setting |
+
+AWS S3 itself was not tested here; that needs a bucket and keys.
+
 ## For later tickets
 
 - **A named backup has no protection from expiry (ISO-18).** The plugin has one retention period
@@ -102,4 +143,3 @@ keeps the Postgres image, the volume, the system identifier and the data (proper
   termination to minutes (issue 1039), which ISO-4 has to measure with backups on. Expiry ignores
   archives left under an earlier server name (issue 1253), which matters after a major upgrade
   (ISO-35).
-- **RustFS needed nothing special**: an endpoint address. No checksum settings.
