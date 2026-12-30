@@ -2,16 +2,25 @@
 GOLANGCI_VERSION := v2.16.0
 HELM_VERSION     := v4.3.3
 KIND_VERSION     := v0.33.0
+CONTROLLER_GEN_VERSION := v0.23.0
+ENVTEST_VERSION  := v0.25.3
+# The Kubernetes version the API tests run against: the oldest one supported.
+ENVTEST_K8S      := 1.35
 BIN              := $(CURDIR)/bin
 
-.PHONY: test test-go test-console lint lint-go lint-console licences chart tools build
+.PHONY: test test-go test-console lint lint-go lint-console licences chart tools build generate
 
 # make -j runs the parts side by side.
 test: test-go test-console
 lint: lint-go lint-console chart licences
 
-test-go:
-	go test -race ./...
+# The API tests run against a real Kubernetes API server.
+test-go: $(BIN)/setup-envtest
+	KUBEBUILDER_ASSETS="$$($(BIN)/setup-envtest use $(ENVTEST_K8S) --bin-dir $(BIN)/envtest -p path)" go test -race ./...
+
+# Writes config/crd and the generated Go code from the types in api/.
+generate: $(BIN)/controller-gen
+	$(BIN)/controller-gen object crd paths=./api/... output:crd:dir=config/crd
 
 test-console: console/node_modules
 	cd console && npm test
@@ -45,3 +54,7 @@ $(BIN)/helm:
 	GOBIN=$(BIN) go install helm.sh/helm/v4/cmd/helm@$(HELM_VERSION)
 $(BIN)/kind:
 	GOBIN=$(BIN) go install sigs.k8s.io/kind@$(KIND_VERSION)
+$(BIN)/controller-gen:
+	GOBIN=$(BIN) go install sigs.k8s.io/controller-tools/cmd/controller-gen@$(CONTROLLER_GEN_VERSION)
+$(BIN)/setup-envtest:
+	GOBIN=$(BIN) go install sigs.k8s.io/controller-runtime/tools/setup-envtest@$(ENVTEST_VERSION)

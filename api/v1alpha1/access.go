@@ -1,0 +1,98 @@
+package v1alpha1
+
+import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+// Access is what a credential may do in its database.
+type Access string
+
+// The access levels.
+const (
+	AccessReadOnly  Access = "read-only"
+	AccessReadWrite Access = "read-write"
+	AccessOwner     Access = "owner"
+)
+
+// Credential is a role of its own in one database, for one consumer. No password is ever in
+// it: an application's goes into a Secret, and a person's is shown once by the API.
+//
+// +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
+// +kubebuilder:resource:shortName=isocred,categories=isotope
+// +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
+// +kubebuilder:printcolumn:name="Database",type=string,JSONPath=`.spec.database`
+// +kubebuilder:printcolumn:name="Access",type=string,JSONPath=`.spec.access`
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
+type Credential struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+
+	Spec CredentialSpec `json:"spec"`
+	// +optional
+	Status CredentialStatus `json:"status,omitempty"`
+}
+
+// CredentialSpec names the database, the access and the one consumer.
+//
+// +kubebuilder:validation:XValidation:rule="has(self.application) != has(self.person)",message="a credential is for exactly one consumer: set either application or person"
+// +kubebuilder:validation:XValidation:rule="has(self.application) == has(oldSelf.application)",message="the consumer of a credential cannot change; issue another"
+type CredentialSpec struct {
+	// Database in the same project.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="the database of a credential cannot change; issue another"
+	Database string `json:"database"`
+	// +kubebuilder:validation:Enum=read-only;read-write;owner
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="the access of a credential cannot change; issue another"
+	Access Access `json:"access"`
+	// Application receives the credential as a Secret in its namespace.
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="the target of a credential cannot change; issue another"
+	// +optional
+	Application *ApplicationTarget `json:"application,omitempty"`
+	// Person is shown the credential once.
+	// +optional
+	Person *PersonTarget `json:"person,omitempty"`
+	// Rotation is raised by one to have the password replaced.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:XValidation:rule="self >= oldSelf",message="rotation only goes up"
+	// +kubebuilder:default=0
+	// +optional
+	Rotation int64 `json:"rotation"`
+}
+
+// ApplicationTarget is where the Secret goes. The namespace must accept credentials.
+type ApplicationTarget struct {
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	Namespace string `json:"namespace"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	SecretName string `json:"secretName"`
+}
+
+// PersonTarget is a person with a time limit.
+type PersonTarget struct {
+	// UserID is the person's id in Catalyst.
+	// +kubebuilder:validation:MinLength=1
+	UserID string `json:"userID"`
+	// ExpiresAt is when the credential stops working.
+	ExpiresAt metav1.Time `json:"expiresAt"`
+}
+
+// CredentialStatus is the observed state of a Credential.
+type CredentialStatus struct {
+	Status `json:",inline"`
+	// Role in the database.
+	// +optional
+	Role string `json:"role,omitempty"`
+	// ObservedRotation is the last rotation that was carried out.
+	// +optional
+	ObservedRotation int64 `json:"observedRotation,omitempty"`
+}
+
+// CredentialList is a list of credentials.
+//
+// +kubebuilder:object:root=true
+type CredentialList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []Credential `json:"items"`
+}

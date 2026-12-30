@@ -1,0 +1,66 @@
+package v1alpha1
+
+import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+// ConditionReady is the condition every kind reports. Its reason and message say what is
+// missing when it is not true.
+const ConditionReady = "Ready"
+
+// Phase sums up a resource in one word. New phases can be added, so a client shows one it
+// does not know as it is.
+type Phase string
+
+// The phases of every kind but Operation, which has its own.
+const (
+	PhasePending  Phase = "Pending"
+	PhaseReady    Phase = "Ready"
+	PhaseChanging Phase = "Changing"
+	PhaseStopped  Phase = "Stopped"
+	PhaseFailed   Phase = "Failed"
+	PhaseDeleting Phase = "Deleting"
+)
+
+// Status is what every kind reports, in one shape for kubectl and the console.
+type Status struct {
+	// Phase sums up the state in one word.
+	// +optional
+	Phase Phase `json:"phase,omitempty"`
+	// Conditions give the state in detail. Every kind has Ready.
+	// +listType=map
+	// +listMapKey=type
+	// +optional
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+	// LastOperation is the latest operation on this resource.
+	// +optional
+	LastOperation *LastOperation `json:"lastOperation,omitempty"`
+	// ObservedGeneration is the generation of the spec this status describes.
+	// +optional
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+}
+
+// LastOperation is the part of an Operation worth showing on the resource it changed. It
+// stays when the Operation itself is gone.
+type LastOperation struct {
+	// Name of the Operation.
+	Name string `json:"name"`
+	// Type of the operation.
+	Type OperationType `json:"type"`
+	// Phase the operation is in.
+	Phase OperationPhase `json:"phase"`
+	// Message says what happened, for a person.
+	// +optional
+	Message string `json:"message,omitempty"`
+	// +optional
+	StartedAt *metav1.Time `json:"startedAt,omitempty"`
+	// +optional
+	FinishedAt *metav1.Time `json:"finishedAt,omitempty"`
+}
+
+// MaintenanceWindow is when, each week, work that interrupts a database may start.
+type MaintenanceWindow struct {
+	// +kubebuilder:validation:Enum=monday;tuesday;wednesday;thursday;friday;saturday;sunday
+	Day string `json:"day"`
+	// StartUTC is a time of day in UTC, such as "02:00".
+	// +kubebuilder:validation:Pattern=`^([01][0-9]|2[0-3]):[0-5][0-9]$`
+	StartUTC string `json:"startUTC"`
+}

@@ -1,0 +1,196 @@
+package v1alpha1
+
+import (
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// EngineName names a database engine.
+type EngineName string
+
+// EnginePostgres is the only engine of version 1.
+const EnginePostgres EngineName = "postgres"
+
+// The values of a Database's flavor, shape and state.
+const (
+	FlavorStandard = "standard"
+	FlavorVector   = "vector"
+
+	ShapeSingle          = "single"
+	ShapeHighlyAvailable = "highly-available"
+
+	StateRunning = "running"
+	StateStopped = "stopped"
+)
+
+// Database is one database, with its own compute, storage and backups.
+//
+// +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
+// +kubebuilder:resource:shortName=isodb,categories=isotope
+// +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
+// +kubebuilder:printcolumn:name="Flavor",type=string,JSONPath=`.spec.flavor`
+// +kubebuilder:printcolumn:name="Preset",type=string,JSONPath=`.spec.preset`
+// +kubebuilder:printcolumn:name="Storage",type=string,JSONPath=`.spec.storage`
+// +kubebuilder:printcolumn:name="Shape",type=string,JSONPath=`.spec.shape`
+// +kubebuilder:printcolumn:name="Operation",type=string,JSONPath=`.status.lastOperation.type`
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
+// +kubebuilder:validation:XValidation:rule="self.metadata.name.size() <= 40 && self.metadata.name.matches('^[a-z]([-a-z0-9]*[a-z0-9])?$')",message="a database name is at most 40 lowercase letters, digits and dashes, and starts with a letter"
+type Database struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+
+	Spec DatabaseSpec `json:"spec"`
+	// +optional
+	Status DatabaseStatus `json:"status,omitempty"`
+}
+
+// DatabaseSpec keeps what any engine has apart from the postgres section.
+//
+// +kubebuilder:validation:XValidation:rule="self.engine != 'postgres' || has(self.postgres)",message="a postgres database needs a postgres section with a version"
+type DatabaseSpec struct {
+	// Engine that runs the database.
+	// +kubebuilder:validation:Enum=postgres
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="the engine of a database cannot change"
+	// +kubebuilder:default=postgres
+	// +optional
+	Engine EngineName `json:"engine,omitempty"`
+	// Flavor is a preset: "vector" is "standard" with pgvector enabled and memory set for it.
+	// +kubebuilder:validation:Enum=standard;vector
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="the flavor of a database cannot change; enable the vector extension instead"
+	// +kubebuilder:default=standard
+	// +optional
+	Flavor string `json:"flavor,omitempty"`
+	// Preset names the ComputePreset that gives the database its CPU and memory.
+	// +kubebuilder:validation:MinLength=1
+	Preset string `json:"preset"`
+	// Storage of each instance. It can grow and never shrink.
+	Storage resource.Quantity `json:"storage"`
+	// StorageGrowthLimit turns on automatic growth, up to this size. Left out, storage grows
+	// only when somebody asks.
+	// +optional
+	StorageGrowthLimit *resource.Quantity `json:"storageGrowthLimit,omitempty"`
+	// Shape is one instance, or a primary and a replica on different nodes.
+	// +kubebuilder:validation:Enum=single;highly-available
+	// +kubebuilder:default=single
+	// +optional
+	Shape string `json:"shape,omitempty"`
+	// ReadReplicas on top of what the shape has.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=5
+	// +kubebuilder:default=0
+	// +optional
+	ReadReplicas int32 `json:"readReplicas,omitempty"`
+	// State the database should be in. A stopped one keeps its storage, backups, credentials
+	// and endpoints.
+	// +kubebuilder:validation:Enum=running;stopped
+	// +kubebuilder:default=running
+	// +optional
+	State string `json:"state,omitempty"`
+	// DeletionProtection refuses a delete while it is on. Left out, it is on for a
+	// highly available database and off for a single one.
+	// +optional
+	DeletionProtection *bool `json:"deletionProtection,omitempty"`
+	// +kubebuilder:default={retentionDays: 7}
+	// +optional
+	Backup BackupPolicy `json:"backup,omitempty"`
+	// MaintenanceWindow overrides the project's.
+	// +optional
+	MaintenanceWindow *MaintenanceWindow `json:"maintenanceWindow,omitempty"`
+	// +optional
+	Exposure Exposure `json:"exposure,omitempty"`
+	// Postgres holds what only Postgres has.
+	// +optional
+	Postgres *PostgresSpec `json:"postgres,omitempty"`
+}
+
+// BackupPolicy is what can be chosen about the backups every database has.
+type BackupPolicy struct {
+	// RetentionDays is how far back the database can be restored to.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:default=7
+	// +optional
+	RetentionDays int32 `json:"retentionDays,omitempty"`
+}
+
+// Exposure is about access from outside the cluster.
+//
+// +kubebuilder:validation:XValidation:rule="!has(self.external) || !self.external || (has(self.allowedAddresses) && self.allowedAddresses.size() > 0)",message="external access needs at least one entry in allowedAddresses, such as 203.0.113.7/32"
+type Exposure struct {
+	// +optional
+	External bool `json:"external,omitempty"`
+	// AllowedAddresses are the address ranges that may connect, in CIDR form.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=50
+	// +kubebuilder:validation:items:MaxLength=43
+	// +kubebuilder:validation:items:XValidation:rule="isCIDR(self)",message="an allowed address is a range such as 203.0.113.7/32"
+	// +optional
+	AllowedAddresses []string `json:"allowedAddresses,omitempty"`
+}
+
+// PostgresSpec holds what only Postgres has.
+type PostgresSpec struct {
+	// Version is the major version, such as "18". The catalog says which are on offer.
+	// +kubebuilder:validation:Pattern=`^[1-9][0-9]$`
+	Version string `json:"version"`
+	// Extensions to have enabled, by the name CREATE EXTENSION takes.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=50
+	// +kubebuilder:validation:items:MaxLength=63
+	// +optional
+	Extensions []string `json:"extensions,omitempty"`
+	// Parameters that differ from their default. The ParameterPolicy says which may be set.
+	// +kubebuilder:validation:MaxProperties=100
+	// +optional
+	Parameters map[string]string `json:"parameters,omitempty"`
+}
+
+// DatabaseStatus is the observed state of a Database.
+type DatabaseStatus struct {
+	Status `json:",inline"`
+	// Endpoints are stable for the life of the database.
+	// +optional
+	Endpoints *Endpoints `json:"endpoints,omitempty"`
+	// Version running now, such as "18.4".
+	// +optional
+	Version string `json:"version,omitempty"`
+	// Instances that should run, and that are ready.
+	// +optional
+	Instances int32 `json:"instances,omitempty"`
+	// +optional
+	ReadyInstances int32 `json:"readyInstances,omitempty"`
+	// +optional
+	Recovery *RecoveryStatus `json:"recovery,omitempty"`
+}
+
+// Endpoints are host names inside the cluster.
+type Endpoints struct {
+	Pooled string `json:"pooled"`
+	Direct string `json:"direct"`
+	// ReadOnly exists when there are replicas.
+	// +optional
+	ReadOnly string `json:"readOnly,omitempty"`
+}
+
+// RecoveryStatus says how well the database is backed up.
+type RecoveryStatus struct {
+	// EarliestPoint and LatestPoint bound the times the database can be restored to.
+	// +optional
+	EarliestPoint *metav1.Time `json:"earliestPoint,omitempty"`
+	// +optional
+	LatestPoint *metav1.Time `json:"latestPoint,omitempty"`
+	// +optional
+	LastBackupAt *metav1.Time `json:"lastBackupAt,omitempty"`
+	// LastArchivedPosition is the last log position in the object store.
+	// +optional
+	LastArchivedPosition string `json:"lastArchivedPosition,omitempty"`
+}
+
+// DatabaseList is a list of databases.
+//
+// +kubebuilder:object:root=true
+type DatabaseList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []Database `json:"items"`
+}

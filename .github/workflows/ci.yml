@@ -25,6 +25,8 @@ jobs:
         with: { go-version-file: go.mod }
       - name: go.mod and go.sum are tidy
         run: go mod tidy -diff
+      - name: Generated code and resource definitions are up to date
+        run: make generate && git diff --exit-code && test -z "$(git status --porcelain)"
       - run: go build ./...
       - run: make test-go
 
