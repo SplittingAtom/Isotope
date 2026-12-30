@@ -128,6 +128,9 @@ func (postgres) Validate(ctx context.Context, reader client.Reader, before, afte
 			}
 		}
 	}
+	if err := canGrow(ctx, reader, before, after); err != nil {
+		return err
+	}
 	var policy v1alpha1.ParameterPolicy
 	if err := reader.Get(ctx, client.ObjectKey{Name: policyName}, &policy); client.IgnoreNotFound(err) != nil {
 		return err
@@ -199,6 +202,11 @@ func (p postgres) Reconcile(ctx context.Context, c client.Client, db *v1alpha1.D
 	}
 	if err := own(ctx, c, db, db.Name, cluster); err != nil {
 		return engine.Observed{}, err
+	}
+	if running != nil {
+		if err := abandon(ctx, c, db, running, cluster.Spec.Instances); err != nil {
+			return engine.Observed{}, err
+		}
 	}
 	before, attached := logical, extensionsOf(cluster)
 	logical = &cnpgv1.Database{ObjectMeta: metav1.ObjectMeta{Name: db.Name, Namespace: db.Namespace}, Spec: cnpgv1.DatabaseSpec{
@@ -336,10 +344,8 @@ func describe(db *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, catalog 
 	definitions, _ := json.Marshal(inUse) // Strings only, so it cannot fail.
 
 	instances := 1 + int(db.Spec.ReadReplicas)
-	antiAffinity := "preferred"
 	if db.Spec.Shape == highlyAvailable {
 		instances++
-		antiAffinity = "required"
 	}
 	// With one instance a disruption budget would only keep a node from being drained.
 	budget := instances > 1
@@ -355,7 +361,9 @@ func describe(db *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, catalog 
 			ImageName:         image,
 			PriorityClassName: priorityClass,
 			EnablePDB:         &budget,
-			Affinity:          cnpgv1.AffinityConfiguration{PodAntiAffinityType: antiAffinity, TopologyKey: corev1.LabelHostname},
+			// Each instance on a node of its own, in every shape: the operator restarts all of them
+			// when this changes, and a change of shape must not stop the primary.
+			Affinity: cnpgv1.AffinityConfiguration{PodAntiAffinityType: "required", TopologyKey: corev1.LabelHostname},
 			StorageConfiguration: cnpgv1.StorageConfiguration{
 				Size: db.Spec.Storage.String(),
 			},
@@ -410,6 +418,23 @@ func observe(ctx context.Context, c client.Client, db *v1alpha1.Database, wanted
 		o.Reason, o.Message = "Starting", "The database is starting."
 		return o, nil
 	}
+	if phase := running.Status.Phase; phase == cnpgv1.PhaseHealthy || phase == phaseDiskFull {
+		if growing, err := growing(ctx, c, db); err != nil {
+			return o, err
+		} else if growing != "" {
+			o.Reason, o.Message = "GrowingStorage", growing
+			return o, nil
+		}
+	}
+	if o.ReadyInstances < o.Instances {
+		if why, err := homeless(ctx, c, db); err != nil {
+			return o, err
+		} else if why != "" {
+			// Failed, so that it can be changed back at once.
+			o.Phase, o.Reason, o.Message = v1alpha1.PhaseFailed, "NoNode", why
+			return o, nil
+		}
+	}
 	switch running.Status.Phase {
 	case cnpgv1.PhaseHealthy:
 		if o.ReadyInstances < o.Instances {
@@ -420,6 +445,10 @@ func observe(ctx context.Context, c client.Client, db *v1alpha1.Database, wanted
 			o.Reason, o.Message = "GrowingStorage", "The storage is growing."
 			return o, nil
 		}
+	case phaseDiskFull:
+		o.StorageFull = true
+		o.Phase, o.Reason, o.Message = v1alpha1.PhaseFailed, "StorageFull", "The storage is full, and the database does not run. Give it more storage."
+		return o, nil
 	case "", cnpgv1.PhaseFirstPrimary:
 		return o, nil
 	case cnpgv1.PhaseCreatingReplica:

@@ -302,6 +302,13 @@ components:
           type: string
         storageGrowthLimit:
           type: string
+        storageUsedPercent:
+          description: How full the storage is.
+          format: int32
+          type: integer
+        storageWarning:
+          description: What is wrong when the storage is nearly full, and what to do.
+          type: string
       required:
         - project
         - name
@@ -309,6 +316,7 @@ components:
         - flavor
         - preset
         - storage
+        - storageUsedPercent
         - shape
         - readReplicas
         - state

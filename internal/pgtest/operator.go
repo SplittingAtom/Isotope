@@ -2,6 +2,7 @@ package pgtest
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 
@@ -14,24 +15,34 @@ import (
 	"github.com/splittingatom/isotope/api/v1alpha1"
 )
 
-// Operator stands in for CloudNativePG where only Kubernetes' API runs: it makes databases in
-// one real server, with the statements their Cluster has for that and the password in the
-// Secret. Its Open logs in as Isotope's role, and its URL is the server's, as the superuser.
+// Operator stands in for CloudNativePG where only Kubernetes' API runs: it makes a real server
+// for each database, with the statements its Cluster has for that and the password in the
+// Secret. Its Open logs in as Isotope's role.
 type Operator struct {
-	URL  string
-	mu   sync.Mutex
-	made map[string]bool
+	t       *testing.T
+	mu      sync.Mutex
+	servers map[string]string
 }
 
 // StartOperator returns one that lasts as long as the test.
 func StartOperator(t *testing.T) *Operator {
 	t.Helper()
-	return &Operator{URL: StartWithPasswords(t), made: map[string]bool{}}
+	return &Operator{t: t, servers: map[string]string{}}
 }
 
-// As logs in to a database of the server.
+// As logs in to a database that Open has made.
 func (o *Operator) As(ctx context.Context, database, user, password string) (*pgx.Conn, error) {
-	config, err := pgx.ParseConfig(o.URL)
+	o.mu.Lock()
+	server, ok := o.servers[database]
+	o.mu.Unlock()
+	if !ok {
+		return nil, errors.New("there is no database " + database)
+	}
+	return login(ctx, server, database, user, password)
+}
+
+func login(ctx context.Context, server, database, user, password string) (*pgx.Conn, error) {
+	config, err := pgx.ParseConfig(server)
 	if err != nil {
 		return nil, err
 	}
@@ -49,18 +60,18 @@ func (o *Operator) Open(ctx context.Context, c client.Client, db *v1alpha1.Datab
 		return nil, err
 	}
 	password := string(secret.Data["password"])
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if !o.made[db.Name] {
-		if err := o.make(ctx, c, db, password); err != nil {
-			return nil, err
-		}
-		o.made[db.Name] = true
+	if err := o.make(ctx, c, db, password); err != nil {
+		return nil, err
 	}
 	return o.As(ctx, db.Name, "isotope", password)
 }
 
 func (o *Operator) make(ctx context.Context, c client.Client, db *v1alpha1.Database, password string) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.servers[db.Name] != "" {
+		return nil
+	}
 	cluster := &unstructured.Unstructured{}
 	cluster.SetGroupVersionKind(schema.GroupVersionKind{Group: "postgresql.cnpg.io", Version: "v1", Kind: "Cluster"})
 	if err := c.Get(ctx, client.ObjectKeyFromObject(db), cluster); err != nil {
@@ -70,15 +81,19 @@ func (o *Operator) make(ctx context.Context, c client.Client, db *v1alpha1.Datab
 	if err != nil {
 		return err
 	}
-	name := pgx.Identifier{db.Name}.Sanitize()
-	if err := o.run(ctx, "postgres", []string{"create role " + name, "create database " + name + " owner " + name, "revoke all on database " + name + " from public"}); err != nil {
+	server, name := StartWithPasswords(o.t), pgx.Identifier{db.Name}.Sanitize() //nolint:contextcheck // It lasts as long as the test, not as this request.
+	if err := run(ctx, server, "postgres", []string{"create role " + name, "create database " + name + " owner " + name, "revoke all on database " + name + " from public"}); err != nil {
 		return err
 	}
-	return o.run(ctx, db.Name, append(statements, "alter role isotope login password '"+password+"'"))
+	if err := run(ctx, server, db.Name, append(statements, "alter role isotope login password '"+password+"'")); err != nil {
+		return err
+	}
+	o.servers[db.Name] = server
+	return nil
 }
 
-func (o *Operator) run(ctx context.Context, database string, statements []string) error {
-	conn, err := o.As(ctx, database, "", "")
+func run(ctx context.Context, server, database string, statements []string) error {
+	conn, err := login(ctx, server, database, "", "")
 	if err != nil {
 		return err
 	}

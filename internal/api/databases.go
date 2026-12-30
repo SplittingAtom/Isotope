@@ -8,6 +8,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -67,6 +68,8 @@ type Database struct {
 	Preset             string            `json:"preset"`
 	Storage            string            `json:"storage"`
 	StorageGrowthLimit string            `json:"storageGrowthLimit,omitempty"`
+	StorageUsedPercent int32             `json:"storageUsedPercent" doc:"How full the storage is."`
+	StorageWarning     string            `json:"storageWarning,omitempty" doc:"What is wrong when the storage is nearly full, and what to do."`
 	Shape              string            `json:"shape" enum:"single,highly-available"`
 	ReadReplicas       int32             `json:"readReplicas"`
 	State              string            `json:"state" enum:"running,stopped" doc:"The state it should be in."`
@@ -144,6 +147,10 @@ func databaseOf(who identity.Principal, p *v1alpha1.Project, db *v1alpha1.Databa
 		RunningVersion: db.Status.Version, Instances: db.Status.Instances, ReadyInstances: db.Status.ReadyInstances, Status: statusOf(db, db.Status.Status), Operation: current(db)}
 	if spec.DeletionProtection != nil {
 		out.DeletionProtection = *spec.DeletionProtection
+	}
+	out.StorageUsedPercent = db.Status.StorageUsedPercent
+	if storage := meta.FindStatusCondition(db.Status.Conditions, v1alpha1.ConditionStorage); storage != nil && storage.Status == metav1.ConditionFalse {
+		out.StorageWarning = storage.Message
 	}
 	if spec.StorageGrowthLimit != nil {
 		out.StorageGrowthLimit = spec.StorageGrowthLimit.String()

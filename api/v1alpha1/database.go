@@ -159,6 +159,9 @@ type DatabaseStatus struct {
 	Instances int32 `json:"instances,omitempty"`
 	// +optional
 	ReadyInstances int32 `json:"readyInstances,omitempty"`
+	// StorageUsedPercent is how much of its storage the database uses.
+	// +optional
+	StorageUsedPercent int32 `json:"storageUsedPercent,omitempty"`
 	// +optional
 	Recovery *RecoveryStatus `json:"recovery,omitempty"`
 }

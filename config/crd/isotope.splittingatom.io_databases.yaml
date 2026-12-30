@@ -366,6 +366,11 @@ spec:
                     format: date-time
                     type: string
                 type: object
+              storageUsedPercent:
+                description: StorageUsedPercent is how much of its storage the database
+                  uses.
+                format: int32
+                type: integer
               version:
                 description: Version running now, such as "18.4".
                 type: string
