@@ -4,7 +4,9 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -26,6 +28,8 @@ import (
 )
 
 const (
+	// policyName is the one ParameterPolicy that applies.
+	policyName = "default"
 	// catalogName is the one catalog databases are served from.
 	catalogName = "default"
 	// fieldOwner marks what Isotope set on a CloudNativePG resource. The rest is the operator's.
@@ -60,6 +64,82 @@ func (postgres) Owns() []client.Object {
 
 func failed(reason, format string, args ...any) engine.Observed {
 	return engine.Observed{Phase: v1alpha1.PhaseFailed, Reason: reason, Message: fmt.Sprintf(format, args...)}
+}
+
+// Validate checks a database against the catalog and the parameter policy.
+func (postgres) Validate(ctx context.Context, reader client.Reader, before, after *v1alpha1.Database) error {
+	if reserved(after.Name) {
+		return errors.New(reservedMessage(after.Name))
+	}
+	var catalog v1alpha1.PostgresCatalog
+	if err := reader.Get(ctx, client.ObjectKey{Name: catalogName}, &catalog); client.IgnoreNotFound(err) != nil {
+		return err
+	}
+	major := after.Spec.Postgres.Version
+	if before != nil && before.Spec.Postgres.Version != major {
+		return fmt.Errorf("this database runs Postgres %s; a change to %s is a major upgrade, which is not made by changing the version", before.Spec.Postgres.Version, major)
+	}
+	had := func(string) bool { return false }
+	var parameters map[string]string
+	if before != nil {
+		had = func(name string) bool { return slices.Contains(extensions(before), name) }
+		parameters = before.Spec.Postgres.Parameters
+	}
+	published, message := find(&catalog, major)
+	if message != "" && before == nil {
+		return errors.New(message)
+	}
+	for _, name := range extensions(after) {
+		if _, message := offered(published, name); message != "" && !had(name) {
+			return errors.New(message)
+		}
+	}
+	var policy v1alpha1.ParameterPolicy
+	if err := reader.Get(ctx, client.ObjectKey{Name: policyName}, &policy); client.IgnoreNotFound(err) != nil {
+		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(after.Spec.Postgres.Parameters)) {
+		if value, ok := parameters[name]; ok && value == after.Spec.Postgres.Parameters[name] {
+			continue
+		}
+		if !slices.ContainsFunc(policy.Spec.Parameters, func(r v1alpha1.ParameterRule) bool { return r.Name == name }) {
+			return fmt.Errorf("the parameter %q cannot be set; the parameter policy lists those that can", name)
+		}
+	}
+	return nil
+}
+
+func reserved(name string) bool {
+	return name == "postgres" || name == "template0" || name == "template1"
+}
+
+func reservedMessage(name string) string {
+	return fmt.Sprintf("Postgres keeps the name %q for itself; create the database under another name", name)
+}
+
+// find returns the published version of a major, or a message that says which there are.
+func find(catalog *v1alpha1.PostgresCatalog, major string) (v1alpha1.PostgresVersion, string) {
+	var majors []string
+	for _, v := range catalog.Spec.Versions {
+		if v.Major == major {
+			return v, ""
+		}
+		majors = append(majors, v.Major)
+	}
+	return v1alpha1.PostgresVersion{Major: major}, fmt.Sprintf("Postgres %s is not published; the published versions are: %s", major, strings.Join(majors, ", "))
+}
+
+// offered returns an extension on offer, or a message that says which there are.
+func offered(published v1alpha1.PostgresVersion, name string) (v1alpha1.CatalogExtension, string) {
+	var names []string
+	for _, e := range published.Extensions {
+		if e.Name == name {
+			return e, ""
+		}
+		names = append(names, e.Name)
+	}
+	slices.Sort(names)
+	return v1alpha1.CatalogExtension{}, fmt.Sprintf("the extension %q is not on offer for Postgres %s; on offer are: %s", name, published.Major, strings.Join(names, ", "))
 }
 
 func (postgres) Reconcile(ctx context.Context, c client.Client, db *v1alpha1.Database, preset v1alpha1.ComputePresetSpec) (engine.Observed, error) {
@@ -116,19 +196,14 @@ func describe(db *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, catalog 
 		o := failed(reason, format, args...)
 		return nil, &o
 	}
-	if db.Name == "postgres" || db.Name == "template0" || db.Name == "template1" {
-		return refuse("ReservedName", "Postgres keeps the name %q for itself; create the database under another name.", db.Name)
+	if reserved(db.Name) {
+		return refuse("ReservedName", "%s", reservedMessage(db.Name))
 	}
 	major := db.Spec.Postgres.Version
-	at := slices.IndexFunc(catalog.Spec.Versions, func(v v1alpha1.PostgresVersion) bool { return v.Major == major })
-	if at < 0 {
-		var offered []string
-		for _, v := range catalog.Spec.Versions {
-			offered = append(offered, v.Major)
-		}
-		return refuse("VersionNotPublished", "Postgres %s is not published; the published versions are: %s.", major, strings.Join(offered, ", "))
+	published, message := find(catalog, major)
+	if message != "" && running == nil {
+		return refuse("VersionNotPublished", "%s", message)
 	}
-	published := catalog.Spec.Versions[at]
 	image, version := published.Image, published.Version
 	if running != nil {
 		// A published minor version arrives in the maintenance window (ISO-21), and a major one by
@@ -157,30 +232,27 @@ func describe(db *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, catalog 
 	var images []cnpgv1.ExtensionConfiguration
 	var preload []string
 	for _, name := range extensions(db) {
-		at := slices.IndexFunc(published.Extensions, func(e v1alpha1.CatalogExtension) bool { return e.Name == name })
-		if at < 0 {
-			var offered []string
-			for _, e := range published.Extensions {
-				offered = append(offered, e.Name)
+		// As with the server's image, what runs changes in the maintenance window, and stays when
+		// the administrator takes it off the list.
+		var now *cnpgv1.ExtensionConfiguration
+		if running != nil {
+			if at := slices.IndexFunc(running.Spec.PostgresConfiguration.Extensions, func(e cnpgv1.ExtensionConfiguration) bool { return e.Name == name }); at >= 0 {
+				now = &running.Spec.PostgresConfiguration.Extensions[at]
 			}
-			slices.Sort(offered)
-			return refuse("ExtensionNotOffered", "The extension %q is not on offer for Postgres %s; on offer are: %s.", name, major, strings.Join(offered, ", "))
 		}
-		extension := published.Extensions[at]
+		extension, message := offered(published, name)
+		if message != "" && now == nil {
+			return refuse("ExtensionNotOffered", "%s", message)
+		}
 		if extension.PreloadLibrary != "" {
 			preload = append(preload, extension.PreloadLibrary)
 		}
-		if extension.Image == "" {
-			continue
-		}
 		reference := extension.Image
-		if running != nil {
-			// As with the server's image: what runs changes in the maintenance window.
-			for _, now := range running.Spec.PostgresConfiguration.Extensions {
-				if now.Name == name {
-					reference = now.ImageVolumeSource.Reference
-				}
-			}
+		if now != nil {
+			reference = now.ImageVolumeSource.Reference
+		}
+		if reference == "" {
+			continue
 		}
 		images = append(images, cnpgv1.ExtensionConfiguration{Name: name, ImageVolumeSource: corev1.ImageVolumeSource{Reference: reference}})
 	}

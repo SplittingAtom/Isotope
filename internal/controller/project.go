@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -13,6 +14,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 
 	"github.com/splittingatom/isotope/api/v1alpha1"
 	"github.com/splittingatom/isotope/internal/project"
@@ -58,6 +60,14 @@ func (r *projectReconciler) setup(manager ctrl.Manager) error {
 		For(&v1alpha1.Project{}).
 		Owns(&corev1.Namespace{}).
 		Owns(&corev1.ResourceQuota{}).
+		// What its databases use is in its status.
+		Watches(&v1alpha1.Database{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, db client.Object) []ctrl.Request {
+			name, ok := strings.CutPrefix(db.GetNamespace(), project.Namespace(""))
+			if !ok {
+				return nil
+			}
+			return []ctrl.Request{{NamespacedName: client.ObjectKey{Name: name}}}
+		})).
 		Complete(r)
 }
 
@@ -122,7 +132,12 @@ func (r *projectReconciler) provide(ctx context.Context, p *v1alpha1.Project) (s
 	}
 	p.Status.Namespace = namespace.Name
 
-	p.Status.Quota = effective(p.Spec.Quota, r.defaults)
+	p.Status.Quota = project.Effective(p.Spec.Quota, r.defaults)
+	used, err := project.Used(ctx, r.Client, p.Name, "")
+	if err != nil {
+		return state{}, err
+	}
+	p.Status.Used = used.Quota()
 	counted := true
 	for name, spec := range quotas(p.Status.Quota) {
 		quota := &corev1.ResourceQuota{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace.Name}}
@@ -189,23 +204,6 @@ func (r *projectReconciler) own(p *v1alpha1.Project, object client.Object) error
 	labels[LabelProject] = p.Name
 	object.SetLabels(labels)
 	return controllerutil.SetControllerReference(p, object, r.Scheme())
-}
-
-// effective fills in the installation's defaults.
-func effective(quota, defaults v1alpha1.Quota) v1alpha1.Quota {
-	if quota.CPU == nil {
-		quota.CPU = defaults.CPU
-	}
-	if quota.Memory == nil {
-		quota.Memory = defaults.Memory
-	}
-	if quota.Storage == nil {
-		quota.Storage = defaults.Storage
-	}
-	if quota.Databases == nil {
-		quota.Databases = defaults.Databases
-	}
-	return quota
 }
 
 // quotas mirrors a project's quota in Kubernetes' terms, by object name.

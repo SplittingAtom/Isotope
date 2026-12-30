@@ -64,6 +64,14 @@ rules:
 - apiGroups:
   - isotope.splittingatom.io
   resources:
+  - objectstores
+  - parameterpolicies
+  verbs:
+  - get
+  - list
+- apiGroups:
+  - isotope.splittingatom.io
+  resources:
   - projects
   verbs:
   - create

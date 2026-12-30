@@ -34,7 +34,7 @@ func number(n int32) *int32 { return &n }
 // startController runs the controller until the test ends or stop is called.
 func startController(t *testing.T, config *rest.Config, admission webhook.Server) (stop func()) {
 	t.Helper()
-	manager, err := controller.New(config, controller.Options{Namespace: "isotope-system", DefaultProject: "default", Webhook: admission, Engines: engine.NewSet(postgres.New()),
+	manager, err := controller.New(config, controller.Options{Namespace: "isotope-system", DefaultProject: "default", Webhook: admission, Engines: engine.NewSet(postgres.New()), MaxRetentionDays: 35,
 		DefaultQuota: v1alpha1.Quota{CPU: amount("8"), Memory: amount("16Gi"), Storage: amount("200Gi"), Databases: number(10)},
 		Log:          slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
@@ -108,6 +108,32 @@ func quotaCounting(t *testing.T, c client.Client) {
 	}()
 }
 
+// workingStore registers an object store as one whose connection was tested.
+func workingStore(t *testing.T, c client.Client, name string) {
+	t.Helper()
+	store := &v1alpha1.ObjectStore{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: v1alpha1.ObjectStoreSpec{Bucket: "backups", CredentialsSecret: "keys"}}
+	if err := c.Create(t.Context(), store); err != nil {
+		t.Fatal(err)
+	}
+	store.Status.Phase = v1alpha1.PhaseReady
+	if err := c.Status().Update(t.Context(), store); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// waitForPresets waits for what a new installation starts with.
+func waitForPresets(t *testing.T, c client.Client) {
+	t.Helper()
+	eventually(t, "the presets and catalog", func() string {
+		for _, o := range []client.Object{&v1alpha1.ComputePreset{ObjectMeta: metav1.ObjectMeta{Name: "large"}}, &v1alpha1.PostgresCatalog{ObjectMeta: metav1.ObjectMeta{Name: "default"}}} {
+			if err := c.Get(t.Context(), client.ObjectKeyFromObject(o), o); err != nil {
+				return err.Error()
+			}
+		}
+		return ""
+	})
+}
+
 func TestProjects(t *testing.T) {
 	cluster := kubetest.StartWithAdmission(t)
 	c := cluster.Client
@@ -179,6 +205,8 @@ func TestProjects(t *testing.T) {
 	})
 
 	t.Run("a project gets a namespace with its quota, and keeps them", func(t *testing.T) {
+		workingStore(t, c, "main")
+		waitForPresets(t, c)
 		create(t, &v1alpha1.Project{ObjectMeta: metav1.ObjectMeta{Name: "apps"},
 			Spec: v1alpha1.ProjectSpec{ObjectStore: "main", Quota: v1alpha1.Quota{CPU: amount("1500m"), Databases: number(2)}}})
 		p := waitFor(t, "apps", v1alpha1.PhaseReady, "Ready")

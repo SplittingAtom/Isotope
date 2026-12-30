@@ -32,6 +32,8 @@ func main() {
 			flags.StringVar(&options.DefaultProject, "default-project", "default", "project to create when there is none, or empty for none")
 			flags.StringVar(&certificates, "admission-certificates", "", "folder with tls.crt and tls.key to serve the admission check with; without it the check is off")
 			flags.IntVar(&port, "admission-port", 9443, "port of the admission check")
+			options.MaxRetentionDays = 35
+			number(flags, "max-retention-days", 1, &options.MaxRetentionDays, "most days a database's backups can be kept")
 			for _, limit := range []struct {
 				name, value string
 				to          **resource.Quantity
@@ -53,14 +55,7 @@ func main() {
 			}
 			databases := int32(10)
 			options.DefaultQuota.Databases = &databases
-			flags.Func("default-quota-databases", "limit of a project that sets none (default 10)", func(value string) error {
-				n, err := strconv.ParseInt(value, 10, 32)
-				if err != nil || n < 0 {
-					return errors.New("give a number such as 10")
-				}
-				databases = int32(n)
-				return nil
-			})
+			number(flags, "default-quota-databases", 0, &databases, "limit of a project that sets none")
 		},
 		Setup: func(_ context.Context, log *slog.Logger, _ *http.ServeMux) (process.Work, error) {
 			options.Log = log
@@ -83,4 +78,16 @@ func main() {
 			return process.Work{Run: manager.Start, Ready: ready}, nil
 		},
 	}))
+}
+
+// number adds a flag for a whole number of at least least. The value is its default.
+func number(flags *flag.FlagSet, name string, least int32, value *int32, usage string) {
+	flags.Func(name, fmt.Sprintf("%s (default %d)", usage, *value), func(text string) error {
+		n, err := strconv.ParseInt(text, 10, 32)
+		if err != nil || n < int64(least) {
+			return fmt.Errorf("give a whole number of at least %d", least)
+		}
+		*value = int32(n)
+		return nil
+	})
 }
