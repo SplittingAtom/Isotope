@@ -8,9 +8,10 @@ plain manifests. Every step here is something the controller has to do. Dated 20
 | Kubernetes, containerd (shared cluster) | k3s 1.35.12, containerd 2.2.10 |
 | Kubernetes (local) | kind, 1.35.8 |
 | CloudNativePG | 1.31.0 |
-| Barman Cloud plugin (local only) | 0.16.0, with cert-manager |
+| Barman Cloud plugin | 0.16.0, with cert-manager |
+| pgvector extension image | `ghcr.io/cloudnative-pg/pgvector:0.8.7-18-trixie` |
 | Postgres | `ghcr.io/cloudnative-pg/postgresql:18.4-minimal-trixie` |
-| Object store (local only) | RustFS 1.1.0 |
+| Object store (in the test namespace) | RustFS 1.1.0 |
 
 ## Run it
 
@@ -18,6 +19,7 @@ plain manifests. Every step here is something the controller has to do. Dated 20
     ./verify.sh                 # who can connect, who cannot, TLS, archiving, backup
     ./restore.sh                # restore to a point in time
     ./expiry.sh                 # backups past retention leave the store
+    ./extension.sh              # pgvector as a separate image, added and removed
 
 `WITHOUT_BACKUPS=1` leaves the object store and backups out of the first two. `./teardown.sh`
 removes everything.
@@ -72,6 +74,20 @@ removes everything.
   that by default. A failed run is retried after 5 minutes.
 - **Expiry goes by the order of backup ids.** Once Barman finds the newest backup older than the
   window, it removes every one with an earlier id.
+
+## Extensions as separate images (ISO-3)
+
+`extension.sh` passes on the shared cluster with the versions above. Adding and removing the image
+keeps the Postgres image, the volume, the system identifier and the data (property S1).
+
+- **Every change of the extension list restarts Postgres.** The pod is replaced, because its
+  volumes change. On one instance that took 11 to 21 seconds, and once 78; ISO-4 measures the
+  interruption for a pair.
+- **Nothing stops somebody from removing an image that is in use.** Postgres starts, other tables
+  work, and reading a vector column fails with "could not access file". Putting the image back
+  repairs it. ISO-14 has to refuse to disable an extension that something in the database uses.
+- **The image only puts files in place.** `CREATE EXTENSION` is a separate step, by a superuser,
+  and Isotope has to do it: the owner role cannot.
 
 ## For later tickets
 
