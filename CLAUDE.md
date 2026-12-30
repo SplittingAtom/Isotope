@@ -46,6 +46,10 @@ decisions Chris took. Do not reopen them: if one is unworkable, stop and ask.
 | Path | What |
 |---|---|
 | `cmd/isotope-controller`, `cmd/isotope-api`, `cmd/isotope-mcp` | The three binaries, one Go module. Entry points only; logic goes in `internal/`. |
+| `api/v1alpha1` | The ten resources, as Go types. After changing one, run `make generate`. |
+| `config/crd` | The resource definitions, generated. ISO-25 puts them in the chart. |
+| `internal/engine` | The seam to the software that runs a database. Only `internal/engine/postgres` may import CloudNativePG, and only `cmd/` may import that package; a test checks both. |
+| `internal/kubetest` | Starts a real Kubernetes API server for a test. |
 | `internal/process` | What every binary shares: `version` command, JSON logs, `/healthz`, `/readyz`, clean shutdown. |
 | `internal/version` | Version and commit, set by CI at link time. |
 | `console/` | Web console: TypeScript, React, Vite, Vitest. Follow the vault's `LLM-notes/ui-library-choices.md` for libraries. |
@@ -64,6 +68,7 @@ Keep this table and the commands below true as the repository grows.
 make -j test    # Go tests with the race detector, console tests
 make -j lint    # go vet, golangci-lint, console lint and build, chart lint, licences
 make build      # binaries into bin/
+make generate   # config/crd and generated Go, from the types in api/
 ```
 
 Needs Go, Node and Docker. `make` builds pinned `golangci-lint`, `helm` and `kind` into `bin/`
