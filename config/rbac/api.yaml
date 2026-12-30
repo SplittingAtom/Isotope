@@ -26,6 +26,13 @@ rules:
   - objectstores/finalizers
   verbs:
   - update
+- apiGroups:
+  - isotope.splittingatom.io
+  resources:
+  - operations
+  verbs:
+  - get
+  - list
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role

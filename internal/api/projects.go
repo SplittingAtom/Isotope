@@ -1,8 +1,11 @@
 package api
 
 import (
+	"cmp"
 	"context"
+	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -11,6 +14,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/splittingatom/isotope/api/v1alpha1"
+	"github.com/splittingatom/isotope/internal/history"
 	"github.com/splittingatom/isotope/internal/identity"
 )
 
@@ -161,6 +165,10 @@ func (s *server) projects(api huma.API) {
 			if err := s.administer(ctx); err != nil {
 				return nil, err
 			}
+			note(ctx, func(e *history.Entry) {
+				e.Project = in.Body.Name
+				e.Detail = projectDetail(&in.Body.Groups, in.Body.MaintenanceWindow, &in.Body.Quota, &in.Body.ObjectStore)
+			})
 			quota, err := in.Body.Quota.spec()
 			if err != nil {
 				return nil, err
@@ -178,6 +186,9 @@ func (s *server) projects(api huma.API) {
 			InProject
 			Body ProjectChange
 		}) (*body[Project], error) {
+			note(ctx, func(e *history.Entry) {
+				e.Detail = projectDetail(in.Body.Groups, in.Body.MaintenanceWindow, in.Body.Quota, in.Body.ObjectStore)
+			})
 			p, err := s.in(ctx, in.Project, identity.ManageProject, nil)
 			if err != nil {
 				return nil, err
@@ -215,6 +226,28 @@ func (s *server) projects(api huma.API) {
 			}
 			return nil, s.Client.Delete(ctx, p)
 		})
+}
+
+// projectDetail says what was asked for of a project.
+func projectDetail(groups *Groups, window *Window, quota *Quota, store *string) string {
+	var said []string
+	if groups != nil {
+		said = append(said, fmt.Sprintf("owners %q, members %q, viewers %q", groups.Owners, groups.Members, groups.Viewers))
+	}
+	if window != nil {
+		said = append(said, "maintenance window "+window.Day+" "+window.StartUTC)
+	}
+	if quota != nil {
+		databases := "default"
+		if quota.Databases != nil {
+			databases = fmt.Sprint(*quota.Databases)
+		}
+		said = append(said, fmt.Sprintf("quota: CPU %s, memory %s, storage %s, databases %s", cmp.Or(quota.CPU, "default"), cmp.Or(quota.Memory, "default"), cmp.Or(quota.Storage, "default"), databases))
+	}
+	if store != nil {
+		said = append(said, "object store "+cmp.Or(*store, "none"))
+	}
+	return strings.Join(said, "; ")
 }
 
 // change writes what differs, and refuses when somebody else wrote since it was read.

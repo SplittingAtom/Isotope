@@ -77,6 +77,9 @@ type Principal struct {
 	Limits *Limits
 	// ReadOnly is set when the sign-in itself allows only reading.
 	ReadOnly bool
+	// Agent that acts for the person: the name of the access token or the address of the
+	// application. Empty when the person acts.
+	Agent string
 }
 
 // RoleIn is the highest role the person's groups give them in a project.

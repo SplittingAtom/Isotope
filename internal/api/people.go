@@ -3,12 +3,14 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/splittingatom/isotope/api/v1alpha1"
+	"github.com/splittingatom/isotope/internal/history"
 	"github.com/splittingatom/isotope/internal/identity"
 )
 
@@ -89,6 +91,10 @@ func (s *server) people(api huma.API) {
 				return nil, err
 			}
 			limits, target := in.Body.Limits, identity.Target{}
+			note(ctx, func(e *history.Entry) {
+				e.Project, e.Database, e.Target = limits.Project, limits.Database, in.Body.Name
+				e.Detail = fmt.Sprintf("read-only: %t, for %d days", limits.ReadOnly, in.Body.ExpiresInDays)
+			})
 			if limits.Database != "" {
 				if _, err := s.database(ctx, limits.Project, limits.Database, identity.View); err != nil {
 					return nil, err

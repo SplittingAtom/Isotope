@@ -28,6 +28,7 @@ import (
 	"github.com/splittingatom/isotope/internal/kubetest"
 	"github.com/splittingatom/isotope/internal/objectstore"
 	"github.com/splittingatom/isotope/internal/objectstore/storetest"
+	"github.com/splittingatom/isotope/internal/operation"
 )
 
 func amount(s string) *resource.Quantity { q := resource.MustParse(s); return &q }
@@ -41,11 +42,15 @@ var (
 )
 
 // startController runs the controller until the test ends or stop is called.
-func startController(t *testing.T, config *rest.Config, admission webhook.Server) (stop func()) {
+func startController(t *testing.T, config *rest.Config, admission webhook.Server, change ...func(*controller.Options)) (stop func()) {
 	t.Helper()
-	manager, err := controller.New(config, controller.Options{Namespace: "isotope-system", DefaultProject: "default", Webhook: admission, Engines: engine.NewSet(postgres.New()), MaxRetentionDays: 35, OpenStore: memory.Open,
+	options := controller.Options{Settle: time.Millisecond, Namespace: "isotope-system", DefaultProject: "default", Webhook: admission, Engines: engine.NewSet(postgres.New()), MaxRetentionDays: 35, OpenStore: memory.Open,
 		DefaultQuota: v1alpha1.Quota{CPU: amount("8"), Memory: amount("16Gi"), Storage: amount("200Gi"), Databases: number(10)},
-		Log:          slog.New(slog.NewTextHandler(io.Discard, nil))})
+		Log:          slog.New(slog.NewTextHandler(io.Discard, nil))}
+	for _, c := range change {
+		c(&options)
+	}
+	manager, err := controller.New(config, options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,6 +96,29 @@ func eventually(t *testing.T, what string, check func() string) {
 	}
 }
 
+// finish has the change of a database be over, whatever became of it. Nothing runs here.
+func finish(t *testing.T, c client.Client, key client.ObjectKey) {
+	t.Helper()
+	eventually(t, "the operation of "+key.Name, func() string {
+		var db v1alpha1.Database
+		if err := c.Get(t.Context(), key, &db); err != nil {
+			return err.Error()
+		}
+		last := db.Status.LastOperation
+		if last == nil || last.Name != operation.Change(&db, db.Generation) {
+			return "it has not begun"
+		}
+		if operation.Finished(last.Phase) {
+			return ""
+		}
+		last.Phase = v1alpha1.OperationSucceeded
+		if err := c.Status().Update(t.Context(), &db); err != nil {
+			return err.Error()
+		}
+		return ""
+	})
+}
+
 // quotaCounting does what Kubernetes' own quota controller does, which does not run here, for
 // every namespace but iso-uncounted.
 func quotaCounting(t *testing.T, c client.Client) {
@@ -117,15 +145,15 @@ func quotaCounting(t *testing.T, c client.Client) {
 	}()
 }
 
-// workingStore registers an object store as an administrator does, and waits for its test.
-func workingStore(t *testing.T, c client.Client, name string) {
+// workingStore registers the object store "main" as an administrator does, and waits for its test.
+func workingStore(t *testing.T, c client.Client) {
 	t.Helper()
-	if _, err := objectstore.Register(t.Context(), c, memory.Open, "isotope-system", name, v1alpha1.ObjectStoreSpec{Bucket: "backups"}, goodKeys); err != nil {
+	if _, err := objectstore.Register(t.Context(), c, memory.Open, "isotope-system", "main", v1alpha1.ObjectStoreSpec{Bucket: "backups"}, goodKeys); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "object store "+name, func() string {
+	eventually(t, "the object store", func() string {
 		var store v1alpha1.ObjectStore
-		if err := c.Get(t.Context(), client.ObjectKey{Name: name}, &store); err != nil || store.Status.Phase != v1alpha1.PhaseReady {
+		if err := c.Get(t.Context(), client.ObjectKey{Name: "main"}, &store); err != nil || store.Status.Phase != v1alpha1.PhaseReady {
 			return string(store.Status.Phase) + " is not ready"
 		}
 		return ""
@@ -216,7 +244,7 @@ func TestProjects(t *testing.T) {
 	})
 
 	t.Run("a project gets a namespace with its quota, and keeps them", func(t *testing.T) {
-		workingStore(t, c, "main")
+		workingStore(t, c)
 		waitForPresets(t, c)
 		create(t, &v1alpha1.Project{ObjectMeta: metav1.ObjectMeta{Name: "apps"},
 			Spec: v1alpha1.ProjectSpec{ObjectStore: "main", Quota: v1alpha1.Quota{CPU: amount("1500m"), Databases: number(2)}}})

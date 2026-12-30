@@ -12,6 +12,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/splittingatom/isotope/api/v1alpha1"
+	"github.com/splittingatom/isotope/internal/history"
 	"github.com/splittingatom/isotope/internal/objectstore"
 )
 
@@ -218,6 +219,7 @@ func (s *server) platform(api huma.API) {
 				return nil, err
 			}
 			b := in.Body
+			note(ctx, func(e *history.Entry) { e.Target, e.Detail = b.Name, "bucket "+b.Bucket })
 			store, err := objectstore.Register(ctx, s.Client, s.OpenStore, s.Namespace, b.Name, v1alpha1.ObjectStoreSpec{EndpointURL: b.EndpointURL, Bucket: b.Bucket, Prefix: b.Prefix, Region: b.Region},
 				objectstore.Keys(b.Keys))
 			if err != nil {

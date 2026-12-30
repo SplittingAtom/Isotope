@@ -65,6 +65,7 @@ rules:
   resources:
   - backups/finalizers
   - databases/finalizers
+  - operations/finalizers
   - projects/finalizers
   verbs:
   - update
@@ -74,6 +75,7 @@ rules:
   - backups/status
   - databases/status
   - objectstores/status
+  - operations/status
   - projects/status
   verbs:
   - patch
@@ -92,10 +94,29 @@ rules:
   - isotope.splittingatom.io
   resources:
   - databases
+  verbs:
+  - get
+  - list
+  - patch
+  - watch
+- apiGroups:
+  - isotope.splittingatom.io
+  resources:
   - objectstores
   verbs:
   - get
   - list
+  - watch
+- apiGroups:
+  - isotope.splittingatom.io
+  resources:
+  - operations
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - update
   - watch
 - apiGroups:
   - isotope.splittingatom.io

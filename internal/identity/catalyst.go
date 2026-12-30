@@ -126,6 +126,9 @@ func (c *catalyst) Identify(ctx context.Context, credential string) (Identity, e
 		}
 		// The console asks Catalyst only for reading, because that is about Catalyst's data.
 		// From any other application it is what the person agreed the application may do.
+		if answer.ClientID != c.config.ConsoleClientID {
+			identity.Agent = answer.ClientID
+		}
 		identity.ReadOnly = answer.ClientID != c.config.ConsoleClientID &&
 			!slices.Contains(strings.Fields(answer.OAuthScope), "write")
 	default:

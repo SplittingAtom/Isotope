@@ -29,6 +29,7 @@ import (
 	"github.com/splittingatom/isotope/internal/identity/catalysttest"
 	"github.com/splittingatom/isotope/internal/kubetest"
 	"github.com/splittingatom/isotope/internal/objectstore/storetest"
+	"github.com/splittingatom/isotope/internal/operation"
 	"github.com/splittingatom/isotope/internal/pgtest"
 )
 
@@ -50,6 +51,7 @@ type world struct {
 	catalyst *catalysttest.Catalyst
 	kube     client.Client
 	log      *safeBuffer
+	records  *history.Store
 }
 
 type safeBuffer struct {
@@ -67,13 +69,18 @@ func (s *safeBuffer) String() string { s.mu.Lock(); defer s.mu.Unlock(); return 
 func newWorld(t *testing.T) *world {
 	t.Helper()
 	cluster := kubetest.StartWithAdmission(t)
-	w := &world{catalyst: catalysttest.New(t), kube: cluster.Client, log: &safeBuffer{}}
+	records, err := history.Open(t.Context(), pgtest.Start(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(records.Close)
+	w := &world{catalyst: catalysttest.New(t), kube: cluster.Client, log: &safeBuffer{}, records: records}
 	log, stores := slog.New(slog.NewTextHandler(w.log, nil)), &storetest.Memory{}
 	q := func(s string) *resource.Quantity { v := resource.MustParse(s); return &v }
 	ten := int32(10)
 	hook := webhook.NewServer(webhook.Options{Host: cluster.Webhooks.LocalServingHost, Port: cluster.Webhooks.LocalServingPort, CertDir: cluster.Webhooks.LocalServingCertDir})
 	manager, err := controller.New(cluster.AsController(t), controller.Options{Namespace: "isotope-system", DefaultProject: "default", Webhook: hook, Engines: engine.NewSet(postgres.New()),
-		MaxRetentionDays: 35, OpenStore: stores.Open, DefaultQuota: v1alpha1.Quota{CPU: q("4"), Memory: q("8Gi"), Storage: q("100Gi"), Databases: &ten}, Log: log})
+		MaxRetentionDays: 35, OpenStore: stores.Open, History: records, AuditDays: 730, OperationsDays: 365, LogOperations: true, Settle: time.Millisecond, DefaultQuota: v1alpha1.Quota{CPU: q("4"), Memory: q("8Gi"), Storage: q("100Gi"), Databases: &ten}, Log: log})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,13 +102,8 @@ func newWorld(t *testing.T) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tokens, err := history.Open(t.Context(), pgtest.Start(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(tokens.Close)
 	mux := http.NewServeMux()
-	api.Register(mux, api.Options{Client: own, Namespace: "isotope-system", Authenticator: identity.NewAuthenticator(w.catalyst.Provider(t), tokens), Tokens: tokens, OpenStore: stores.Open, Log: log})
+	api.Register(mux, api.Options{Client: own, Namespace: "isotope-system", Authenticator: identity.NewAuthenticator(w.catalyst.Provider(t), records), Tokens: records, History: records, LogAudit: true, OpenStore: stores.Open, Log: log})
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 	w.url = server.URL
@@ -141,6 +143,38 @@ func (w *world) countQuotas(ctx context.Context) {
 	}
 }
 
+// finish has every operation on the database "mine" be over. Nothing runs here.
+func (w *world) finish(t *testing.T) {
+	t.Helper()
+	eventually(t, "the operations on mine", func() string {
+		var backups v1alpha1.BackupList
+		if err := w.kube.List(t.Context(), &backups, client.InNamespace("iso-shop")); err != nil {
+			return err.Error()
+		}
+		for _, b := range backups.Items {
+			if b.Spec.Database == "mine" && b.Status.Phase != v1alpha1.PhaseFailed {
+				b.Status.Phase = v1alpha1.PhaseFailed
+				if err := w.kube.Status().Update(t.Context(), &b); err != nil {
+					return err.Error()
+				}
+			}
+		}
+		var db v1alpha1.Database
+		if err := w.kube.Get(t.Context(), client.ObjectKey{Namespace: "iso-shop", Name: "mine"}, &db); err != nil {
+			return err.Error()
+		}
+		last := db.Status.LastOperation
+		if last == nil || last.Name != operation.Change(&db, db.Generation) {
+			return "it has not begun"
+		}
+		last.Phase = v1alpha1.OperationSucceeded
+		if err := w.kube.Status().Update(t.Context(), &db); err != nil {
+			return err.Error()
+		}
+		return ""
+	})
+}
+
 func eventually(t *testing.T, what string, check func() string) {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
@@ -154,6 +188,13 @@ func eventually(t *testing.T, what string, check func() string) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // answer is what the server said.
@@ -310,6 +351,9 @@ func TestAPI(t *testing.T) {
 				if test.want[i] == 0 {
 					continue // It would take away what the next lines need.
 				}
+				if test.method == "PATCH" && test.path == "/projects/shop/databases/mine" {
+					w.finish(t)
+				}
 				if a := w.call(t, "key-"+person, test.method, test.path, strings.ReplaceAll(test.body, "%s", person)); a.status != test.want[i] {
 					t.Errorf("%s %s %s as %s: %d %s; want %d", test.method, test.path, test.body, person, a.status, a.text, test.want[i])
 				}
@@ -323,6 +367,7 @@ func TestAPI(t *testing.T) {
 	})
 
 	t.Run("a refusal names the field and what would be accepted", func(t *testing.T) {
+		w.finish(t)
 		for _, test := range []struct{ method, path, body, field, says string }{
 			{"POST", "", `{"name":"n","preset":"huge","storage":"1Gi","postgres":{"version":"18"}}`, "preset", "the presets are: large, medium, small"},
 			{"POST", "", `{"name":"n","preset":"small","storage":"1Gi","postgres":{"version":"17"}}`, "postgres.version", "the published versions are: 18, 19"},
@@ -350,11 +395,31 @@ func TestAPI(t *testing.T) {
 
 	t.Run("a database is changed, stopped and deleted", func(t *testing.T) {
 		a := w.must(t, "key-member", "PATCH", "/projects/shop/databases/mine", `{"storage":"2Gi","state":"stopped","storageGrowthLimit":"5Gi"}`, 200)
+		if a.at("operation.type") != "stop" || a.at("operation.phase") != "Pending" {
+			t.Error(a.text)
+		}
+		stop := "/projects/shop/operations/" + a.at("operation.name").(string)
+		eventually(t, "the operation", func() string {
+			return strings.Repeat("not there", b2i(w.call(t, "key-viewer", "GET", stop, "").status != 200))
+		})
+		if o := w.must(t, "key-viewer", "GET", stop, "", 200); o.at("requester.id") != "member" || o.at("type") != "stop" || o.at("database") != "mine" {
+			t.Error(o.text)
+		}
+		w.must(t, "key-outsider", "GET", stop, "", 404)
+		// One at a time, and the answer says why.
+		if busy := w.must(t, "key-member", "PATCH", "/projects/shop/databases/mine", `{"state":"running"}`, 409); busy.at("error.code") != "busy" || !strings.Contains(busy.text, "only one") {
+			t.Error(busy.text)
+		}
+		w.finish(t)
 		if a.at("storage") != "2Gi" || a.at("state") != "stopped" || a.at("storageGrowthLimit") != "5Gi" || a.at("backup.retentionDays") != 8.0 || a.at("createdBy.id") != "member" || a.at("canManage") != true {
 			t.Error(a.text)
 		}
 		if a := w.must(t, "key-member", "PATCH", "/projects/shop/databases/mine", `{"storageGrowthLimit":""}`, 200); a.at("storageGrowthLimit") != nil {
 			t.Error(a.text)
+		}
+		w.finish(t)
+		if same := w.must(t, "key-member", "PATCH", "/projects/shop/databases/mine", `{"state":"stopped"}`, 200); same.at("operation.phase") != "Succeeded" {
+			t.Errorf("a change of nothing is an operation: %s", same.text)
 		}
 		if a := w.must(t, "key-viewer", "GET", "/projects/shop/databases/mine", "", 200); a.at("canManage") != false {
 			t.Error(a.text)
@@ -380,6 +445,9 @@ func TestAPI(t *testing.T) {
 			{one, "POST", "/projects/shop/databases", `{"name":"n",` + small + `}`, 403},
 			{one, "PATCH", "/projects/shop", `{"groups":{}}`, 403},
 			{one, "GET", "/projects/default", "", 404},
+			{one, "GET", "/projects/shop/audit?database=other", "", 404},
+			{one, "GET", "/projects/shop/operations?database=other", "", 404},
+			{admins, "GET", "/audit", "", 403},
 			{reads, "GET", "/projects/shop/databases/other", "", 200},
 			{reads, "PATCH", "/projects/shop/databases/other", `{"backup":{"retentionDays":9}}`, 403},
 			{admins, "GET", "/projects/default", "", 404},
@@ -388,6 +456,9 @@ func TestAPI(t *testing.T) {
 			{one, "POST", "/tokens", `{"name":"another","limits":{"project":"shop"},"expiresInDays":1}`, 403},
 			{one, "GET", "/tokens", "", 403},
 		} {
+			if test.method == "PATCH" && test.want == 200 {
+				w.finish(t)
+			}
 			if a := w.call(t, test.token, test.method, test.path, test.body); a.status != test.want {
 				t.Errorf("%s %s: %d %s; want %d", test.method, test.path, a.status, a.text, test.want)
 			}
@@ -410,9 +481,109 @@ func TestAPI(t *testing.T) {
 
 	t.Run("delete", func(t *testing.T) {
 		for _, name := range []string{"mine", "other"} {
-			w.must(t, "key-owner", "DELETE", "/projects/shop/databases/"+name, "", 204)
-			w.must(t, "key-owner", "GET", "/projects/shop/databases/"+name, "", 404)
+			a := w.must(t, "key-owner", "DELETE", "/projects/shop/databases/"+name, "", 202)
+			if a.at("type") != "delete" || a.at("name") == "" {
+				t.Error(a.text)
+			}
+			eventually(t, name+" to be gone", func() string {
+				return strings.Repeat("it is there", b2i(w.call(t, "key-owner", "GET", "/projects/shop/databases/"+name, "").status != 404))
+			})
+			// Its record outlasts it.
+			eventually(t, "the end of the delete", func() string {
+				if o := w.call(t, "key-owner", "GET", "/projects/shop/operations/"+a.at("name").(string), ""); o.at("phase") != "Succeeded" || o.at("requester.id") != "owner" {
+					return o.text
+				}
+				return ""
+			})
 		}
+	})
+
+	t.Run("everything that was done or refused is recorded", func(t *testing.T) {
+		type entry = map[string]any
+		var all []entry
+		for path := "/projects/shop/audit?limit=20"; ; {
+			a := w.must(t, "key-viewer", "GET", path, "", 200)
+			for _, e := range a.body["items"].([]any) {
+				all = append(all, e.(entry))
+			}
+			next, more := a.body["next"].(string)
+			if !more {
+				break
+			}
+			path = "/projects/shop/audit?limit=20&before=" + next
+		}
+		has := func(what string, match func(entry) bool) {
+			t.Helper()
+			for _, e := range all {
+				if match(e) {
+					return
+				}
+			}
+			t.Errorf("no entry of %s among %d", what, len(all))
+		}
+		by := func(e entry, id string) bool { return e["person"].(entry)["id"] == id }
+		has("the created database", func(e entry) bool {
+			return by(e, "member") && e["action"] == "create-database" && e["database"] == "mine" && e["outcome"] == "done" && e["operation"] != nil && strings.Contains(e["detail"].(string), "preset small")
+		})
+		has("the stop", func(e entry) bool {
+			return by(e, "member") && e["action"] == "update-database" && e["detail"] == "state: running → stopped; storage: 1Gi → 2Gi; storageGrowthLimit: none → 5Gi" && e["outcome"] == "done"
+		})
+		has("a refused delete", func(e entry) bool {
+			return by(e, "viewer") && e["action"] == "delete-database" && e["outcome"] == "refused" && strings.Contains(e["message"].(string), "your role is viewer")
+		})
+		has("a malformed request", func(e entry) bool { return e["outcome"] == "refused" && e["message"] == "The request was malformed." })
+		has("an agent's change", func(e entry) bool {
+			return by(e, "owner") && e["agent"] == "one" && e["tokenId"] != nil && e["action"] == "update-database" && e["outcome"] == "done"
+		})
+		if a := w.must(t, "key-owner", "GET", "/projects/shop/operations", "", 200); !strings.Contains(a.text, `"agent":"one"`) {
+			t.Errorf("no operation of the agent: %s", a.text)
+		}
+		w.must(t, "key-owner", "GET", "/audit", "", 403)
+		if a := w.must(t, "key-admin", "GET", "/audit?limit=200", "", 200); !strings.Contains(a.text, `"action":"create-object-store"`) || !strings.Contains(a.text, `"action":"replace-object-store-keys"`) {
+			t.Error("the installation's audit lacks the object store")
+		}
+	})
+
+	t.Run("no secret is in an operation, an audit entry, the log or an event", func(t *testing.T) {
+		var everything strings.Builder
+		everything.WriteString(w.log.String())
+		show := func(v any, err error) {
+			t.Helper()
+			if err != nil {
+				t.Fatal(err)
+			}
+			text, err := json.Marshal(v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			everything.Write(text)
+		}
+		entries, err := w.records.Audit(t.Context(), history.Page{Limit: 1000})
+		show(entries, err)
+		operations, err := w.records.Operations(t.Context(), history.Page{Limit: 1000})
+		show(operations, err)
+		var live v1alpha1.OperationList
+		show(&live, w.kube.List(t.Context(), &live))
+		var events corev1.EventList
+		show(&events, w.kube.List(t.Context(), &events))
+		if len(entries) < 50 || len(operations) == 0 || !strings.Contains(w.log.String(), "record=audit") || !strings.Contains(w.log.String(), "record=operation") {
+			t.Fatalf("there is too little to look at: %d entries, %d operations", len(entries), len(operations))
+		}
+		// The secrets of these tests: a wrong key, access tokens, and people's own keys.
+		for _, secret := range []string{"wr0ng", "iso_at_", "key-owner", "key-admin", "key-member"} {
+			if at := strings.Index(everything.String(), secret); at >= 0 {
+				t.Errorf("%q is in: …%s…", secret, everything.String()[max(0, at-200):at])
+			}
+		}
+	})
+
+	t.Run("nothing changes while it cannot be recorded", func(t *testing.T) {
+		w.records.Close()
+		if a := w.must(t, "key-admin", "POST", "/projects", `{"name":"unrecorded"}`, 503); !strings.Contains(a.text, "every change is recorded") {
+			t.Error(a.text)
+		}
+		w.must(t, "key-admin", "GET", "/projects/unrecorded", "", 404)
+		w.must(t, "key-admin", "GET", "/projects", "", 200)
 	})
 
 	t.Run("nobody gets in while Catalyst does not answer", func(t *testing.T) {

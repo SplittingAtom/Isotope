@@ -20,7 +20,7 @@ func TestAdmission(t *testing.T) {
 	startController(t, cluster.AsController(t), webhook.NewServer(webhook.Options{Host: cluster.Webhooks.LocalServingHost, Port: cluster.Webhooks.LocalServingPort, CertDir: cluster.Webhooks.LocalServingCertDir}))
 	quotaCounting(t, c)
 	waitForPresets(t, c)
-	workingStore(t, c, "main")
+	workingStore(t, c)
 	broken := &v1alpha1.ObjectStore{ObjectMeta: metav1.ObjectMeta{Name: "broken"}, Spec: v1alpha1.ObjectStoreSpec{Bucket: "backups", CredentialsSecret: "keys"}}
 	policy := &v1alpha1.ParameterPolicy{ObjectMeta: metav1.ObjectMeta{Name: "default"}, Spec: v1alpha1.ParameterPolicySpec{Parameters: []v1alpha1.ParameterRule{{Name: "statement_timeout", Type: "duration"}}}}
 	project := func(name, store string) *v1alpha1.Project {
@@ -115,6 +115,7 @@ func TestAdmission(t *testing.T) {
 
 	change := func(t *testing.T, name string, change func(*v1alpha1.Database)) error {
 		t.Helper()
+		finish(t, c, client.ObjectKey{Namespace: "iso-apps", Name: name})
 		var db v1alpha1.Database
 		if err := c.Get(t.Context(), client.ObjectKey{Namespace: "iso-apps", Name: name}, &db); err != nil {
 			t.Fatal(err)

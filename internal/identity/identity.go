@@ -32,6 +32,9 @@ type Identity struct {
 	Person Person
 	// ReadOnly is set when the person consented to reading only.
 	ReadOnly bool
+	// Agent is the application that acts for the person, or empty for Isotope's own console and
+	// for a key.
+	Agent string
 	// ExpiresAt is when the credential ends, or zero when the provider does not say.
 	ExpiresAt time.Time
 }

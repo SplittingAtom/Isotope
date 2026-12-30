@@ -2,7 +2,9 @@
 package controller
 
 import (
+	"cmp"
 	"log/slog"
+	"time"
 
 	"github.com/go-logr/logr"
 	kruntime "k8s.io/apimachinery/pkg/runtime"
@@ -35,7 +37,15 @@ type Options struct {
 	OpenStore objectstore.Opener
 	// Webhook serves the admission check, or nil to leave it out.
 	Webhook webhook.Server
-	Log     *slog.Logger
+	// History keeps finished operations, or nil to leave them where they are.
+	History History
+	// AuditDays and OperationsDays are how long the history keeps its records.
+	AuditDays, OperationsDays int32
+	// LogOperations writes finished operations to the log too.
+	LogOperations bool
+	// Settle is how long a changed database has to look right; left out, 15 seconds.
+	Settle time.Duration
+	Log    *slog.Logger
 }
 
 // The leader election lock, and the events that go with it.
@@ -79,16 +89,29 @@ func New(cluster *rest.Config, options Options) (ctrl.Manager, error) {
 		options.OpenStore = objectstore.Open
 	}
 	stores := stores{reader: manager.GetClient(), live: manager.GetAPIReader(), namespace: options.Namespace, open: options.OpenStore}
+	operations := operations{Client: manager.GetClient(), live: manager.GetAPIReader(), settle: cmp.Or(options.Settle, defaultSettle), kept: options.History != nil}
+	if options.History != nil {
+		keeper := &keeper{Client: manager.GetClient(), history: options.History}
+		if options.LogOperations {
+			keeper.log = options.Log
+		}
+		if err := keeper.setup(manager); err != nil {
+			return nil, err
+		}
+		if err := manager.Add(&pruner{options.History, options.AuditDays, options.OperationsDays, options.Log}); err != nil {
+			return nil, err
+		}
+	}
 	if err := (&storeReconciler{Client: manager.GetClient(), stores: stores}).setup(manager); err != nil {
 		return nil, err
 	}
-	if err := (&backupReconciler{Client: manager.GetClient(), stores: stores, engines: options.Engines}).setup(manager); err != nil {
+	if err := (&backupReconciler{Client: manager.GetClient(), stores: stores, engines: options.Engines, operations: operations}).setup(manager); err != nil {
 		return nil, err
 	}
 	if err := (&projectReconciler{Client: manager.GetClient(), live: manager.GetAPIReader(), namespace: options.Namespace, defaults: options.DefaultQuota}).setup(manager); err != nil {
 		return nil, err
 	}
-	if err := (&databaseReconciler{Client: manager.GetClient(), engines: options.Engines, stores: stores}).setup(manager); err != nil {
+	if err := (&databaseReconciler{Client: manager.GetClient(), engines: options.Engines, stores: stores, operations: operations}).setup(manager); err != nil {
 		return nil, err
 	}
 	if err := manager.Add(&firstInstall{client: manager.GetClient(), live: manager.GetAPIReader(), project: options.DefaultProject, engines: options.Engines, log: options.Log}); err != nil {
