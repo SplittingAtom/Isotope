@@ -1,0 +1,276 @@
+//go:build e2e
+
+// Package e2e tests Isotope with a real CloudNativePG on a real cluster. Run it with: make e2e
+package e2e
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	kruntime "k8s.io/apimachinery/pkg/runtime"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/splittingatom/isotope/api/v1alpha1"
+	"github.com/splittingatom/isotope/internal/controller"
+	"github.com/splittingatom/isotope/internal/engine"
+	"github.com/splittingatom/isotope/internal/engine/postgres"
+)
+
+const (
+	project   = "e2e"
+	namespace = "iso-e2e"
+)
+
+// start runs the controller for the length of the test and returns a client that may do
+// anything, with an empty project.
+func start(t *testing.T) client.Client {
+	t.Helper()
+	config, err := ctrl.GetConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(config.Host, "https://127.0.0.1:") {
+		t.Fatalf("these tests create and delete at will, and run only on a local throwaway cluster; run them with: make e2e")
+	}
+	q := func(s string) *resource.Quantity { v := resource.MustParse(s); return &v }
+	databases := int32(50)
+	manager, err := controller.New(config, controller.Options{Namespace: "isotope-system", Engines: engine.NewSet(postgres.New()),
+		DefaultQuota: v1alpha1.Quota{CPU: q("50"), Memory: q("100Gi"), Storage: q("500Gi"), Databases: &databases},
+		Log:          slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
+	done := make(chan error, 1)
+	go func() { done <- manager.Start(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("the controller stopped with: %v", err)
+		}
+	})
+	scheme := kruntime.NewScheme()
+	if err := v1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	c, err := client.New(config, client.Options{Scheme: scheme})
+	if err != nil {
+		t.Fatal(err)
+	}
+	remove := func(ctx context.Context) {
+		_ = c.DeleteAllOf(ctx, &v1alpha1.Database{}, client.InNamespace(namespace))
+		p := &v1alpha1.Project{ObjectMeta: metav1.ObjectMeta{Name: project}}
+		_ = c.Delete(ctx, p)
+		within(t, 3*time.Minute, "the project to be gone", func() string {
+			if err := c.Get(ctx, client.ObjectKeyFromObject(p), p); !apierrors.IsNotFound(err) {
+				return "it is still there"
+			}
+			return ""
+		})
+	}
+	remove(t.Context()) // What an earlier run left.
+	t.Cleanup(func() { remove(ctx) })
+	// Small enough for many on one machine. A second run finds it there.
+	tiny := &v1alpha1.ComputePreset{ObjectMeta: metav1.ObjectMeta{Name: "tiny"}, Spec: v1alpha1.ComputePresetSpec{CPU: *q("100m"), Memory: *q("384Mi"),
+		Postgres: v1alpha1.PostgresPreset{SharedBuffers: *q("64Mi"), EffectiveCacheSize: *q("256Mi"), WorkMem: *q("2Mi"), MaintenanceWorkMem: *q("16Mi"), MaxConnections: 50}}}
+	// The defaults appear only while there is no preset, so they have to be first.
+	within(t, time.Minute, "the presets of a new installation", func() string {
+		if err := c.Get(t.Context(), client.ObjectKey{Name: "large"}, &v1alpha1.ComputePreset{}); err != nil {
+			return err.Error()
+		}
+		return ""
+	})
+	if err := c.Create(t.Context(), tiny); client.IgnoreAlreadyExists(err) != nil {
+		t.Fatal(err)
+	}
+	p := &v1alpha1.Project{ObjectMeta: metav1.ObjectMeta{Name: project}}
+	if err := c.Create(t.Context(), p); err != nil {
+		t.Fatal(err)
+	}
+	// Kubernetes takes most of a minute to learn of kinds that were only just installed.
+	within(t, 90*time.Second, "the project", func() string {
+		_ = c.Get(t.Context(), client.ObjectKeyFromObject(p), p)
+		return isReady(&p.Status.Status, p.Generation)
+	})
+	return c
+}
+
+func within(t *testing.T, limit time.Duration, what string, check func() string) {
+	t.Helper()
+	deadline := time.Now().Add(limit)
+	for {
+		problem := check()
+		if problem == "" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("waited %s for %s: %s", limit, what, problem)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+}
+
+func isReady(s *v1alpha1.Status, generation int64) string {
+	if s.Phase == v1alpha1.PhaseReady && s.ObservedGeneration == generation {
+		return ""
+	}
+	ready := meta.FindStatusCondition(s.Conditions, v1alpha1.ConditionReady)
+	if ready == nil {
+		return "no status yet"
+	}
+	return fmt.Sprintf("%s, %s: %s", s.Phase, ready.Reason, ready.Message)
+}
+
+func waitReady(t *testing.T, c client.Client, name string) *v1alpha1.Database {
+	t.Helper()
+	db := &v1alpha1.Database{}
+	within(t, 8*time.Minute, "database "+name, func() string {
+		if err := c.Get(t.Context(), client.ObjectKey{Namespace: namespace, Name: name}, db); err != nil {
+			return err.Error()
+		}
+		return isReady(&db.Status.Status, db.Generation)
+	})
+	return db
+}
+
+func kubectl(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	out, err := exec.CommandContext(t.Context(), "kubectl", append([]string{"-n", namespace}, args...)...).CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
+func must(t *testing.T, args ...string) string {
+	t.Helper()
+	out, err := kubectl(t, args...)
+	if err != nil {
+		t.Fatalf("kubectl %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+	return out
+}
+
+func primary(t *testing.T, name string) string {
+	t.Helper()
+	return must(t, "get", "clusters.postgresql.cnpg.io", name, "-o", "jsonpath={.status.currentPrimary}")
+}
+
+// sql runs statements in the database, as its owner.
+func sql(t *testing.T, name, statements string) (string, error) {
+	t.Helper()
+	return kubectl(t, "exec", primary(t, name), "-c", "postgres", "--", "psql", "-d", name, "-v", "ON_ERROR_STOP=1", "-qAt", "-c", `set role "`+name+`"`, "-c", statements)
+}
+
+func TestDatabases(t *testing.T) {
+	c := start(t)
+	type wanted struct{ flavor, shape, version string }
+	var all []wanted
+	for _, flavor := range []string{"standard", "vector"} {
+		for _, shape := range []string{"single", "highly-available"} {
+			for _, version := range []string{"18", "19"} {
+				all = append(all, wanted{flavor, shape, version})
+			}
+		}
+	}
+	name := func(w wanted) string { return fmt.Sprintf("%s-%s-%s", w.flavor, w.shape[:4], w.version) }
+	for _, w := range all {
+		if err := c.Create(t.Context(), &v1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name(w)}, Spec: v1alpha1.DatabaseSpec{
+			Flavor: w.flavor, Shape: w.shape, Preset: "tiny", Storage: resource.MustParse("1Gi"), Postgres: &v1alpha1.PostgresSpec{Version: w.version}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("all", func(t *testing.T) {
+		for _, w := range all {
+			t.Run(name(w), func(t *testing.T) {
+				t.Parallel()
+				name, began := name(w), time.Now()
+				db := waitReady(t, c, name)
+				t.Logf("ready after %s", time.Since(began).Round(time.Second))
+
+				if !strings.HasPrefix(db.Status.Version, w.version+".") {
+					t.Errorf("status says version %q", db.Status.Version)
+				}
+				query := func(statement, want string) {
+					t.Helper()
+					if got, err := sql(t, name, statement); err != nil || got != want {
+						t.Errorf("%s: got %q, %v; want %q", statement, got, err, want)
+					}
+				}
+				query("select split_part(current_setting('server_version'), ' ', 1)", db.Status.Version)
+				query("select string_agg(datname, ',' order by datname) from pg_database where not datistemplate and datname <> 'postgres'", name)
+				query("select count(*) from pg_extension where extname = 'pg_stat_statements'", "1")
+				query("select rolsuper or rolcreatedb or rolcreaterole or rolreplication or rolbypassrls from pg_roles where rolname = current_user", "f")
+				if out, err := kubectl(t, "exec", primary(t, name), "-c", "postgres", "--", "psql", "host="+name+"-rw user="+name+" dbname="+name+" sslmode=disable connect_timeout=10", "-c", "select 1"); err == nil || !strings.Contains(out, "pg_hba.conf rejects connection") {
+					t.Errorf("a connection without TLS: %q, %v", out, err)
+				}
+				if out, err := sql(t, name, "create database another"); err == nil || !strings.Contains(out, "permission denied to create database") {
+					t.Errorf("the owner creating a second database: %q, %v", out, err)
+				}
+				if w.flavor == "vector" {
+					query("create table items (embedding vector(2)); insert into items values ('[1,2]'); select embedding <-> '[1,2]' from items", "0")
+				} else {
+					query("select count(*) from pg_extension where extname = 'vector'", "0")
+				}
+				if w.shape == "single" {
+					if db.Status.Instances != 1 {
+						t.Errorf("%d instances", db.Status.Instances)
+					}
+					return
+				}
+				failsOver(t, c, name)
+			})
+		}
+	})
+
+	t.Run("a deleted database takes its cluster with it", func(t *testing.T) {
+		gone := name(all[0])
+		if err := c.Delete(t.Context(), &v1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: gone}}); err != nil {
+			t.Fatal(err)
+		}
+		within(t, 2*time.Minute, "its cluster and storage to be gone", func() string {
+			out, _ := kubectl(t, "get", "clusters.postgresql.cnpg.io,pods,pvc", "-l", "cnpg.io/cluster="+gone, "-o", "name")
+			return strings.TrimPrefix(out, "No resources found")
+		})
+	})
+}
+
+func failsOver(t *testing.T, c client.Client, name string) {
+	t.Helper()
+	nodes := strings.Fields(must(t, "get", "pods", "-l", "cnpg.io/podRole=instance,cnpg.io/cluster="+name, "-o", "jsonpath={.items[*].spec.nodeName}"))
+	if len(nodes) != 2 || nodes[0] == nodes[1] {
+		t.Errorf("the two instances are on %v", nodes)
+	}
+	if out, err := sql(t, name, "create table kept (id int); insert into kept values (1)"); err != nil {
+		t.Fatalf("%s: %v", out, err)
+	}
+	// Replication is asynchronous, so the row has to have arrived for this to be fair.
+	within(t, 30*time.Second, "the replica to catch up", func() string {
+		out, err := kubectl(t, "exec", primary(t, name), "-c", "postgres", "--", "psql", "-qAt", "-c",
+			"select count(*) from pg_stat_replication where replay_lsn >= pg_current_wal_lsn()")
+		if err != nil || out != "1" {
+			return out
+		}
+		return ""
+	})
+	before := primary(t, name)
+	must(t, "delete", "pod", before, "--wait=false")
+	within(t, 2*time.Minute, "another primary", func() string {
+		if now := primary(t, name); now == before {
+			return "it is still " + now
+		}
+		return ""
+	})
+	waitReady(t, c, name)
+	if got, err := sql(t, name, "insert into kept values (2); select count(*) from kept"); err != nil || got != "2" {
+		t.Errorf("after the failover: %q, %v", got, err)
+	}
+}

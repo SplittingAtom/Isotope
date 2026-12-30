@@ -3,13 +3,47 @@
 package postgres
 
 import (
+	"context"
+	"fmt"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+
 	cnpgv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	"github.com/splittingatom/isotope/api/v1alpha1"
 	"github.com/splittingatom/isotope/internal/engine"
 )
+
+const (
+	// catalogName is the one catalog databases are served from.
+	catalogName = "default"
+	// fieldOwner marks what Isotope set on a CloudNativePG resource. The rest is the operator's.
+	fieldOwner = client.FieldOwner("isotope")
+	// versionAnnotation says which published version a cluster runs, since an image need not.
+	versionAnnotation = "isotope.splittingatom.io/version"
+	// priorityClass is on every database pod and nothing else; the project's compute quota
+	// counts by it.
+	priorityClass = "isotope-database"
+
+	flavorVector     = "vector"
+	extensionVector  = "vector"
+	highlyAvailable  = "highly-available"
+	vectorWorkMemory = 4 // times the preset's, for building vector indexes
+)
+
+// +kubebuilder:rbac:groups=postgresql.cnpg.io,resources=clusters;databases,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=postgresql.cnpg.io,resources=poolers;scheduledbackups,verbs=get;list;watch
 
 type postgres struct{}
 
@@ -21,5 +55,243 @@ func (postgres) Name() v1alpha1.EngineName { return v1alpha1.EnginePostgres }
 func (postgres) AddToScheme(scheme *runtime.Scheme) error { return cnpgv1.AddToScheme(scheme) }
 
 func (postgres) Owns() []client.Object {
-	return []client.Object{&cnpgv1.Cluster{}, &cnpgv1.Pooler{}, &cnpgv1.ScheduledBackup{}}
+	return []client.Object{&cnpgv1.Cluster{}, &cnpgv1.Database{}, &cnpgv1.Pooler{}, &cnpgv1.ScheduledBackup{}}
+}
+
+func failed(reason, format string, args ...any) engine.Observed {
+	return engine.Observed{Phase: v1alpha1.PhaseFailed, Reason: reason, Message: fmt.Sprintf(format, args...)}
+}
+
+func (postgres) Reconcile(ctx context.Context, c client.Client, db *v1alpha1.Database, preset v1alpha1.ComputePresetSpec) (engine.Observed, error) {
+	var catalog v1alpha1.PostgresCatalog
+	if err := c.Get(ctx, client.ObjectKey{Name: catalogName}, &catalog); client.IgnoreNotFound(err) != nil {
+		return engine.Observed{}, err
+	}
+	var running *cnpgv1.Cluster
+	existing := &cnpgv1.Cluster{}
+	switch err := c.Get(ctx, client.ObjectKeyFromObject(db), existing); {
+	case err == nil:
+		running = existing
+	case !apierrors.IsNotFound(err):
+		return engine.Observed{}, err
+	}
+
+	cluster, problem := describe(db, preset, &catalog, running)
+	if problem != nil {
+		if running != nil {
+			problem.Version, problem.Instances, problem.ReadyInstances = running.Annotations[versionAnnotation], count(running.Spec.Instances), count(running.Status.ReadyInstances)
+		}
+		return *problem, nil
+	}
+	if err := apply(ctx, c, db, cluster); err != nil {
+		return engine.Observed{}, err
+	}
+	logical := &cnpgv1.Database{ObjectMeta: metav1.ObjectMeta{Name: db.Name, Namespace: db.Namespace}, Spec: cnpgv1.DatabaseSpec{
+		ClusterRef: corev1.LocalObjectReference{Name: db.Name}, Name: db.Name, Owner: db.Name,
+		// Deleting this object must never drop data.
+		ReclaimPolicy: cnpgv1.DatabaseReclaimRetain,
+	}}
+	for _, name := range extensions(db) {
+		logical.Spec.Extensions = append(logical.Spec.Extensions, cnpgv1.ExtensionSpec{DatabaseObjectSpec: cnpgv1.DatabaseObjectSpec{Name: name, Ensure: cnpgv1.EnsurePresent}})
+	}
+	if err := apply(ctx, c, db, logical); err != nil {
+		return engine.Observed{}, err
+	}
+	return observe(ctx, c, db, cluster, running)
+}
+
+// extensions that are enabled: the flavor's, and those asked for.
+func extensions(db *v1alpha1.Database) []string {
+	enabled := slices.Clone(db.Spec.Postgres.Extensions)
+	if db.Spec.Flavor == flavorVector && !slices.Contains(enabled, extensionVector) {
+		enabled = append(enabled, extensionVector)
+	}
+	slices.Sort(enabled)
+	return enabled
+}
+
+// describe says what the cluster of a database has to be, or what is wrong with the request.
+func describe(db *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, catalog *v1alpha1.PostgresCatalog, running *cnpgv1.Cluster) (*cnpgv1.Cluster, *engine.Observed) {
+	refuse := func(reason, format string, args ...any) (*cnpgv1.Cluster, *engine.Observed) {
+		o := failed(reason, format, args...)
+		return nil, &o
+	}
+	if db.Name == "postgres" || db.Name == "template0" || db.Name == "template1" {
+		return refuse("ReservedName", "Postgres keeps the name %q for itself; create the database under another name.", db.Name)
+	}
+	major := db.Spec.Postgres.Version
+	at := slices.IndexFunc(catalog.Spec.Versions, func(v v1alpha1.PostgresVersion) bool { return v.Major == major })
+	if at < 0 {
+		var offered []string
+		for _, v := range catalog.Spec.Versions {
+			offered = append(offered, v.Major)
+		}
+		return refuse("VersionNotPublished", "Postgres %s is not published; the published versions are: %s.", major, strings.Join(offered, ", "))
+	}
+	published := catalog.Spec.Versions[at]
+	image, version := published.Image, published.Version
+	if running != nil {
+		// A published minor version arrives in the maintenance window (ISO-21), and a major one by
+		// an upgrade (ISO-35). Changing the image here would do either at once.
+		image, version = running.Spec.ImageName, running.Annotations[versionAnnotation]
+		if now, _, _ := strings.Cut(version, "."); now != major {
+			return refuse("MajorVersionChanged", "This database runs Postgres %s. A change to %s is a major upgrade, which is not made by changing the version.", now, major)
+		}
+	}
+
+	parameters := map[string]string{
+		"shared_buffers":       kilobytes(preset.Postgres.SharedBuffers),
+		"effective_cache_size": kilobytes(preset.Postgres.EffectiveCacheSize),
+		"work_mem":             kilobytes(preset.Postgres.WorkMem),
+		"maintenance_work_mem": kilobytes(preset.Postgres.MaintenanceWorkMem),
+		"max_connections":      strconv.Itoa(int(preset.Postgres.MaxConnections)),
+		// Any of its settings has the operator load and create pg_stat_statements.
+		"pg_stat_statements.track": "top",
+	}
+	if db.Spec.Flavor == flavorVector {
+		more := preset.Postgres.MaintenanceWorkMem.DeepCopy()
+		more.Mul(vectorWorkMemory)
+		parameters["maintenance_work_mem"] = kilobytes(more)
+	}
+
+	var images []cnpgv1.ExtensionConfiguration
+	var preload []string
+	for _, name := range extensions(db) {
+		at := slices.IndexFunc(published.Extensions, func(e v1alpha1.CatalogExtension) bool { return e.Name == name })
+		if at < 0 {
+			var offered []string
+			for _, e := range published.Extensions {
+				offered = append(offered, e.Name)
+			}
+			slices.Sort(offered)
+			return refuse("ExtensionNotOffered", "The extension %q is not on offer for Postgres %s; on offer are: %s.", name, major, strings.Join(offered, ", "))
+		}
+		extension := published.Extensions[at]
+		if extension.PreloadLibrary != "" {
+			preload = append(preload, extension.PreloadLibrary)
+		}
+		if extension.Image == "" {
+			continue
+		}
+		reference := extension.Image
+		if running != nil {
+			// As with the server's image: what runs changes in the maintenance window.
+			for _, now := range running.Spec.PostgresConfiguration.Extensions {
+				if now.Name == name {
+					reference = now.ImageVolumeSource.Reference
+				}
+			}
+		}
+		images = append(images, cnpgv1.ExtensionConfiguration{Name: name, ImageVolumeSource: corev1.ImageVolumeSource{Reference: reference}})
+	}
+
+	instances := 1 + int(db.Spec.ReadReplicas)
+	antiAffinity := "preferred"
+	if db.Spec.Shape == highlyAvailable {
+		instances++
+		antiAffinity = "required"
+	}
+	// With one instance a disruption budget would only keep a node from being drained.
+	budget := instances > 1
+	resources := corev1.ResourceList{corev1.ResourceCPU: preset.CPU, corev1.ResourceMemory: preset.Memory}
+	return &cnpgv1.Cluster{
+		ObjectMeta: metav1.ObjectMeta{Name: db.Name, Namespace: db.Namespace, Annotations: map[string]string{versionAnnotation: version}},
+		Spec: cnpgv1.ClusterSpec{
+			Instances:         instances,
+			ImageName:         image,
+			PriorityClassName: priorityClass,
+			EnablePDB:         &budget,
+			Affinity:          cnpgv1.AffinityConfiguration{PodAntiAffinityType: antiAffinity, TopologyKey: corev1.LabelHostname},
+			StorageConfiguration: cnpgv1.StorageConfiguration{
+				Size: db.Spec.Storage.String(),
+			},
+			Resources:               corev1.ResourceRequirements{Requests: resources, Limits: resources},
+			ResourcesUpdateStrategy: cnpgv1.ResourcesUpdateStrategyInPlace,
+			PrimaryUpdateMethod:     cnpgv1.PrimaryUpdateMethodSwitchover,
+			// One logical database, and an owner that is an ordinary role: no superuser, and no
+			// right to create databases or roles.
+			Bootstrap: &cnpgv1.BootstrapConfiguration{InitDB: &cnpgv1.BootstrapInitDB{Database: db.Name, Owner: db.Name}},
+			PostgresConfiguration: cnpgv1.PostgresConfiguration{
+				Parameters: parameters,
+				// The operator ends pg_hba with a rule that accepts connections without TLS too.
+				PgHBA:               []string{"hostnossl all all all reject"},
+				Extensions:          images,
+				AdditionalLibraries: preload,
+			},
+		},
+	}, nil
+}
+
+// count narrows a number of instances, of which there are never more than a few.
+func count(n int) int32 { return int32(min(n, math.MaxInt32)) } //nolint:gosec // Bounded here.
+
+// kilobytes writes an amount in the unit Postgres takes for every memory setting.
+func kilobytes(q resource.Quantity) string { return strconv.FormatInt(q.Value()/1024, 10) + "kB" }
+
+// apply sets the fields given, and takes away those Isotope set before and does not now. It
+// leaves the operator's own defaults alone.
+func apply(ctx context.Context, c client.Client, db *v1alpha1.Database, object client.Object) error {
+	labels := map[string]string{"app.kubernetes.io/managed-by": "isotope", "isotope.splittingatom.io/database": db.Name}
+	object.SetLabels(labels)
+	if err := controllerutil.SetControllerReference(db, object, c.Scheme()); err != nil {
+		return err
+	}
+	gvk, err := apiutil.GVKForObject(object, c.Scheme())
+	if err != nil {
+		return err
+	}
+	content, err := runtime.DefaultUnstructuredConverter.ToUnstructured(object)
+	if err != nil {
+		return err
+	}
+	u := &unstructured.Unstructured{Object: content}
+	u.SetGroupVersionKind(gvk)
+	unstructured.RemoveNestedField(u.Object, "status")
+	unstructured.RemoveNestedField(u.Object, "metadata", "creationTimestamp")
+	return c.Apply(ctx, client.ApplyConfigurationFromUnstructured(u), fieldOwner, client.ForceOwnership)
+}
+
+// observe says how far the operator has got.
+func observe(ctx context.Context, c client.Client, db *v1alpha1.Database, wanted, running *cnpgv1.Cluster) (engine.Observed, error) {
+	o := engine.Observed{Phase: v1alpha1.PhasePending, Version: wanted.Annotations[versionAnnotation], Instances: count(wanted.Spec.Instances),
+		Reason: "Creating", Message: "The database is being created."}
+	if running == nil {
+		return o, nil
+	}
+	o.ReadyInstances = count(running.Status.ReadyInstances)
+	switch running.Status.Phase {
+	case cnpgv1.PhaseHealthy:
+		if o.ReadyInstances < o.Instances {
+			o.Reason, o.Message = "Starting", fmt.Sprintf("%d of %d instances are ready.", o.ReadyInstances, o.Instances)
+			return o, nil
+		}
+	case "", cnpgv1.PhaseFirstPrimary:
+		return o, nil
+	case cnpgv1.PhaseCreatingReplica:
+		o.Reason, o.Message = "AddingReplica", fmt.Sprintf("A replica is being added; %d of %d instances are ready.", o.ReadyInstances, o.Instances)
+		return o, nil
+	case cnpgv1.PhaseFailOver, cnpgv1.PhaseSwitchover:
+		o.Reason, o.Message = "Switchover", "Another instance is taking over as primary."
+		return o, nil
+	case cnpgv1.PhaseUnrecoverable, cnpgv1.PhaseDefinitionInvalid, cnpgv1.PhaseCannotCreateClusterObjects,
+		cnpgv1.PhaseUnknownPlugin, cnpgv1.PhaseFailurePlugin, cnpgv1.PhaseImageCatalogError, cnpgv1.PhaseArchitectureBinaryMissing:
+		o.Phase, o.Reason, o.Message = v1alpha1.PhaseFailed, "ClusterFailed", running.Status.Phase+": "+running.Status.PhaseReason
+		return o, nil
+	default:
+		o.Reason, o.Message = "Changing", fmt.Sprintf("%s; %d of %d instances are ready.", running.Status.Phase, o.ReadyInstances, o.Instances)
+		return o, nil
+	}
+	var logical cnpgv1.Database
+	if err := c.Get(ctx, client.ObjectKeyFromObject(db), &logical); client.IgnoreNotFound(err) != nil {
+		return o, err
+	}
+	if applied := logical.Status.Applied; applied == nil || logical.Status.ObservedGeneration != logical.Generation {
+		o.Reason, o.Message = "EnablingExtensions", "The database's extensions are being enabled."
+		return o, nil
+	} else if !*applied {
+		o.Phase, o.Reason, o.Message = v1alpha1.PhaseFailed, "DatabaseNotApplied", logical.Status.Message
+		return o, nil
+	}
+	o.Phase, o.Reason, o.Message = v1alpha1.PhaseReady, "Ready", "The database is running."
+	return o, nil
 }

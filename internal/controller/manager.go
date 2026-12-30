@@ -15,6 +15,7 @@ import (
 
 	"github.com/splittingatom/isotope/api/v1alpha1"
 	"github.com/splittingatom/isotope/internal/admission"
+	"github.com/splittingatom/isotope/internal/engine"
 )
 
 // Options are the settings of an installation.
@@ -25,6 +26,8 @@ type Options struct {
 	DefaultQuota v1alpha1.Quota
 	// DefaultProject is created in a new installation, or none when empty.
 	DefaultProject string
+	// Engines that run databases.
+	Engines engine.Set
 	// Webhook serves the admission check, or nil to leave it out.
 	Webhook webhook.Server
 	Log     *slog.Logger
@@ -38,15 +41,21 @@ type Options struct {
 // New returns the manager that runs every controller, ready to start.
 func New(cluster *rest.Config, options Options) (ctrl.Manager, error) {
 	scheme := kruntime.NewScheme()
-	for _, add := range []func(*kruntime.Scheme) error{clientgoscheme.AddToScheme, v1alpha1.AddToScheme} {
+	adders := []func(*kruntime.Scheme) error{clientgoscheme.AddToScheme, v1alpha1.AddToScheme}
+	for _, e := range options.Engines.All() {
+		adders = append(adders, e.AddToScheme)
+	}
+	for _, add := range adders {
 		if err := add(scheme); err != nil {
 			return nil, err
 		}
 	}
-	unique := true // A name is unique in a process, and a test starts several managers in one.
+	logger := logr.FromSlogHandler(options.Log.Handler())
+	ctrl.SetLogger(logger) // For the parts of the library that have no manager to ask.
+	unique := true         // A name is unique in a process, and a test starts several managers in one.
 	manager, err := ctrl.NewManager(cluster, ctrl.Options{
 		Scheme:     scheme,
-		Logger:     logr.FromSlogHandler(options.Log.Handler()),
+		Logger:     logger,
 		Controller: config.Controller{SkipNameValidation: &unique},
 		// Health is served by the process package, and metrics come with ISO-32.
 		Metrics:       metricsserver.Options{BindAddress: "0"},
@@ -64,10 +73,11 @@ func New(cluster *rest.Config, options Options) (ctrl.Manager, error) {
 	if err := (&projectReconciler{Client: manager.GetClient(), live: manager.GetAPIReader(), defaults: options.DefaultQuota}).setup(manager); err != nil {
 		return nil, err
 	}
-	if options.DefaultProject != "" {
-		if err := manager.Add(&firstProject{client: manager.GetClient(), live: manager.GetAPIReader(), name: options.DefaultProject, log: options.Log}); err != nil {
-			return nil, err
-		}
+	if err := (&databaseReconciler{Client: manager.GetClient(), engines: options.Engines}).setup(manager); err != nil {
+		return nil, err
+	}
+	if err := manager.Add(&firstInstall{client: manager.GetClient(), live: manager.GetAPIReader(), project: options.DefaultProject, engines: options.Engines, log: options.Log}); err != nil {
+		return nil, err
 	}
 	if options.Webhook != nil {
 		if err := ctrl.NewWebhookManagedBy(manager, &v1alpha1.Project{}).WithValidator(admission.Project{Reader: manager.GetAPIReader()}).Complete(); err != nil {

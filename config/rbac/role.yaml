@@ -8,6 +8,7 @@ rules:
   - ""
   resources:
   - namespaces
+  - resourcequotas
   verbs:
   - create
   - delete
@@ -18,20 +19,48 @@ rules:
 - apiGroups:
   - ""
   resources:
-  - resourcequotas
+  - pods
   verbs:
-  - create
-  - get
   - list
-  - update
-  - watch
 - apiGroups:
   - isotope.splittingatom.io
   resources:
   - backups
-  - databases
   verbs:
   - list
+- apiGroups:
+  - isotope.splittingatom.io
+  resources:
+  - computepresets
+  - postgrescatalogs
+  verbs:
+  - create
+  - get
+  - list
+  - watch
+- apiGroups:
+  - isotope.splittingatom.io
+  resources:
+  - databases
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - isotope.splittingatom.io
+  resources:
+  - databases/finalizers
+  - projects/finalizers
+  verbs:
+  - update
+- apiGroups:
+  - isotope.splittingatom.io
+  resources:
+  - databases/status
+  - projects/status
+  verbs:
+  - patch
+  - update
 - apiGroups:
   - isotope.splittingatom.io
   resources:
@@ -44,18 +73,27 @@ rules:
   - update
   - watch
 - apiGroups:
-  - isotope.splittingatom.io
+  - postgresql.cnpg.io
   resources:
-  - projects/finalizers
+  - clusters
+  - databases
   verbs:
-  - update
-- apiGroups:
-  - isotope.splittingatom.io
-  resources:
-  - projects/status
-  verbs:
+  - create
+  - delete
+  - get
+  - list
   - patch
   - update
+  - watch
+- apiGroups:
+  - postgresql.cnpg.io
+  resources:
+  - poolers
+  - scheduledbackups
+  verbs:
+  - get
+  - list
+  - watch
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role

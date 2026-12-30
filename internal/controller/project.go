@@ -8,7 +8,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -35,6 +34,8 @@ const (
 	// recheck is how soon to look again at something that nothing tells us about.
 	recheck       = 5 * time.Second
 	conflictRetry = 100 * time.Millisecond
+	// countingTakes is more than Kubernetes needs to count a quota whose kinds it knows.
+	countingTakes = 10 * time.Second
 )
 
 // +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=projects,verbs=get;list;watch;create;update;patch
@@ -42,7 +43,8 @@ const (
 // +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=projects/finalizers,verbs=update
 // +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=databases;backups,verbs=list
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch;create;update;delete
-// +kubebuilder:rbac:groups="",resources=resourcequotas,verbs=get;list;watch;create;update
+// +kubebuilder:rbac:groups="",resources=pods,verbs=list
+// +kubebuilder:rbac:groups="",resources=resourcequotas,verbs=get;list;watch;create;update;delete
 
 // projectReconciler gives each project its namespace and quota.
 type projectReconciler struct {
@@ -57,12 +59,6 @@ func (r *projectReconciler) setup(manager ctrl.Manager) error {
 		Owns(&corev1.Namespace{}).
 		Owns(&corev1.ResourceQuota{}).
 		Complete(r)
-}
-
-// state is what a reconciliation found, for the status.
-type state struct {
-	phase           v1alpha1.Phase
-	reason, message string
 }
 
 // Reconcile makes one project what it asks to be.
@@ -139,7 +135,15 @@ func (r *projectReconciler) provide(ctx context.Context, p *v1alpha1.Project) (s
 		}); err != nil {
 			return state{}, err
 		}
-		counted = counted && counts(quota)
+		if counts(quota) {
+			continue
+		}
+		counted = false
+		if neverCounted(quota) && time.Since(quota.CreationTimestamp.Time) > countingTakes {
+			if err := r.Delete(ctx, quota, client.Preconditions{UID: &quota.UID}); client.IgnoreNotFound(err) != nil {
+				return state{}, err
+			}
+		}
 	}
 	if !counted {
 		return state{v1alpha1.PhasePending, "QuotaNotCounted", "Waiting for Kubernetes to count what the project uses."}, nil
@@ -161,6 +165,19 @@ func counts(quota *corev1.ResourceQuota) bool {
 		}
 	}
 	return true
+}
+
+// neverCounted says whether Kubernetes made the quota without knowing one of its kinds yet, as
+// happens in the first minute after Isotope is installed. It looks at such a quota again only
+// after five minutes, and at a new one at once. Replacing it loses nothing: a project is not
+// ready before its quota counts.
+func neverCounted(quota *corev1.ResourceQuota) bool {
+	for name := range quota.Spec.Hard {
+		if _, used := quota.Status.Used[name]; !used {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *projectReconciler) own(p *v1alpha1.Project, object client.Object) error {
@@ -232,6 +249,16 @@ func (r *projectReconciler) delete(ctx context.Context, p *v1alpha1.Project) (ct
 		return ctrl.Result{}, client.IgnoreNotFound(r.Update(ctx, p))
 	}
 	if namespace.DeletionTimestamp.IsZero() {
+		// Postgres pods may take up to 30 minutes to stop. Kubernetes plans for that when it finds
+		// one in a namespace it removes, and does not look again for half of that time, although
+		// the pod is gone in seconds.
+		var pods corev1.PodList
+		if err := r.live.List(ctx, &pods, client.InNamespace(namespace.Name), client.Limit(1)); err != nil {
+			return ctrl.Result{}, err
+		}
+		if len(pods.Items) > 0 {
+			return ctrl.Result{RequeueAfter: recheck}, r.report(ctx, p, state{v1alpha1.PhaseDeleting, "Stopping", "Waiting for the last databases to finish stopping."})
+		}
 		if err := r.Delete(ctx, &namespace, client.Preconditions{UID: &namespace.UID}); client.IgnoreNotFound(err) != nil {
 			return ctrl.Result{}, err
 		}
@@ -240,14 +267,7 @@ func (r *projectReconciler) delete(ctx context.Context, p *v1alpha1.Project) (ct
 }
 
 func (r *projectReconciler) report(ctx context.Context, p *v1alpha1.Project, found state) error {
-	p.Status.Phase = found.phase
-	p.Status.ObservedGeneration = p.Generation
-	ready := metav1.ConditionFalse
-	if found.phase == v1alpha1.PhaseReady {
-		ready = metav1.ConditionTrue
-	}
-	meta.SetStatusCondition(&p.Status.Conditions, metav1.Condition{Type: v1alpha1.ConditionReady, Status: ready,
-		Reason: found.reason, Message: found.message, ObservedGeneration: p.Generation})
+	found.write(&p.Status.Status, p.Generation)
 	var now v1alpha1.Project
 	if err := r.Get(ctx, client.ObjectKeyFromObject(p), &now); err != nil {
 		return client.IgnoreNotFound(err)

@@ -17,11 +17,13 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
 	"github.com/splittingatom/isotope/internal/controller"
+	"github.com/splittingatom/isotope/internal/engine"
+	"github.com/splittingatom/isotope/internal/engine/postgres"
 	"github.com/splittingatom/isotope/internal/process"
 )
 
 func main() {
-	options := controller.Options{}
+	options := controller.Options{Engines: engine.NewSet(postgres.New())}
 	var certificates string
 	var port int
 	os.Exit(process.Main("isotope-controller", process.Binary{
