@@ -18,9 +18,10 @@ lint: lint-go lint-console chart licences
 test-go: $(BIN)/setup-envtest
 	KUBEBUILDER_ASSETS="$$($(BIN)/setup-envtest use $(ENVTEST_K8S) --bin-dir $(BIN)/envtest -p path)" go test -race ./...
 
-# Writes config/crd and the generated Go code from the types in api/.
+# Writes config/ and the generated Go code, from the types in api/ and the markers in internal/.
 generate: $(BIN)/controller-gen
 	$(BIN)/controller-gen object crd paths=./api/... output:crd:dir=config/crd
+	$(BIN)/controller-gen rbac:roleName=isotope-controller webhook paths=./internal/... output:rbac:dir=config/rbac output:webhook:dir=config/webhook
 
 test-console: console/node_modules
 	cd console && npm test

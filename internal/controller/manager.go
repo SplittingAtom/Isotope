@@ -1,0 +1,78 @@
+// Package controller turns Isotope resources into what they describe.
+package controller
+
+import (
+	"log/slog"
+
+	"github.com/go-logr/logr"
+	kruntime "k8s.io/apimachinery/pkg/runtime"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/rest"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/config"
+	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
+	"sigs.k8s.io/controller-runtime/pkg/webhook"
+
+	"github.com/splittingatom/isotope/api/v1alpha1"
+	"github.com/splittingatom/isotope/internal/admission"
+)
+
+// Options are the settings of an installation.
+type Options struct {
+	// Namespace the control plane runs in. Its replicas agree there on which one acts.
+	Namespace string
+	// DefaultQuota applies where a project sets no limit. All four are needed.
+	DefaultQuota v1alpha1.Quota
+	// DefaultProject is created in a new installation, or none when empty.
+	DefaultProject string
+	// Webhook serves the admission check, or nil to leave it out.
+	Webhook webhook.Server
+	Log     *slog.Logger
+}
+
+// The leader election lock, and the events that go with it.
+// +kubebuilder:rbac:groups=coordination.k8s.io,resources=leases,namespace=isotope-system,verbs=get;create;update
+// +kubebuilder:rbac:groups=events.k8s.io,resources=events,namespace=isotope-system,verbs=create;patch
+// +kubebuilder:rbac:groups="",resources=events,namespace=isotope-system,verbs=create;patch
+
+// New returns the manager that runs every controller, ready to start.
+func New(cluster *rest.Config, options Options) (ctrl.Manager, error) {
+	scheme := kruntime.NewScheme()
+	for _, add := range []func(*kruntime.Scheme) error{clientgoscheme.AddToScheme, v1alpha1.AddToScheme} {
+		if err := add(scheme); err != nil {
+			return nil, err
+		}
+	}
+	unique := true // A name is unique in a process, and a test starts several managers in one.
+	manager, err := ctrl.NewManager(cluster, ctrl.Options{
+		Scheme:     scheme,
+		Logger:     logr.FromSlogHandler(options.Log.Handler()),
+		Controller: config.Controller{SkipNameValidation: &unique},
+		// Health is served by the process package, and metrics come with ISO-32.
+		Metrics:       metricsserver.Options{BindAddress: "0"},
+		WebhookServer: options.Webhook,
+		// Two replicas run, and one acts. It gives up its lock when it stops, so that the other
+		// takes over at once.
+		LeaderElection:                true,
+		LeaderElectionID:              "isotope-controller",
+		LeaderElectionNamespace:       options.Namespace,
+		LeaderElectionReleaseOnCancel: true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := (&projectReconciler{Client: manager.GetClient(), live: manager.GetAPIReader(), defaults: options.DefaultQuota}).setup(manager); err != nil {
+		return nil, err
+	}
+	if options.DefaultProject != "" {
+		if err := manager.Add(&firstProject{client: manager.GetClient(), live: manager.GetAPIReader(), name: options.DefaultProject, log: options.Log}); err != nil {
+			return nil, err
+		}
+	}
+	if options.Webhook != nil {
+		if err := ctrl.NewWebhookManagedBy(manager, &v1alpha1.Project{}).WithValidator(admission.Project{Reader: manager.GetAPIReader()}).Complete(); err != nil {
+			return nil, err
+		}
+	}
+	return manager, nil
+}

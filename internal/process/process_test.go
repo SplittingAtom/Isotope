@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"flag"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -14,7 +18,7 @@ import (
 
 func TestVersionCommand(t *testing.T) {
 	var out, errOut bytes.Buffer
-	if code := run(t.Context(), "isotope-api", []string{"version"}, &out, &errOut, nil); code != 0 {
+	if code := run(t.Context(), "isotope-api", []string{"version"}, &out, &errOut, Binary{}); code != 0 {
 		t.Fatalf("exit code %d, stderr %q", code, errOut.String())
 	}
 	if got, want := out.String(), "isotope-api dev (commit unknown)\n"; got != want {
@@ -25,7 +29,7 @@ func TestVersionCommand(t *testing.T) {
 func TestBadArgumentsAreRefused(t *testing.T) {
 	for _, args := range [][]string{{"serve"}, {"--no-such-flag"}} {
 		var out, errOut bytes.Buffer
-		if code := run(t.Context(), "isotope-api", args, &out, &errOut, nil); code != 2 {
+		if code := run(t.Context(), "isotope-api", args, &out, &errOut, Binary{}); code != 2 {
 			t.Errorf("%v: exit code %d, want 2", args, code)
 		}
 		if errOut.Len() == 0 {
@@ -42,7 +46,7 @@ func TestListenFailureIsAnError(t *testing.T) {
 	defer func() { _ = taken.Close() }()
 
 	var out, errOut bytes.Buffer
-	if code := run(t.Context(), "isotope-api", []string{"--listen", taken.Addr().String()}, &out, &errOut, nil); code != 1 {
+	if code := run(t.Context(), "isotope-api", []string{"--listen", taken.Addr().String()}, &out, &errOut, Binary{}); code != 1 {
 		t.Errorf("exit code %d, want 1", code)
 	}
 }
@@ -64,7 +68,7 @@ func TestRunStopsCleanlyAndLogsJSON(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	errOut := &stopWhenStarted{stop: cancel}
-	if code := run(ctx, "isotope-api", []string{"--listen", "127.0.0.1:0"}, io.Discard, errOut, nil); code != 0 {
+	if code := run(ctx, "isotope-api", []string{"--listen", "127.0.0.1:0"}, io.Discard, errOut, Binary{}); code != 0 {
 		t.Fatalf("exit code %d, log %s", code, errOut.String())
 	}
 	lines := 0
@@ -92,12 +96,12 @@ func TestServeAnswersThenFinishesRequestsInFlight(t *testing.T) {
 	}
 	started := make(chan struct{})
 	release := make(chan struct{})
-	mux := newMux(func(mux *http.ServeMux) {
-		mux.HandleFunc("GET /slow", func(w http.ResponseWriter, _ *http.Request) {
-			close(started)
-			<-release
-			_, _ = io.WriteString(w, "finished")
-		})
+	mux := http.NewServeMux()
+	addHealth(mux, nil)
+	mux.HandleFunc("GET /slow", func(w http.ResponseWriter, _ *http.Request) {
+		close(started)
+		<-release
+		_, _ = io.WriteString(w, "finished")
 	})
 	served := make(chan error, 1)
 	go func() { served <- serve(ctx, listener, mux) }()
@@ -127,6 +131,62 @@ func TestServeAnswersThenFinishesRequestsInFlight(t *testing.T) {
 		}
 	case <-time.After(shutdownTimeout):
 		t.Error("the server did not stop")
+	}
+}
+
+func TestABinaryAddsFlagsAndWork(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var who string
+	stopped := false
+	binary := Binary{
+		Flags: func(flags *flag.FlagSet) { flags.StringVar(&who, "who", "", "") },
+		Setup: func(context.Context, *slog.Logger, *http.ServeMux) (Work, error) {
+			return Work{Run: func(ctx context.Context) error {
+				cancel()
+				<-ctx.Done()
+				stopped = true
+				return nil
+			}}, nil
+		},
+	}
+	if code := run(ctx, "isotope-api", []string{"--listen", "127.0.0.1:0", "--who", "ada"}, io.Discard, io.Discard, binary); code != 0 {
+		t.Errorf("exit code %d", code)
+	}
+	if who != "ada" || !stopped {
+		t.Errorf("who %q, stopped %v", who, stopped)
+	}
+}
+
+func TestTheProcessStopsWhenItsWorkCannotGoOn(t *testing.T) {
+	broken := errors.New("broken")
+	for name, setup := range map[string]func(context.Context, *slog.Logger, *http.ServeMux) (Work, error){
+		"setup fails": func(context.Context, *slog.Logger, *http.ServeMux) (Work, error) { return Work{}, broken },
+		"work fails": func(context.Context, *slog.Logger, *http.ServeMux) (Work, error) {
+			return Work{Run: func(context.Context) error { return broken }}, nil
+		},
+		"work is over": func(context.Context, *slog.Logger, *http.ServeMux) (Work, error) {
+			return Work{Run: func(context.Context) error { return nil }}, nil
+		},
+	} {
+		var log bytes.Buffer
+		if code := run(t.Context(), "isotope-api", []string{"--listen", "127.0.0.1:0"}, io.Discard, &log, Binary{Setup: setup}); code != 1 {
+			t.Errorf("%s: exit code %d, log %s", name, code, log.String())
+		}
+	}
+}
+
+func TestReadiness(t *testing.T) {
+	ready := false
+	mux := http.NewServeMux()
+	addHealth(mux, func() bool { return ready })
+	for _, want := range []int{http.StatusServiceUnavailable, http.StatusOK} {
+		answer := httptest.NewRecorder()
+		mux.ServeHTTP(answer, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+		if answer.Code != want {
+			t.Errorf("ready %v: %d, want %d", ready, answer.Code, want)
+		}
+		ready = true
 	}
 }
 

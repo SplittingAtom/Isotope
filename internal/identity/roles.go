@@ -10,6 +10,14 @@ import (
 // Nobody else is, Catalyst's super admins included (decision 57).
 const AdministratorsGroup = "Isotope Administrators"
 
+// The groups Catalyst seeds for the other roles. They mean nothing until a project binds them,
+// as the first project of an installation does.
+const (
+	SeededOwnersGroup  = "Isotope Owners"
+	SeededMembersGroup = "Isotope Members"
+	SeededViewersGroup = "Isotope Viewers"
+)
+
 // Role is what a person is in one project. A higher one can do all a lower one can.
 type Role int
 

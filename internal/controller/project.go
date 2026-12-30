@@ -1,0 +1,259 @@
+package controller
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+
+	"github.com/splittingatom/isotope/api/v1alpha1"
+	"github.com/splittingatom/isotope/internal/project"
+)
+
+const (
+	// LabelProject names the project on everything made for it.
+	LabelProject = "isotope.splittingatom.io/project"
+	// DatabasePriorityClass is on every database pod, and on nothing else. The compute quota
+	// counts by it, so that poolers do not take from what databases may use (R-GOV-4).
+	DatabasePriorityClass = "isotope-database"
+
+	projectFinalizer = "isotope.splittingatom.io/project"
+	// resourceQuota and computeQuota are two objects because Kubernetes can count pods by
+	// priority class, and storage and databases only without one.
+	resourceQuota = "isotope-project"
+	computeQuota  = "isotope-compute"
+
+	// recheck is how soon to look again at something that nothing tells us about.
+	recheck       = 5 * time.Second
+	conflictRetry = 100 * time.Millisecond
+)
+
+// +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=projects,verbs=get;list;watch;create;update;patch
+// +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=projects/status,verbs=update;patch
+// +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=projects/finalizers,verbs=update
+// +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=databases;backups,verbs=list
+// +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch;create;update;delete
+// +kubebuilder:rbac:groups="",resources=resourcequotas,verbs=get;list;watch;create;update
+
+// projectReconciler gives each project its namespace and quota.
+type projectReconciler struct {
+	client.Client
+	live     client.Reader
+	defaults v1alpha1.Quota
+}
+
+func (r *projectReconciler) setup(manager ctrl.Manager) error {
+	return ctrl.NewControllerManagedBy(manager).
+		For(&v1alpha1.Project{}).
+		Owns(&corev1.Namespace{}).
+		Owns(&corev1.ResourceQuota{}).
+		Complete(r)
+}
+
+// state is what a reconciliation found, for the status.
+type state struct {
+	phase           v1alpha1.Phase
+	reason, message string
+}
+
+// Reconcile makes one project what it asks to be.
+func (r *projectReconciler) Reconcile(ctx context.Context, request ctrl.Request) (ctrl.Result, error) {
+	result, err := r.reconcile(ctx, request)
+	if apierrors.IsConflict(err) {
+		// Somebody, often this controller a moment ago, wrote it first. Nothing is wrong.
+		return ctrl.Result{RequeueAfter: conflictRetry}, nil
+	}
+	return result, err
+}
+
+func (r *projectReconciler) reconcile(ctx context.Context, request ctrl.Request) (ctrl.Result, error) {
+	var p v1alpha1.Project
+	if err := r.Get(ctx, request.NamespacedName, &p); err != nil {
+		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+	if !p.DeletionTimestamp.IsZero() {
+		return r.delete(ctx, &p)
+	}
+	if controllerutil.AddFinalizer(&p, projectFinalizer) {
+		if err := r.Update(ctx, &p); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+	found, err := r.provide(ctx, &p)
+	if apierrors.IsConflict(err) {
+		return ctrl.Result{}, err
+	}
+	if err != nil {
+		found = state{v1alpha1.PhaseFailed, "Error", err.Error()}
+	}
+	if statusErr := r.report(ctx, &p, found); err == nil {
+		err = statusErr
+	}
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if found.phase != v1alpha1.PhaseReady {
+		return ctrl.Result{RequeueAfter: recheck}, nil
+	}
+	return ctrl.Result{}, nil
+}
+
+// provide makes the namespace and its quotas what the project asks for.
+func (r *projectReconciler) provide(ctx context.Context, p *v1alpha1.Project) (state, error) {
+	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: project.Namespace(p.Name)}}
+	err := r.live.Get(ctx, client.ObjectKeyFromObject(namespace), namespace)
+	switch {
+	case client.IgnoreNotFound(err) != nil:
+		return state{}, err
+	case err == nil && !namespace.DeletionTimestamp.IsZero():
+		return state{v1alpha1.PhasePending, "NamespaceTerminating",
+			fmt.Sprintf("Waiting for an earlier namespace %q to be gone.", namespace.Name)}, nil
+	case err == nil && !project.Owns(p, namespace):
+		return state{v1alpha1.PhaseFailed, "NamespaceTaken",
+			fmt.Sprintf("The namespace %q already exists and is not this project's. Isotope leaves it alone; use another project name.", namespace.Name)}, nil
+	}
+	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, namespace, func() error { return r.own(p, namespace) }); err != nil {
+		return state{}, err
+	}
+	p.Status.Namespace = namespace.Name
+
+	p.Status.Quota = effective(p.Spec.Quota, r.defaults)
+	counted := true
+	for name, spec := range quotas(p.Status.Quota) {
+		quota := &corev1.ResourceQuota{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace.Name}}
+		if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, quota, func() error {
+			// Only what differs in meaning: "1000m" and "1" are the same limit.
+			if !equality.Semantic.DeepEqual(quota.Spec, spec) {
+				quota.Spec = spec
+			}
+			return r.own(p, quota)
+		}); err != nil {
+			return state{}, err
+		}
+		counted = counted && counts(quota)
+	}
+	if !counted {
+		return state{v1alpha1.PhasePending, "QuotaNotCounted", "Waiting for Kubernetes to count what the project uses."}, nil
+	}
+	if p.Spec.ObjectStore == "" {
+		return state{v1alpha1.PhaseReady, "NoObjectStore", "Ready, but no database can be created until the project has an object store for backups."}, nil
+	}
+	return state{v1alpha1.PhaseReady, "Ready", "The project's namespace and quota are in place."}, nil
+}
+
+// counts says whether Kubernetes enforces the quota as it is written now. Before that it
+// refuses everything the quota is about, with a message nobody understands.
+func counts(quota *corev1.ResourceQuota) bool {
+	for name, limit := range quota.Spec.Hard {
+		enforced, ok := quota.Status.Hard[name]
+		_, used := quota.Status.Used[name]
+		if !ok || !used || enforced.Cmp(limit) != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func (r *projectReconciler) own(p *v1alpha1.Project, object client.Object) error {
+	labels := object.GetLabels()
+	if labels == nil {
+		labels = map[string]string{}
+	}
+	labels["app.kubernetes.io/managed-by"] = "isotope"
+	labels[LabelProject] = p.Name
+	object.SetLabels(labels)
+	return controllerutil.SetControllerReference(p, object, r.Scheme())
+}
+
+// effective fills in the installation's defaults.
+func effective(quota, defaults v1alpha1.Quota) v1alpha1.Quota {
+	if quota.CPU == nil {
+		quota.CPU = defaults.CPU
+	}
+	if quota.Memory == nil {
+		quota.Memory = defaults.Memory
+	}
+	if quota.Storage == nil {
+		quota.Storage = defaults.Storage
+	}
+	if quota.Databases == nil {
+		quota.Databases = defaults.Databases
+	}
+	return quota
+}
+
+// quotas mirrors a project's quota in Kubernetes' terms, by object name.
+func quotas(quota v1alpha1.Quota) map[string]corev1.ResourceQuotaSpec {
+	return map[string]corev1.ResourceQuotaSpec{
+		resourceQuota: {Hard: corev1.ResourceList{
+			corev1.ResourceRequestsStorage:                                        *quota.Storage,
+			"count/databases." + corev1.ResourceName(v1alpha1.GroupVersion.Group): *resource.NewQuantity(int64(*quota.Databases), resource.DecimalSI),
+		}},
+		computeQuota: {
+			Hard: corev1.ResourceList{corev1.ResourceRequestsCPU: *quota.CPU, corev1.ResourceRequestsMemory: *quota.Memory},
+			ScopeSelector: &corev1.ScopeSelector{MatchExpressions: []corev1.ScopedResourceSelectorRequirement{{
+				ScopeName: corev1.ResourceQuotaScopePriorityClass, Operator: corev1.ScopeSelectorOpIn, Values: []string{DatabasePriorityClass},
+			}}},
+		},
+	}
+}
+
+// delete removes the namespace once nothing in it is worth keeping. The admission check has
+// refused the delete before this unless a database was created at the same moment, or the check
+// was not running.
+func (r *projectReconciler) delete(ctx context.Context, p *v1alpha1.Project) (ctrl.Result, error) {
+	if !controllerutil.ContainsFinalizer(p, projectFinalizer) {
+		return ctrl.Result{}, nil
+	}
+	remaining, err := project.Remaining(ctx, r.live, p)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if remaining != "" {
+		return ctrl.Result{RequeueAfter: recheck}, r.report(ctx, p, state{v1alpha1.PhaseDeleting, "NotEmpty",
+			"The project still has " + remaining + ". It goes when they are deleted."})
+	}
+	var namespace corev1.Namespace
+	err = r.live.Get(ctx, client.ObjectKey{Name: project.Namespace(p.Name)}, &namespace)
+	if client.IgnoreNotFound(err) != nil {
+		return ctrl.Result{}, err
+	}
+	if apierrors.IsNotFound(err) || !project.Owns(p, &namespace) {
+		controllerutil.RemoveFinalizer(p, projectFinalizer)
+		return ctrl.Result{}, client.IgnoreNotFound(r.Update(ctx, p))
+	}
+	if namespace.DeletionTimestamp.IsZero() {
+		if err := r.Delete(ctx, &namespace, client.Preconditions{UID: &namespace.UID}); client.IgnoreNotFound(err) != nil {
+			return ctrl.Result{}, err
+		}
+	}
+	return ctrl.Result{RequeueAfter: recheck}, r.report(ctx, p, state{v1alpha1.PhaseDeleting, "Deleting", "The project's namespace is being removed."})
+}
+
+func (r *projectReconciler) report(ctx context.Context, p *v1alpha1.Project, found state) error {
+	p.Status.Phase = found.phase
+	p.Status.ObservedGeneration = p.Generation
+	ready := metav1.ConditionFalse
+	if found.phase == v1alpha1.PhaseReady {
+		ready = metav1.ConditionTrue
+	}
+	meta.SetStatusCondition(&p.Status.Conditions, metav1.Condition{Type: v1alpha1.ConditionReady, Status: ready,
+		Reason: found.reason, Message: found.message, ObservedGeneration: p.Generation})
+	var now v1alpha1.Project
+	if err := r.Get(ctx, client.ObjectKeyFromObject(p), &now); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	if equality.Semantic.DeepEqual(now.Status, p.Status) {
+		return nil
+	}
+	return r.Status().Update(ctx, p)
+}
