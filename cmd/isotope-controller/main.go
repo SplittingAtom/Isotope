@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"time"
 
 	"k8s.io/apimachinery/pkg/api/resource"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -27,6 +28,7 @@ func main() {
 	options := controller.Options{Engines: engine.NewSet(postgres.New())}
 	var certificates string
 	var port int
+	var credentialHours *int32
 	os.Exit(process.Main("isotope-controller", process.Binary{
 		Flags: func(flags *flag.FlagSet) {
 			flags.StringVar(&options.Namespace, "namespace", cmp.Or(os.Getenv("POD_NAMESPACE"), "isotope-system"), "namespace Isotope runs in")
@@ -35,6 +37,9 @@ func main() {
 			flags.IntVar(&port, "admission-port", 9443, "port of the admission check")
 			options.MaxRetentionDays = 35
 			number(flags, "max-retention-days", 1, &options.MaxRetentionDays, "most days a database's backups can be kept")
+			hours := int32(controller.DefaultMaxCredentialLife / time.Hour)
+			number(flags, "max-credential-hours", 1, &hours, "most hours a person's credential can last")
+			credentialHours = &hours
 			options.AuditDays, options.OperationsDays = 730, 365
 			number(flags, "keep-audit-days", 1, &options.AuditDays, "days that audit entries are kept")
 			number(flags, "keep-operations-days", 1, &options.OperationsDays, "days that finished operations are kept")
@@ -64,6 +69,7 @@ func main() {
 		},
 		Setup: func(ctx context.Context, log *slog.Logger, _ *http.ServeMux) (process.Work, error) {
 			options.Log = log
+			options.MaxCredentialLife = time.Duration(*credentialHours) * time.Hour
 			cluster, err := ctrl.GetConfig()
 			if err != nil {
 				return process.Work{}, fmt.Errorf("no access to a Kubernetes cluster: %w", err)

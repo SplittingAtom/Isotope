@@ -78,7 +78,7 @@ func start(t *testing.T) client.Client {
 	}
 	q := func(s string) *resource.Quantity { v := resource.MustParse(s); return &v }
 	databases := int32(50)
-	manager, err := controller.New(config, controller.Options{Namespace: "isotope-system", Engines: engine.NewSet(postgres.New()),
+	manager, err := controller.New(config, controller.Options{Namespace: "isotope-system", Engines: engine.NewSet(postgres.New(postgres.WithDialer(forward))),
 		DefaultQuota: v1alpha1.Quota{CPU: q("50"), Memory: q("100Gi"), Storage: q("500Gi"), Databases: &databases},
 		Log:          slog.New(slog.NewTextHandler(io.Writer(&logged), &slog.HandlerOptions{Level: slog.LevelDebug}))})
 	if err != nil {
@@ -254,6 +254,7 @@ func TestIsotope(t *testing.T) {
 	t.Run("parts", func(t *testing.T) {
 		t.Run("databases", func(t *testing.T) { t.Parallel(); databases(t, c) })
 		t.Run("endpoints", func(t *testing.T) { t.Parallel(); endpoints(t, c) })
+		t.Run("credentials", func(t *testing.T) { t.Parallel(); credentials(t, c) })
 		t.Run("backups", func(t *testing.T) { t.Parallel(); backups(t, c) })
 		t.Run("parameters", func(t *testing.T) { t.Parallel(); parameters(t, c) })
 		t.Run("extensions", func(t *testing.T) { t.Parallel(); extensions(t, c) })

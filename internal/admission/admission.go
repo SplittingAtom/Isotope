@@ -4,6 +4,7 @@
 package admission
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -34,26 +35,29 @@ type Check struct {
 	DefaultQuota v1alpha1.Quota
 	// MaxRetentionDays is the most a database's backups are kept (R-BKP-2).
 	MaxRetentionDays int32
+	// MaxCredentialLife is the longest a person's credential lasts (R-CONN-4).
+	MaxCredentialLife time.Duration
 }
 
 // +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=objectstores;parameterpolicies;projects;databases;backups,verbs=get;list
 // +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-project,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=projects,verbs=create;update;delete,versions=v1alpha1,name=project.isotope.splittingatom.io,admissionReviewVersions=v1
 // +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-database,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=databases,verbs=create;update,versions=v1alpha1,name=database.isotope.splittingatom.io,admissionReviewVersions=v1
-// +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-credential,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=credentials,verbs=create,versions=v1alpha1,name=credential.isotope.splittingatom.io,admissionReviewVersions=v1
+// +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-credential,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=credentials,verbs=create;update,versions=v1alpha1,name=credential.isotope.splittingatom.io,admissionReviewVersions=v1
 // +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-backup,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=backups,verbs=create,versions=v1alpha1,name=backup.isotope.splittingatom.io,admissionReviewVersions=v1
 // +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-restore,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=restores,verbs=create,versions=v1alpha1,name=restore.isotope.splittingatom.io,admissionReviewVersions=v1
 // +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-computepreset,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=computepresets,verbs=create;update;delete,versions=v1alpha1,name=computepreset.isotope.splittingatom.io,admissionReviewVersions=v1
 // +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-objectstore,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=objectstores,verbs=update;delete,versions=v1alpha1,name=objectstore.isotope.splittingatom.io,admissionReviewVersions=v1
 // +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-parameterpolicy,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=parameterpolicies,verbs=create;update,versions=v1alpha1,name=parameterpolicy.isotope.splittingatom.io,admissionReviewVersions=v1
 
+// maxCredentialName leaves room for a prefix in the 63 characters of a role's name.
+const maxCredentialName = 58
+
 // Register serves the checks from the manager's webhook server.
 func (c *Check) Register(manager ctrl.Manager) error {
 	return errors.Join(
 		serve(manager, &v1alpha1.Project{}, validator[*v1alpha1.Project]{write: c.project, remove: c.deleteProject}),
 		serve(manager, &v1alpha1.Database{}, validator[*v1alpha1.Database]{write: c.database}),
-		serve(manager, &v1alpha1.Credential{}, validator[*v1alpha1.Credential]{write: func(ctx context.Context, _, o *v1alpha1.Credential) error {
-			return c.databaseExists(ctx, o, o.Spec.Database)
-		}}),
+		serve(manager, &v1alpha1.Credential{}, validator[*v1alpha1.Credential]{write: c.credential}),
 		serve(manager, &v1alpha1.Backup{}, validator[*v1alpha1.Backup]{write: func(ctx context.Context, _, o *v1alpha1.Backup) error {
 			return c.databaseExists(ctx, o, o.Spec.Database)
 		}}),
@@ -243,6 +247,52 @@ func (c *Check) databaseExists(ctx context.Context, object client.Object, name s
 		return invalid.At("spec.database", "project %q has no database %q", p.Name, name)
 	}
 	return err
+}
+
+// credential checks that its consumer can be given one (R-CONN-4).
+func (c *Check) credential(ctx context.Context, before, o *v1alpha1.Credential) error {
+	if before != nil {
+		if o.Spec.Person != nil && o.Spec.Rotation != before.Spec.Rotation {
+			return invalid.At("spec.rotation", "the credential %q is a person's, who is shown the password once; issue another instead", o.Name)
+		}
+		return nil // The rest cannot change.
+	}
+	if len(o.Name) > maxCredentialName {
+		return invalid.At("metadata.name", "the name of a credential has at most %d characters, because it is part of a name in the database", maxCredentialName)
+	}
+	if err := c.databaseExists(ctx, o, o.Spec.Database); err != nil {
+		return err
+	}
+	if person := o.Spec.Person; person != nil {
+		// A minute for clocks that differ.
+		if left := time.Until(person.ExpiresAt.Time); left <= 0 || left > c.MaxCredentialLife+time.Minute {
+			return invalid.At("spec.person.expiresAt", "a person's credential ends within %d hours from now; %s is not in that time", int(c.MaxCredentialLife.Hours()), person.ExpiresAt.UTC().Format(time.RFC3339))
+		}
+		return nil
+	}
+	target := o.Spec.Application
+	var namespace corev1.Namespace
+	if err := c.Reader.Get(ctx, client.ObjectKey{Name: target.Namespace}, &namespace); client.IgnoreNotFound(err) != nil {
+		return err
+	}
+	if !project.Accepts(&namespace) {
+		var all corev1.NamespaceList
+		if err := c.Reader.List(ctx, &all, client.MatchingLabels{project.LabelAccepts: "true"}); err != nil {
+			return err
+		}
+		var names []string
+		for i := range all.Items {
+			if project.Accepts(&all.Items[i]) {
+				names = append(names, all.Items[i].Name)
+			}
+		}
+		return invalid.At("spec.application.namespace", "the namespace %q does not accept credentials; those that do are: %s. A platform administrator can admit another", target.Namespace, cmp.Or(strings.Join(names, ", "), "none"))
+	}
+	err := c.Reader.Get(ctx, client.ObjectKey{Namespace: target.Namespace, Name: target.SecretName}, &corev1.Secret{})
+	if err == nil {
+		return invalid.At("spec.application.secretName", "the namespace %q already has a Secret %q; give another name", target.Namespace, target.SecretName)
+	}
+	return client.IgnoreNotFound(err)
 }
 
 // restore checks the target only. The source may be a database that was deleted. What the new

@@ -7,10 +7,12 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	corev1 "k8s.io/api/core/v1"
 	kruntime "k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/config"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
@@ -21,6 +23,10 @@ import (
 	"github.com/splittingatom/isotope/internal/objectstore"
 )
 
+// DefaultMaxCredentialLife is the longest a person's credential lasts unless the installation
+// says otherwise.
+const DefaultMaxCredentialLife = 7 * 24 * time.Hour
+
 // Options are the settings of an installation.
 type Options struct {
 	// Namespace the control plane runs in. Its replicas agree there on which one acts.
@@ -29,6 +35,8 @@ type Options struct {
 	DefaultQuota v1alpha1.Quota
 	// MaxRetentionDays is the most a database's backups are kept.
 	MaxRetentionDays int32
+	// MaxCredentialLife is the longest a person's credential lasts.
+	MaxCredentialLife time.Duration
 	// DefaultProject is created in a new installation, or none when empty.
 	DefaultProject string
 	// Engines that run databases.
@@ -69,8 +77,10 @@ func New(cluster *rest.Config, options Options) (ctrl.Manager, error) {
 	ctrl.SetLogger(logger) // For the parts of the library that have no manager to ask.
 	unique := true         // A name is unique in a process, and a test starts several managers in one.
 	manager, err := ctrl.NewManager(cluster, ctrl.Options{
-		Scheme:     scheme,
-		Logger:     logger,
+		Scheme: scheme,
+		Logger: logger,
+		// Secrets are read one at a time, and never held in memory by the thousand.
+		Client:     client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}}}},
 		Controller: config.Controller{SkipNameValidation: &unique},
 		// Health is served by the process package, and metrics come with ISO-32.
 		Metrics:       metricsserver.Options{BindAddress: "0"},
@@ -108,6 +118,9 @@ func New(cluster *rest.Config, options Options) (ctrl.Manager, error) {
 	if err := (&backupReconciler{Client: manager.GetClient(), stores: stores, engines: options.Engines, operations: operations}).setup(manager); err != nil {
 		return nil, err
 	}
+	if err := (&credentialReconciler{Client: manager.GetClient(), engines: options.Engines}).setup(manager); err != nil {
+		return nil, err
+	}
 	if err := (&projectReconciler{Client: manager.GetClient(), live: manager.GetAPIReader(), namespace: options.Namespace, defaults: options.DefaultQuota}).setup(manager); err != nil {
 		return nil, err
 	}
@@ -119,7 +132,7 @@ func New(cluster *rest.Config, options Options) (ctrl.Manager, error) {
 	}
 	if options.Webhook != nil {
 		if err := (&admission.Check{Reader: manager.GetAPIReader(), Engines: options.Engines, DefaultQuota: options.DefaultQuota,
-			MaxRetentionDays: options.MaxRetentionDays}).Register(manager); err != nil {
+			MaxRetentionDays: options.MaxRetentionDays, MaxCredentialLife: cmp.Or(options.MaxCredentialLife, DefaultMaxCredentialLife)}).Register(manager); err != nil {
 			return nil, err
 		}
 	}

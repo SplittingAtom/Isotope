@@ -56,6 +56,7 @@ var settings = func() map[string]setting {
 const (
 	fromPreset  = "it follows from the compute preset, so choose another preset instead"
 	forPlatform = "replication, backups, TLS and failover depend on it"
+	forSecrecy  = "with it on, passwords would be kept in the statistics"
 )
 
 // locked are the parameters nobody may change, whatever the policy says (R-CONF-4).
@@ -78,6 +79,7 @@ var locked = func() map[string]string {
 	for name := range strings.FieldsSeq(`shared_buffers effective_cache_size work_mem maintenance_work_mem max_connections`) {
 		all[name] = fromPreset
 	}
+	all["pg_stat_statements.track_utility"] = forSecrecy
 	return all
 }()
 

@@ -7,6 +7,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -29,7 +30,9 @@ import (
 	"github.com/splittingatom/isotope/internal/version"
 )
 
-// +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=projects;databases;backups;objectstores;computepresets;postgrescatalogs;parameterpolicies,verbs=get;list;create;update;patch;delete
+// +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=projects;databases;backups;objectstores;computepresets;postgrescatalogs;parameterpolicies;credentials,verbs=get;list;create;update;patch;delete
+// To admit a namespace is to set a label on it.
+// +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;patch
 // +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=objectstores/finalizers,verbs=update
 // +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=operations,verbs=get;list
 // +kubebuilder:rbac:groups="",resources=secrets,namespace=isotope-system,verbs=get;create;update
@@ -47,6 +50,9 @@ const (
 	AnnotationCreatedByName = "isotope.splittingatom.io/created-by-name"
 )
 
+// DefaultCredentialLife is how long a person's credential lasts (R-CONN-4).
+const DefaultCredentialLife = 8 * time.Hour
+
 // Options are what the server needs. All are required, but OpenStore.
 type Options struct {
 	// Client reads and writes without a cache, so that what was just changed is seen.
@@ -60,6 +66,9 @@ type Options struct {
 	// History has the audit entries and finished operations.
 	History   *history.Store
 	OpenStore objectstore.Opener
+	// CredentialLife is how long a person's credential lasts when they do not say; left out, 8
+	// hours.
+	CredentialLife time.Duration
 	// LogAudit writes each audit entry to the log too.
 	LogAudit bool
 	Log      *slog.Logger
@@ -83,6 +92,7 @@ func Scheme() (*runtime.Scheme, error) {
 
 // Register serves the API on mux.
 func Register(mux *http.ServeMux, options Options) {
+	options.CredentialLife = cmp.Or(options.CredentialLife, DefaultCredentialLife)
 	if options.OpenStore == nil {
 		options.OpenStore = objectstore.Open
 	}
@@ -121,6 +131,7 @@ func describe(mux *http.ServeMux, options Options) huma.API {
 	s.people(api)
 	s.projects(api)
 	s.databases(api)
+	s.credentials(api)
 	s.backups(api)
 	s.operations(api)
 	s.platform(api)

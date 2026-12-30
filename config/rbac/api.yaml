@@ -5,10 +5,19 @@ metadata:
   name: isotope-api
 rules:
 - apiGroups:
+  - ""
+  resources:
+  - namespaces
+  verbs:
+  - get
+  - list
+  - patch
+- apiGroups:
   - isotope.splittingatom.io
   resources:
   - backups
   - computepresets
+  - credentials
   - databases
   - objectstores
   - parameterpolicies

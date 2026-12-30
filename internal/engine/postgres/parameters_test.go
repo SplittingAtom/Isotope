@@ -89,6 +89,7 @@ func TestWhatADatabaseMayBeSetTo(t *testing.T) {
 		{"plan_cache_mode", "best", "one of: auto; force_generic_plan; force_custom_plan"},
 		{"max_wal_size", "10GB", "less than the storage of 10Gi"},
 		{"min_wal_size", "2GB", "min_wal_size is 2GB, which has to be less than max_wal_size, 1GB"},
+		{"pg_stat_statements.track_utility", "on", "is locked: with it on, passwords"},
 		{"shared_buffers", "1GB", "is locked: it follows from the compute preset"},
 		{"archive_command", "/bin/true", "is locked: replication, backups"},
 		{"bgwriter_delay", "1s", "cannot be set; those that can are: autovacuum_analyze_scale_factor, "},

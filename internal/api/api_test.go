@@ -53,6 +53,7 @@ type world struct {
 	kube     client.Client
 	log      *safeBuffer
 	records  *history.Store
+	server   *pgtest.Operator
 }
 
 type safeBuffer struct {
@@ -75,12 +76,12 @@ func newWorld(t *testing.T) *world {
 		t.Fatal(err)
 	}
 	t.Cleanup(records.Close)
-	w := &world{catalyst: catalysttest.New(t), kube: cluster.Client, log: &safeBuffer{}, records: records}
+	w := &world{catalyst: catalysttest.New(t), kube: cluster.Client, log: &safeBuffer{}, records: records, server: pgtest.StartOperator(t)}
 	log, stores := slog.New(slog.NewTextHandler(w.log, nil)), &storetest.Memory{}
 	q := func(s string) *resource.Quantity { v := resource.MustParse(s); return &v }
 	ten := int32(10)
 	hook := webhook.NewServer(webhook.Options{Host: cluster.Webhooks.LocalServingHost, Port: cluster.Webhooks.LocalServingPort, CertDir: cluster.Webhooks.LocalServingCertDir})
-	manager, err := controller.New(cluster.AsController(t), controller.Options{Namespace: "isotope-system", DefaultProject: "default", Webhook: hook, Engines: engine.NewSet(postgres.New()),
+	manager, err := controller.New(cluster.AsController(t), controller.Options{Namespace: "isotope-system", DefaultProject: "default", Webhook: hook, Engines: engine.NewSet(postgres.New(postgres.WithConnection(w.server.Open))),
 		MaxRetentionDays: 35, OpenStore: stores.Open, History: records, AuditDays: 730, OperationsDays: 365, LogOperations: true, Settle: time.Millisecond, DefaultQuota: v1alpha1.Quota{CPU: q("4"), Memory: q("8Gi"), Storage: q("100Gi"), Databases: &ten}, Log: log})
 	if err != nil {
 		t.Fatal(err)
@@ -336,6 +337,13 @@ func TestAPI(t *testing.T) {
 			{"PATCH", "/projects/shop", `{"maintenanceWindow":{"day":"monday","startUTC":"03:00"}}`, []int{200, 200, 403, 403, 403, 404}},
 			{"PATCH", "/projects/shop", `{"quota":{"cpu":"5"}}`, []int{200, 403, 403, 403, 403, 404}},
 			{"PATCH", "/projects/shop", `{"objectStore":"main"}`, []int{200, 403, 403, 403, 403, 404}},
+			{"GET", "/projects/shop/databases/mine/credentials", "", []int{200, 200, 200, 200, 200, 404}},
+			{"POST", "/projects/shop/databases/mine/credentials", `{"name":"by-%s","access":"owner","application":{"namespace":"closed"}}`, []int{422, 422, 422, 403, 403, 404}},
+			{"POST", "/projects/shop/databases/mine/personal-credentials", `{"access":"owner"}`, []int{0, 0, 0, 403, 403, 404}},
+			{"GET", "/namespaces", "", []int{200, 200, 200, 200, 200, 200}},
+			{"GET", "/namespaces?all=true", "", []int{200, 403, 403, 403, 403, 403}},
+			{"PUT", "/namespaces/default", "", []int{200, 403, 403, 403, 403, 403}},
+			{"DELETE", "/namespaces/default", "", []int{204, 403, 403, 403, 403, 403}},
 			{"DELETE", "/projects/shop", "", []int{422, 403, 403, 403, 403, 404}},
 			{"POST", "/projects", `{"name":"by-%s"}`, []int{201, 403, 403, 403, 403, 403}},
 			{"GET", "/presets", "", []int{200, 200, 200, 200, 200, 200}},
@@ -584,6 +592,8 @@ func TestAPI(t *testing.T) {
 		}
 	})
 
+	secrets := w.credentials(t)
+
 	t.Run("no secret is in an operation, an audit entry, the log or an event", func(t *testing.T) {
 		var everything strings.Builder
 		everything.WriteString(w.log.String())
@@ -610,7 +620,7 @@ func TestAPI(t *testing.T) {
 			t.Fatalf("there is too little to look at: %d entries, %d operations", len(entries), len(operations))
 		}
 		// The secrets of these tests: a wrong key, access tokens, and people's own keys.
-		for _, secret := range []string{"wr0ng", "iso_at_", "key-owner", "key-admin", "key-member"} {
+		for _, secret := range append(secrets, "wr0ng", "iso_at_", "key-owner", "key-admin", "key-member") {
 			if at := strings.Index(everything.String(), secret); at >= 0 {
 				t.Errorf("%q is in: …%s…", secret, everything.String()[max(0, at-200):at])
 			}

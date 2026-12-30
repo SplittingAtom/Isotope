@@ -1,5 +1,22 @@
 components:
   schemas:
+    Application:
+      additionalProperties: false
+      properties:
+        namespace:
+          description: One of the namespaces that accept credentials.
+          maxLength: 63
+          minLength: 1
+          type: string
+        secretName:
+          description: Left out, it is the credential's name.
+          maxLength: 253
+          pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+          patternDescription: lowercase letters, digits, dashes and dots
+          type: string
+      required:
+        - namespace
+      type: object
     AuditEntry:
       additionalProperties: false
       properties:
@@ -167,6 +184,49 @@ components:
         - major
         - version
         - image
+      type: object
+    Credential:
+      additionalProperties: false
+      properties:
+        access:
+          enum:
+            - read-only
+            - read-write
+            - owner
+          type: string
+        application:
+          $ref: "#/components/schemas/Application"
+          description: The Secret an application reads it from.
+        createdAt:
+          format: date-time
+          type: string
+        createdBy:
+          $ref: "#/components/schemas/Owner"
+        database:
+          type: string
+        expiresAt:
+          description: When a person's credential ends.
+          format: date-time
+          type: string
+        name:
+          type: string
+        person:
+          $ref: "#/components/schemas/Owner"
+          description: Whom it was shown to.
+        project:
+          type: string
+        role:
+          description: What it is called in the database, and so in its logs.
+          type: string
+        status:
+          $ref: "#/components/schemas/Status"
+      required:
+        - project
+        - database
+        - name
+        - access
+        - createdAt
+        - status
       type: object
     Database:
       additionalProperties: false
@@ -449,12 +509,32 @@ components:
       required:
         - items
       type: object
+    ListCredential:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/Credential"
+          type: array
+      required:
+        - items
+      type: object
     ListDatabase:
       additionalProperties: false
       properties:
         items:
           items:
             $ref: "#/components/schemas/Database"
+          type: array
+      required:
+        - items
+      type: object
+    ListNamespace:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/Namespace"
           type: array
       required:
         - items
@@ -534,6 +614,18 @@ components:
         - administrator
         - readOnly
       type: object
+    Namespace:
+      additionalProperties: false
+      properties:
+        accepts:
+          description: Whether credentials can be written into it.
+          type: boolean
+        name:
+          type: string
+      required:
+        - name
+        - accepts
+      type: object
     NewBackup:
       additionalProperties: false
       properties:
@@ -551,6 +643,30 @@ components:
       required:
         - name
         - database
+      type: object
+    NewCredential:
+      additionalProperties: false
+      properties:
+        access:
+          enum:
+            - read-only
+            - read-write
+            - owner
+          type: string
+        application:
+          $ref: "#/components/schemas/Application"
+        name:
+          examples:
+            - orders-app
+          maxLength: 58
+          minLength: 1
+          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+          patternDescription: lowercase letters, digits and dashes
+          type: string
+      required:
+        - name
+        - access
+        - application
       type: object
     NewDatabase:
       additionalProperties: false
@@ -641,6 +757,23 @@ components:
         - name
         - bucket
         - keys
+      type: object
+    NewPersonalCredential:
+      additionalProperties: false
+      properties:
+        access:
+          enum:
+            - read-only
+            - read-write
+            - owner
+          type: string
+        hours:
+          description: How long it lasts. Left out, it is what the administrator set, usually 8.
+          format: int64
+          minimum: 1
+          type: integer
+      required:
+        - access
       type: object
     NewProject:
       additionalProperties: false
@@ -872,6 +1005,70 @@ components:
       required:
         - name
         - type
+      type: object
+    PersonalCredential:
+      additionalProperties: false
+      properties:
+        access:
+          enum:
+            - read-only
+            - read-write
+            - owner
+          type: string
+        application:
+          $ref: "#/components/schemas/Application"
+          description: The Secret an application reads it from.
+        createdAt:
+          format: date-time
+          type: string
+        createdBy:
+          $ref: "#/components/schemas/Owner"
+        database:
+          type: string
+        expiresAt:
+          description: When a person's credential ends.
+          format: date-time
+          type: string
+        external:
+          description: Whether the address can be reached from outside the cluster.
+          type: boolean
+        host:
+          type: string
+        name:
+          type: string
+        password:
+          description: Shown this once. Nobody can look it up later.
+          type: string
+        person:
+          $ref: "#/components/schemas/Owner"
+          description: Whom it was shown to.
+        port:
+          type: string
+        project:
+          type: string
+        role:
+          description: What it is called in the database, and so in its logs.
+          type: string
+        status:
+          $ref: "#/components/schemas/Status"
+        uri:
+          description: All of it in one line, for a desktop tool.
+          type: string
+        user:
+          type: string
+      required:
+        - host
+        - port
+        - user
+        - password
+        - uri
+        - external
+        - project
+        - database
+        - name
+        - access
+        - createdAt
+        - status
       type: object
     Postgres:
       additionalProperties: false
@@ -1522,6 +1719,186 @@ paths:
       summary: Who you are and what you may do
       tags:
         - people
+  /api/v1/namespaces:
+    get:
+      operationId: list-namespaces
+      parameters:
+        - description: Those that could be admitted too, as a platform administrator.
+          explode: false
+          in: query
+          name: all
+          schema:
+            description: Those that could be admitted too, as a platform administrator.
+            type: boolean
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListNamespace"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: The namespaces that credentials can be written into
+      tags:
+        - credentials
+  /api/v1/namespaces/{name}:
+    delete:
+      operationId: dismiss-namespace
+      parameters:
+        - in: path
+          name: name
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: Let no more credentials be written into a namespace, as a platform administrator
+      tags:
+        - credentials
+    put:
+      operationId: admit-namespace
+      parameters:
+        - in: path
+          name: name
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Namespace"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: Let credentials be written into a namespace, as a platform administrator
+      tags:
+        - credentials
   /api/v1/object-stores:
     get:
       operationId: list-object-stores
@@ -3060,6 +3437,453 @@ paths:
       summary: Change, stop or start a database
       tags:
         - databases
+  /api/v1/projects/{project}/databases/{database}/credentials:
+    get:
+      operationId: list-credentials
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+        - description: Name of the database.
+          in: path
+          name: database
+          required: true
+          schema:
+            description: Name of the database.
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListCredential"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: Who and what has access to a database
+      tags:
+        - credentials
+    post:
+      operationId: issue-credential
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+        - description: Name of the database.
+          in: path
+          name: database
+          required: true
+          schema:
+            description: Name of the database.
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewCredential"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Credential"
+          description: Created
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: Give an application access. The password goes into a Secret in its namespace, and into no answer
+      tags:
+        - credentials
+  /api/v1/projects/{project}/databases/{database}/credentials/{credential}:
+    delete:
+      operationId: revoke-credential
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+        - description: Name of the database.
+          in: path
+          name: database
+          required: true
+          schema:
+            description: Name of the database.
+            type: string
+        - description: Name of the credential.
+          in: path
+          name: credential
+          required: true
+          schema:
+            description: Name of the credential.
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: "End a credential: its sessions, its role and its Secret. What it made in the database stays"
+      tags:
+        - credentials
+    get:
+      operationId: get-credential
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+        - description: Name of the database.
+          in: path
+          name: database
+          required: true
+          schema:
+            description: Name of the database.
+            type: string
+        - description: Name of the credential.
+          in: path
+          name: credential
+          required: true
+          schema:
+            description: Name of the credential.
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Credential"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: One credential, without its password
+      tags:
+        - credentials
+  /api/v1/projects/{project}/databases/{database}/credentials/{credential}/rotate:
+    post:
+      operationId: rotate-credential
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+        - description: Name of the database.
+          in: path
+          name: database
+          required: true
+          schema:
+            description: Name of the database.
+            type: string
+        - description: Name of the credential.
+          in: path
+          name: credential
+          required: true
+          schema:
+            description: Name of the credential.
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Credential"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: Replace the password in the role and in the Secret. The application uses it from its next start
+      tags:
+        - credentials
+  /api/v1/projects/{project}/databases/{database}/personal-credentials:
+    post:
+      operationId: issue-personal-credential
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+        - description: Name of the database.
+          in: path
+          name: database
+          required: true
+          schema:
+            description: Name of the database.
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewPersonalCredential"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonalCredential"
+          description: Created
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: Get access yourself, for a limited time. The answer has the password, once. Not for agents
+      tags:
+        - credentials
   /api/v1/projects/{project}/databases/{database}/preview:
     post:
       operationId: preview-database-change

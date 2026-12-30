@@ -48,6 +48,7 @@ type CredentialSpec struct {
 	// +optional
 	Application *ApplicationTarget `json:"application,omitempty"`
 	// Person is shown the credential once.
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="the person and the time limit of a credential cannot change; issue another"
 	// +optional
 	Person *PersonTarget `json:"person,omitempty"`
 	// Rotation is raised by one to have the password replaced.
@@ -68,13 +69,18 @@ type ApplicationTarget struct {
 	SecretName string `json:"secretName"`
 }
 
-// PersonTarget is a person with a time limit.
+// PersonTarget is a person with a time limit. The API issues these, because only its answer can
+// give the password.
 type PersonTarget struct {
 	// UserID is the person's id in Catalyst.
 	// +kubebuilder:validation:MinLength=1
 	UserID string `json:"userID"`
 	// ExpiresAt is when the credential stops working.
 	ExpiresAt metav1.Time `json:"expiresAt"`
+	// Verifier is what the database keeps instead of the password, which cannot be found from it.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=512
+	Verifier string `json:"verifier"`
 }
 
 // CredentialStatus is the observed state of a Credential.
@@ -83,6 +89,9 @@ type CredentialStatus struct {
 	// Role in the database.
 	// +optional
 	Role string `json:"role,omitempty"`
+	// Applied is which password the role has: that of which Secret, and after which rotation.
+	// +optional
+	Applied string `json:"applied,omitempty"`
 	// ObservedRotation is the last rotation that was carried out.
 	// +optional
 	ObservedRotation int64 `json:"observedRotation,omitempty"`
