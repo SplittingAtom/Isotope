@@ -1,0 +1,26 @@
+# Postgres: its pooler, its own instances, the operator, and the application.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: notes, namespace: iso-p0}
+spec:
+  podSelector: {matchLabels: {cnpg.io/cluster: notes}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {cnpg.io/cluster: notes}}
+        - podSelector: {matchLabels: {cnpg.io/poolerName: notes-pooled}}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: cnpg-system}}
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: iso-p0-app}}
+      ports: [{port: 5432}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: notes-pooled, namespace: iso-p0}
+spec:
+  podSelector: {matchLabels: {cnpg.io/poolerName: notes-pooled}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: iso-p0-app}}
+      ports: [{port: 5432}]

@@ -1,0 +1,85 @@
+# A database built by hand with CloudNativePG
+
+What ISO-2 built before any Isotope code existed: the database version 1 will build, made with
+plain manifests. Every step here is something the controller has to do. Dated 2026-12-30.
+
+| Component | Version |
+|---|---|
+| Kubernetes, containerd (shared cluster) | k3s 1.35.12, containerd 2.2.10 |
+| Kubernetes (local) | kind, 1.35.8 |
+| CloudNativePG | 1.31.0 |
+| Barman Cloud plugin (local only) | 0.16.0, with cert-manager |
+| Postgres | `ghcr.io/cloudnative-pg/postgresql:18.4-minimal-trixie` |
+| Object store (local only) | RustFS 1.1.0 |
+
+## Run it
+
+    ./build.sh                  # needs the operator, the backup plugin and cert-manager
+    ./verify.sh                 # who can connect, who cannot, TLS, archiving, backup
+    ./restore.sh                # restore to a point in time
+    ./expiry.sh                 # backups past retention leave the store
+
+`WITHOUT_BACKUPS=1` leaves the object store and backups out of the first two. `./teardown.sh`
+removes everything.
+
+## The steps
+
+| # | Step | Where | Becomes |
+|---|---|---|---|
+| 1 | Create the project's namespace. The application's namespace carries the opt-in label. | `00-namespaces.yaml` | ISO-8, ISO-12 |
+| 2 | Put the object store's keys in a Secret; create the bucket. | `build.sh`, `10-rustfs.yaml` | ISO-18 |
+| 3 | Describe the store and the retention period to the backup plugin. | `20-object-store.yaml` | ISO-18 |
+| 4 | Admit only the application's namespace, the pooler, the database's own instances and the operator. | `60-network-policy.yaml` | ISO-13 |
+| 5 | Create the `Cluster`: image, size, memory settings, one logical database, owner role, TLS rule, archiving. | `30-cluster.yaml` | ISO-10, ISO-11 |
+| 6 | Schedule a daily base backup, and take the first at once. | `30-cluster.yaml` | ISO-18 |
+| 7 | Create the pooler, with TLS required. | `40-pooler.yaml` | ISO-11 |
+| 8 | Create a role for one consumer, with a generated password. | `50-role.yaml` | ISO-12 |
+| 9 | Combine the role's password, the pooled address and the CA certificate into one Secret in the application's namespace. | `build.sh` | ISO-12 |
+
+## What was awkward or surprising
+
+- **TLS is not required by default.** The operator ends `pg_hba` with a rule that also accepts
+  plain connections. `hostnossl all all all reject` closes it. The pooler needs its own setting,
+  `client_tls_sslmode: require`.
+- **The server certificate does not name the pooler.** It covers the `-rw`, `-ro` and `-r` services,
+  and the pooler presents the same certificate. `verify-full` works through the pooler only once
+  its names are in `certificates.serverAltDNSNames`.
+- **The operator writes the password Secret only in the database's namespace**, with the user and
+  the password alone. The address, CA certificate and URI, the copy into the application's
+  namespace, and keeping that copy current after a rotation are all Isotope's work.
+- **The network policy must admit the operator.** It reads each instance's status over the network.
+  The pooler is a separate set of pods and needs a policy of its own.
+- **The first backup waits for the database.** It is requested before the pod exists, reports
+  `Couldn't find target pod`, and is retried every 30 seconds. That is not a failure to show anyone.
+- **A role that inherits the owner owns what it creates.** Tables made by `notes_web` belong to
+  `notes_web`, so another consumer cannot alter them and the role cannot be dropped while they
+  exist. ISO-12 has to settle ownership before it can revoke one credential cleanly.
+- **Short resource names are ambiguous.** On a cluster that also runs Cluster API, `kubectl get
+  cluster` means the other kind. Use `clusters.postgresql.cnpg.io`.
+- **An unreachable object store holds up a shutdown.** Postgres archives its last log segment before
+  it stops. With the store gone, a deleted pod was still waiting after a minute, inside a grace
+  period of 30 (`stopDelay`). A stop, resize, upgrade or delete during a store outage will do the
+  same, so ISO-16, ISO-17 and ISO-21 have to check the store first or say what they wait for.
+- **Schedules have six fields**, seconds first.
+- **Resize in place is not the default**: `resourcesUpdateStrategy` is `recreate` unless set.
+- **Retention is counted in whole days**, so expiry cannot be tested by waiting.
+  `expiry.sh` makes backups look old by editing their `backup.info`.
+- **Expiry runs on a timer, not after a backup**: when the pod starts, and every 30 minutes after
+  that by default. A failed run is retried after 5 minutes.
+- **Expiry goes by the order of backup ids.** Once Barman finds the newest backup older than the
+  window, it removes every one with an earlier id.
+
+## For later tickets
+
+- **A named backup has no protection from expiry (ISO-18).** The plugin has one retention period
+  per `ObjectStore` and documents no way to keep a single backup, while R-BKP-5 says a named backup is kept
+  until deleted. Named backups need a store path of their own.
+- **The plugin's record of the recoverable window can fall behind (ISO-18).** When something else
+  changed the `ObjectStore` first, the update is skipped (plugin issue 758). Do not take that
+  status as the only source for the window shown to people.
+- **Reported upstream, not seen here.** Credentials inside an `endpointURL` are logged in clear text
+  (issue 1143), so ISO-18 must refuse such an address. The sidecar can slow the primary pod's
+  termination to minutes (issue 1039), which ISO-4 has to measure with backups on. Expiry ignores
+  archives left under an earlier server name (issue 1253), which matters after a major upgrade
+  (ISO-35).
+- **RustFS needed nothing special**: an endpoint address. No checksum settings.

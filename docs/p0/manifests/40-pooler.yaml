@@ -1,0 +1,13 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: Pooler
+metadata: {name: notes-pooled, namespace: iso-p0}
+spec:
+  cluster: {name: notes}
+  instances: 1
+  type: rw
+  pgbouncer:
+    poolMode: transaction
+    parameters:
+      client_tls_sslmode: require
+      max_client_conn: "500"
+      default_pool_size: "20"

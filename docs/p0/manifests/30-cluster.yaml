@@ -1,0 +1,39 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata: {name: notes, namespace: iso-p0}
+spec:
+  instances: 1
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.4-minimal-trixie
+  storage: {size: 2Gi}
+  resources:
+    requests: {cpu: 500m, memory: 1Gi}
+    limits: {cpu: 500m, memory: 1Gi}
+  resourcesUpdateStrategy: inPlace
+  primaryUpdateMethod: switchover
+  bootstrap:
+    initdb: {database: notes, owner: notes}
+  certificates:
+    # The server certificate covers only the -rw, -ro and -r services. The pooler
+    # presents the same one, so its name has to be added for verify-full to work.
+    serverAltDNSNames: [notes-pooled, notes-pooled.iso-p0, notes-pooled.iso-p0.svc]
+  postgresql:
+    parameters:
+      shared_buffers: 256MB
+      max_connections: "100"
+    pg_hba:
+      # The operator ends pg_hba with a rule that also accepts connections without TLS.
+      - hostnossl all all all reject
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters: {barmanObjectName: notes}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata: {name: notes-daily, namespace: iso-p0}
+spec:
+  schedule: "0 0 1 * * *"   # six fields, seconds first
+  immediate: true
+  cluster: {name: notes}
+  method: plugin
+  pluginConfiguration: {name: barman-cloud.cloudnative-pg.io}
