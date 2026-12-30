@@ -43,15 +43,19 @@ type Preset struct {
 
 // CatalogExtension is an extension on offer.
 type CatalogExtension struct {
-	Name           string `json:"name" minLength:"1" maxLength:"63"`
-	Image          string `json:"image,omitempty" doc:"Image that carries it. Left out, it is built into Postgres."`
-	PreloadLibrary string `json:"preloadLibrary,omitempty" doc:"Library the server loads at start, when it needs one."`
+	Name           string            `json:"name" minLength:"1" maxLength:"63"`
+	Image          string            `json:"image,omitempty" doc:"Image that carries it. Left out, it is built into Postgres."`
+	PreloadLibrary string            `json:"preloadLibrary,omitempty" doc:"Library the server loads at start, when it needs one."`
+	Requires       []string          `json:"requires,omitempty" doc:"Extensions that have to be enabled with it."`
+	Settings       map[string]string `json:"settings,omitempty" doc:"Settings of Postgres that it needs."`
+	LibraryPaths   []string          `json:"libraryPaths,omitempty" doc:"Folders in the image with system libraries that it needs."`
+	Environment    map[string]string `json:"environment,omitempty" doc:"Environment variables that it needs. ${image_root} stands for where the image is."`
 }
 
 // CatalogVersion is a major version at its published minor.
 type CatalogVersion struct {
 	Major      string             `json:"major" enum:"18,19"`
-	Version    string             `json:"version" example:"18.6"`
+	Version    string             `json:"version" example:"18.7"`
 	Image      string             `json:"image" minLength:"1"`
 	Extensions []CatalogExtension `json:"extensions,omitempty"`
 }

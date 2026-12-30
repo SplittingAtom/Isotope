@@ -92,6 +92,10 @@ when a target needs them. TypeScript stays on 6.0 until `typescript-eslint` supp
   test, widen a check or add a bypass to get to green.
 - Measure rather than assume, and record how. Report a partial run as partial.
 
+- The images in the default catalog are pinned by digest and change together: an extension built
+  for a newer minor version of Postgres can stop an older server from starting. After changing
+  one, run `make e2e ARGS='-run TestIsotope/parts/extensions'`, which loads them all.
+
 ## Workflow
 
 **Hadron** holds the tickets: project `isotope`, spec `ISO-S1`. There is no `jq` on the factory

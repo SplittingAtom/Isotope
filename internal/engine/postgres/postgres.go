@@ -4,6 +4,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"math"
@@ -94,6 +95,13 @@ func (postgres) Validate(ctx context.Context, reader client.Reader, before, afte
 			return invalid.At("spec.postgres.extensions", "%s", message)
 		}
 	}
+	for _, name := range extensions(after) {
+		for _, needed := range definition(published, name).Requires {
+			if !slices.Contains(extensions(after), needed) {
+				return invalid.At("spec.postgres.extensions", "the extension %q needs %q; enable or disable both", name, needed)
+			}
+		}
+	}
 	var policy v1alpha1.ParameterPolicy
 	if err := reader.Get(ctx, client.ObjectKey{Name: policyName}, &policy); client.IgnoreNotFound(err) != nil {
 		return err
@@ -156,7 +164,12 @@ func (postgres) Reconcile(ctx context.Context, c client.Client, db *v1alpha1.Dat
 		return engine.Observed{}, err
 	}
 
-	cluster, problem := describe(db, preset, &catalog, running)
+	logical := &cnpgv1.Database{}
+	if err := c.Get(ctx, client.ObjectKeyFromObject(db), logical); client.IgnoreNotFound(err) != nil {
+		return engine.Observed{}, err
+	}
+	leaving := leaving(db, logical)
+	cluster, problem := describe(db, preset, &catalog, running, leaving)
 	if problem != nil {
 		if running != nil {
 			problem.Version, problem.Instances, problem.ReadyInstances = running.Annotations[versionAnnotation], count(running.Spec.Instances), count(running.Status.ReadyInstances)
@@ -169,12 +182,17 @@ func (postgres) Reconcile(ctx context.Context, c client.Client, db *v1alpha1.Dat
 	if err := own(ctx, c, db, db.Name, cluster); err != nil {
 		return engine.Observed{}, err
 	}
-	logical := &cnpgv1.Database{ObjectMeta: metav1.ObjectMeta{Name: db.Name, Namespace: db.Namespace}, Spec: cnpgv1.DatabaseSpec{
+	before, attached := logical, extensionsOf(cluster)
+	logical = &cnpgv1.Database{ObjectMeta: metav1.ObjectMeta{Name: db.Name, Namespace: db.Namespace}, Spec: cnpgv1.DatabaseSpec{
 		ClusterRef: corev1.LocalObjectReference{Name: db.Name}, Name: db.Name, Owner: db.Name,
 		// Deleting this object must never drop data.
 		ReclaimPolicy: cnpgv1.DatabaseReclaimRetain,
 	}}
-	for _, name := range extensions(db) {
+	// What needs another is dropped before it, and created after it.
+	for _, name := range toDrop(db, before, attached) {
+		logical.Spec.Extensions = append(logical.Spec.Extensions, cnpgv1.ExtensionSpec{DatabaseObjectSpec: cnpgv1.DatabaseObjectSpec{Name: name, Ensure: cnpgv1.EnsureAbsent}})
+	}
+	for _, name := range inOrder(extensions(db), attached) {
 		logical.Spec.Extensions = append(logical.Spec.Extensions, cnpgv1.ExtensionSpec{DatabaseObjectSpec: cnpgv1.DatabaseObjectSpec{Name: name, Ensure: cnpgv1.EnsurePresent}})
 	}
 	if err := own(ctx, c, db, db.Name, logical); err != nil {
@@ -221,7 +239,8 @@ func extensions(db *v1alpha1.Database) []string {
 }
 
 // describe says what the cluster of a database has to be, or what is wrong with the request.
-func describe(db *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, catalog *v1alpha1.PostgresCatalog, running *cnpgv1.Cluster) (*cnpgv1.Cluster, *engine.Observed) {
+// leaving are extensions that are no longer wanted and not dropped yet.
+func describe(db *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, catalog *v1alpha1.PostgresCatalog, running *cnpgv1.Cluster, leaving []string) (*cnpgv1.Cluster, *engine.Observed) {
 	refuse := func(reason, format string, args ...any) (*cnpgv1.Cluster, *engine.Observed) {
 		o := failed(reason, format, args...)
 		return nil, &o
@@ -261,31 +280,32 @@ func describe(db *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, catalog 
 
 	var images []cnpgv1.ExtensionConfiguration
 	var preload []string
-	for _, name := range extensions(db) {
+	inUse := map[string]v1alpha1.CatalogExtension{}
+	for _, name := range slices.Sorted(slices.Values(append(extensions(db), leaving...))) {
 		// As with the server's image, what runs changes in the maintenance window, and stays when
 		// the administrator takes it off the list.
-		var now *cnpgv1.ExtensionConfiguration
-		if running != nil {
-			if at := slices.IndexFunc(running.Spec.PostgresConfiguration.Extensions, func(e cnpgv1.ExtensionConfiguration) bool { return e.Name == name }); at >= 0 {
-				now = &running.Spec.PostgresConfiguration.Extensions[at]
+		extension, enabled := extensionsOf(running)[name]
+		if !enabled {
+			var message string
+			if extension, message = offered(published, name); message != "" {
+				return refuse("ExtensionNotOffered", "%s", message)
 			}
 		}
-		extension, message := offered(published, name)
-		if message != "" && now == nil {
-			return refuse("ExtensionNotOffered", "%s", message)
-		}
+		inUse[name] = extension
 		if extension.PreloadLibrary != "" {
 			preload = append(preload, extension.PreloadLibrary)
 		}
-		reference := extension.Image
-		if now != nil {
-			reference = now.ImageVolumeSource.Reference
-		}
-		if reference == "" {
+		maps.Copy(parameters, extension.Settings)
+		if extension.Image == "" {
 			continue
 		}
-		images = append(images, cnpgv1.ExtensionConfiguration{Name: name, ImageVolumeSource: corev1.ImageVolumeSource{Reference: reference}})
+		attached := cnpgv1.ExtensionConfiguration{Name: name, ImageVolumeSource: corev1.ImageVolumeSource{Reference: extension.Image}, LdLibraryPath: extension.LibraryPaths}
+		for _, variable := range slices.Sorted(maps.Keys(extension.Environment)) {
+			attached.Env = append(attached.Env, cnpgv1.ExtensionEnvVar{Name: variable, Value: extension.Environment[variable]})
+		}
+		images = append(images, attached)
 	}
+	definitions, _ := json.Marshal(inUse) // Strings only, so it cannot fail.
 
 	instances := 1 + int(db.Spec.ReadReplicas)
 	antiAffinity := "preferred"
@@ -301,7 +321,7 @@ func describe(db *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, catalog 
 	}
 	resources := corev1.ResourceList{corev1.ResourceCPU: preset.CPU, corev1.ResourceMemory: preset.Memory}
 	return &cnpgv1.Cluster{
-		ObjectMeta: metav1.ObjectMeta{Name: db.Name, Namespace: db.Namespace, Annotations: map[string]string{versionAnnotation: version, hibernationAnnotation: hibernation}},
+		ObjectMeta: metav1.ObjectMeta{Name: db.Name, Namespace: db.Namespace, Annotations: map[string]string{versionAnnotation: version, extensionsAnnotation: string(definitions), hibernationAnnotation: hibernation}},
 		Spec: cnpgv1.ClusterSpec{
 			Instances:         instances,
 			ImageName:         image,
@@ -392,11 +412,11 @@ func observe(ctx context.Context, c client.Client, db *v1alpha1.Database, wanted
 	if err := c.Get(ctx, client.ObjectKeyFromObject(db), &logical); client.IgnoreNotFound(err) != nil {
 		return o, err
 	}
-	if applied := logical.Status.Applied; applied == nil || logical.Status.ObservedGeneration != logical.Generation {
-		o.Reason, o.Message = "EnablingExtensions", "The database's extensions are being enabled."
-		return o, nil
-	} else if !*applied {
-		o.Phase, o.Reason, o.Message = v1alpha1.PhaseFailed, "DatabaseNotApplied", logical.Status.Message
+	// The operator notes the generation only when it succeeded with it.
+	if applied := logical.Status.Applied; applied != nil && !*applied {
+		return notApplied(o, &logical), nil
+	} else if applied == nil || logical.Status.ObservedGeneration != logical.Generation {
+		o.Reason, o.Message = "ApplyingExtensions", applyingExtensions
 		return o, nil
 	}
 	var deployment appsv1.Deployment

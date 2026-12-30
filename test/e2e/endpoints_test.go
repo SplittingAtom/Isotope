@@ -97,7 +97,7 @@ func endpoints(t *testing.T, c client.Client) {
 			writes++
 			within(t, 30*time.Second, "a write through "+host, func() string {
 				if out, err := query(host, verified, "insert into kept values (1)"); err != nil {
-					return out
+					return "got: " + out
 				}
 				return ""
 			})
@@ -106,7 +106,7 @@ func endpoints(t *testing.T, c client.Client) {
 		// the pooler refuses one login when that comes between. A client has to connect again.
 		within(t, 10*time.Second, fmt.Sprintf("all %d rows", writes), func() string {
 			if out, err := query(first.Pooled, verified, "select count(*) from kept"); err != nil || out != fmt.Sprint(writes) {
-				return out
+				return "got: " + out
 			}
 			return ""
 		})
@@ -131,7 +131,7 @@ func endpoints(t *testing.T, c client.Client) {
 		within(t, 4*time.Minute, name+" of "+want, func() string {
 			out, _ := query(first.Pooled, verified, "show "+name)
 			if out != want {
-				return out
+				return "got: " + out
 			}
 			return ""
 		})
@@ -157,7 +157,7 @@ func endpoints(t *testing.T, c client.Client) {
 		within(t, 3*time.Minute, "the database to stop", func() string {
 			var db v1alpha1.Database
 			if err := c.Get(t.Context(), client.ObjectKey{Namespace: namespace, Name: name}, &db); err != nil || db.Status.Phase != v1alpha1.PhaseStopped {
-				return string(db.Status.Phase)
+				return "it is " + string(db.Status.Phase)
 			}
 			return ""
 		})

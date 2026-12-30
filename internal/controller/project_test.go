@@ -81,7 +81,8 @@ func startController(t *testing.T, config *rest.Config, admission webhook.Server
 	return stop
 }
 
-// eventually waits until check has nothing to say.
+// eventually waits until check has nothing to say. What it returns must have words of its own: the
+// output of a command alone may be empty, and then counts as success.
 func eventually(t *testing.T, what string, check func() string) {
 	t.Helper()
 	deadline := time.Now().Add(20 * time.Second)

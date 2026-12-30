@@ -21,7 +21,7 @@ type Backup struct {
 	Project     string            `json:"project"`
 	Name        string            `json:"name"`
 	Database    string            `json:"database" doc:"The database it is of, which may be gone."`
-	Version     string            `json:"version,omitempty" example:"18.6"`
+	Version     string            `json:"version,omitempty" example:"18.7"`
 	Size        string            `json:"size,omitempty"`
 	CompletedAt *time.Time        `json:"completedAt,omitempty" doc:"The time a restore of it returns to."`
 	CreatedBy   *Owner            `json:"createdBy,omitempty"`

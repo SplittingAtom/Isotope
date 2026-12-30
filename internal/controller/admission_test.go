@@ -102,7 +102,7 @@ func TestAdmission(t *testing.T) {
 			{"kept too long", func(db *v1alpha1.Database) { db.Spec.Backup.RetentionDays = 36 }, []string{"at most 35 days here, and 36 were requested"}},
 			{"unknown preset", func(db *v1alpha1.Database) { db.Spec.Preset = "huge" }, []string{`no compute preset "huge"; the presets are: large, medium, small`}},
 			{"unknown version", func(db *v1alpha1.Database) { db.Spec.Postgres.Version = "17" }, []string{"the published versions are: 18, 19"}},
-			{"unknown extension", func(db *v1alpha1.Database) { db.Spec.Postgres.Extensions = []string{"postgis"} }, []string{"on offer are: vector"}},
+			{"unknown extension", func(db *v1alpha1.Database) { db.Spec.Postgres.Extensions = []string{"plperl"} }, []string{"on offer are: amcheck, "}},
 			{"parameter not listed", func(db *v1alpha1.Database) { db.Spec.Postgres.Parameters = map[string]string{"fsync": "off"} }, []string{`"fsync" cannot be set`}},
 			{"reserved name", func(db *v1alpha1.Database) { db.Name = "postgres" }, []string{"under another name"}},
 			{"no object store", func(db *v1alpha1.Database) { db.Namespace = "iso-no-store" }, []string{`project "no-store" has no object store`}},

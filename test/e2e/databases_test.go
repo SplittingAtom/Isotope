@@ -181,6 +181,8 @@ func explain(t *testing.T) {
 	}
 }
 
+// within waits until check has nothing to say. What it returns must have words of its own: the
+// output of a command alone may be empty, and then counts as success.
 func within(t *testing.T, limit time.Duration, what string, check func() string) {
 	t.Helper()
 	deadline := time.Now().Add(limit)
@@ -253,6 +255,7 @@ func TestIsotope(t *testing.T) {
 		t.Run("databases", func(t *testing.T) { t.Parallel(); databases(t, c) })
 		t.Run("endpoints", func(t *testing.T) { t.Parallel(); endpoints(t, c) })
 		t.Run("backups", func(t *testing.T) { t.Parallel(); backups(t, c) })
+		t.Run("extensions", func(t *testing.T) { t.Parallel(); extensions(t, c) })
 	})
 }
 
@@ -342,7 +345,7 @@ func failsOver(t *testing.T, c client.Client, name string) {
 		out, err := kubectl(t, "exec", primary(t, name), "-c", "postgres", "--", "psql", "-qAt", "-c",
 			"select count(*) from pg_stat_replication where replay_lsn >= pg_current_wal_lsn()")
 		if err != nil || out != "1" {
-			return out
+			return "got: " + out
 		}
 		return ""
 	})
