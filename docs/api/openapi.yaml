@@ -469,6 +469,16 @@ components:
       required:
         - items
       type: object
+    ListParameter:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/Parameter"
+          type: array
+      required:
+        - items
+      type: object
     ListPreset:
       additionalProperties: false
       properties:
@@ -821,6 +831,48 @@ components:
       required:
         - items
       type: object
+    Parameter:
+      additionalProperties: false
+      properties:
+        max:
+          description: Left out, Postgres' own limit applies.
+          examples:
+            - 1d
+          type: string
+        min:
+          description: Left out, Postgres' own limit applies.
+          examples:
+            - "0"
+          type: string
+        name:
+          examples:
+            - statement_timeout
+          maxLength: 63
+          minLength: 1
+          type: string
+        restartRequired:
+          description: Whether a change restarts the database.
+          type: boolean
+        type:
+          enum:
+            - boolean
+            - integer
+            - real
+            - enum
+            - duration
+            - size
+          type: string
+        values:
+          description: The choices of an enum.
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+      required:
+        - name
+        - type
+      type: object
     Postgres:
       additionalProperties: false
       properties:
@@ -1005,6 +1057,17 @@ components:
         quota:
           $ref: "#/components/schemas/Quota"
           description: Replaces every limit. For platform administrators.
+      type: object
+    Put-parametersRequest:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/Parameter"
+          maxItems: 400
+          type: array
+      required:
+        - items
       type: object
     Quota:
       additionalProperties: false
@@ -1692,6 +1755,121 @@ paths:
                 $ref: "#/components/schemas/Error"
           description: Service Unavailable
       summary: Test new keys for an object store and use them, as a platform administrator
+      tags:
+        - platform
+  /api/v1/parameters:
+    get:
+      operationId: list-parameters
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListParameter"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: The settings of Postgres that can be changed on a database, and what each takes
+      tags:
+        - platform
+    put:
+      operationId: put-parameters
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Put-parametersRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListParameter"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: Replace the list of settings that can be changed, as a platform administrator. Databases keep what they have
       tags:
         - platform
   /api/v1/presets:

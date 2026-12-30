@@ -67,6 +67,9 @@ type Engine interface {
 	// published. before is nil for a new database. What a database has already is not refused,
 	// even if it is no longer on offer.
 	Validate(ctx context.Context, reader client.Reader, before, after *v1alpha1.Database) error
+	// CheckPolicy refuses a parameter policy that would let a database be given what the engine
+	// cannot run with.
+	CheckPolicy(policy *v1alpha1.ParameterPolicy) error
 	// Restarts says why a change that Validate accepts restarts the database, a reason each, or
 	// nothing when it does not. A stopped database does not restart.
 	Restarts(ctx context.Context, reader client.Reader, before, after *v1alpha1.Database) ([]string, error)

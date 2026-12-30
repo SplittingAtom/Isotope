@@ -234,19 +234,20 @@ type ParameterPolicySpec struct {
 // ParameterRule says what one parameter may be set to.
 //
 // +kubebuilder:validation:XValidation:rule="(self.type == 'enum') == (has(self.values) && self.values.size() > 0)",message="values are needed for the type enum and for no other"
-// +kubebuilder:validation:XValidation:rule="!(self.type in ['enum', 'boolean', 'string']) || (!has(self.min) && !has(self.max))",message="min and max are for the types integer, real, duration and size"
+// +kubebuilder:validation:XValidation:rule="!(self.type in ['enum', 'boolean']) || (!has(self.min) && !has(self.max))",message="min and max are for the types integer, real, duration and size"
 type ParameterRule struct {
 	// +kubebuilder:validation:Pattern=`^[a-z_][a-z0-9_.]*$`
 	// +kubebuilder:validation:MaxLength=63
 	Name string `json:"name"`
-	// +kubebuilder:validation:Enum=boolean;integer;real;string;enum;duration;size
+	// +kubebuilder:validation:Enum=boolean;integer;real;enum;duration;size
 	Type string `json:"type"`
-	// Min and Max bound the value, written as Postgres takes it, such as "30s".
+	// Min and Max bound the value, written as Postgres takes it, such as "30s". Without them
+	// Postgres' own limits apply.
 	// +optional
 	Min string `json:"min,omitempty"`
 	// +optional
 	Max string `json:"max,omitempty"`
-	// Values are the choices of an enum.
+	// Values are the choices of an enum. A parameter that takes free text is an enum too.
 	// +listType=set
 	// +kubebuilder:validation:MaxItems=50
 	// +optional

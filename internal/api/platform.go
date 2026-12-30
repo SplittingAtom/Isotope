@@ -19,6 +19,9 @@ import (
 // catalogName is the one catalog databases are served from.
 const catalogName = "default"
 
+// policyName is the one parameter policy that applies.
+const policyName = "default"
+
 // PresetPostgres holds the Postgres settings of a compute size.
 type PresetPostgres struct {
 	SharedBuffers      string `json:"sharedBuffers" example:"512Mi"`
@@ -58,6 +61,16 @@ type CatalogVersion struct {
 	Version    string             `json:"version" example:"18.7"`
 	Image      string             `json:"image" minLength:"1"`
 	Extensions []CatalogExtension `json:"extensions,omitempty"`
+}
+
+// Parameter is a setting of Postgres that users may change, and what it takes.
+type Parameter struct {
+	Name            string   `json:"name" minLength:"1" maxLength:"63" example:"statement_timeout"`
+	Type            string   `json:"type" enum:"boolean,integer,real,enum,duration,size"`
+	Min             string   `json:"min,omitempty" example:"0" doc:"Left out, Postgres' own limit applies."`
+	Max             string   `json:"max,omitempty" example:"1d" doc:"Left out, Postgres' own limit applies."`
+	Values          []string `json:"values,omitempty" doc:"The choices of an enum."`
+	RestartRequired bool     `json:"restartRequired,omitempty" doc:"Whether a change restarts the database."`
 }
 
 // Catalog is what databases can be made of.
@@ -200,6 +213,38 @@ func (s *server) platform(api huma.API) {
 				return nil, err
 			}
 			return &body[Catalog]{in.Body}, nil
+		})
+
+	add(api, s, "platform", "list-parameters", http.MethodGet, "/parameters", "The settings of Postgres that can be changed on a database, and what each takes", http.StatusOK,
+		func(ctx context.Context, _ *nothing) (*body[list[Parameter]], error) {
+			var p v1alpha1.ParameterPolicy
+			if err := s.Client.Get(ctx, client.ObjectKey{Name: policyName}, &p); client.IgnoreNotFound(err) != nil {
+				return nil, err
+			}
+			var out []Parameter
+			for _, r := range p.Spec.Parameters {
+				out = append(out, Parameter(r))
+			}
+			return listed(out), nil
+		})
+	add(api, s, "platform", "put-parameters", http.MethodPut, "/parameters", "Replace the list of settings that can be changed, as a platform administrator. Databases keep what they have", http.StatusOK,
+		func(ctx context.Context, in *struct {
+			Body struct {
+				Items []Parameter `json:"items" nullable:"false" maxItems:"400"`
+			}
+		}) (*body[list[Parameter]], error) {
+			if err := s.administer(ctx); err != nil {
+				return nil, err
+			}
+			var rules []v1alpha1.ParameterRule
+			for _, r := range in.Body.Items {
+				rules = append(rules, v1alpha1.ParameterRule(r))
+			}
+			p := &v1alpha1.ParameterPolicy{ObjectMeta: metav1.ObjectMeta{Name: policyName}}
+			if err := s.put(ctx, p, func() { p.Spec.Parameters = rules }); err != nil {
+				return nil, err
+			}
+			return listed(in.Body.Items), nil
 		})
 
 	add(api, s, "platform", "list-object-stores", http.MethodGet, "/object-stores", "The object stores for backups, as a platform administrator", http.StatusOK,

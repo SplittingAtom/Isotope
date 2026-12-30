@@ -341,6 +341,8 @@ func TestAPI(t *testing.T) {
 			{"GET", "/presets", "", []int{200, 200, 200, 200, 200, 200}},
 			{"GET", "/catalog", "", []int{200, 200, 200, 200, 200, 200}},
 			{"PUT", "/presets/tiny", `{"cpu":"100m","memory":"512Mi","postgres":{"sharedBuffers":"64Mi","effectiveCacheSize":"256Mi","workMem":"2Mi","maintenanceWorkMem":"16Mi","maxConnections":50}}`, []int{200, 403, 403, 403, 403, 403}},
+			{"GET", "/parameters", "", []int{200, 200, 200, 200, 200, 200}},
+			{"PUT", "/parameters", `{"items":[{"name":"statement_timeout","type":"duration","max":"1h"},{"name":"jit","type":"boolean"},{"name":"max_worker_processes","type":"integer","restartRequired":true}]}`, []int{200, 403, 403, 403, 403, 403}},
 			{"PUT", "/catalog", `{"versions":[]}`, []int{0, 403, 403, 403, 403, 403}},
 			{"DELETE", "/presets/tiny", "", []int{204, 403, 403, 403, 403, 403}},
 			{"GET", "/object-stores", "", []int{200, 403, 403, 403, 403, 403}},
@@ -373,6 +375,8 @@ func TestAPI(t *testing.T) {
 			{"POST", "", `{"name":"n","preset":"huge","storage":"1Gi","postgres":{"version":"18"}}`, "preset", "the presets are: large, medium, small"},
 			{"POST", "", `{"name":"n","preset":"small","storage":"1Gi","postgres":{"version":"17"}}`, "postgres.version", "the published versions are: 18, 19"},
 			{"POST", "", `{"name":"n","preset":"small","storage":"1Gi","postgres":{"version":"18","extensions":["plperl"]}}`, "postgres.extensions", "on offer are: amcheck, "},
+			{"POST", "", `{"name":"n","preset":"small","storage":"1Gi","postgres":{"version":"18","parameters":{"statement_timeout":"2d"}}}`, "postgres.parameters", "it takes a duration with its unit"},
+			{"POST", "", `{"name":"n","preset":"small","storage":"1Gi","postgres":{"version":"18","parameters":{"wal_level":"minimal"}}}`, "postgres.parameters", "is locked"},
 			{"POST", "", `{"name":"n","preset":"small","storage":"1Gi","postgres":{"version":"18","extensions":["pgrouting"]}}`, "postgres.extensions", `needs "postgis"; enable or disable both`},
 			{"POST", "", `{"name":"n","preset":"small","storage":"big","postgres":{"version":"18"}}`, "storage", "give an amount such as 10Gi"},
 			{"POST", "", `{"name":"n","preset":"small","storage":"1Gi","shape":"round","postgres":{"version":"18"}}`, "shape", "single, highly-available"},
@@ -405,6 +409,8 @@ func TestAPI(t *testing.T) {
 			{`{"preset":"medium"}`, "resize", "preset: small → medium", []string{"the memory settings change"}},
 			{`{"storage":"3Gi"}`, "resize", "storage: 1Gi → 3Gi", nil},
 			{`{"state":"stopped","preset":"medium"}`, "stop", "state: running → stopped; preset: small → medium", nil},
+			{`{"postgres":{"parameters":{"jit":"off","max_worker_processes":"20"}}}`, "update", "postgres.parameters: jit, max_worker_processes", []string{`the parameter "max_worker_processes" is read only when Postgres starts`}},
+			{`{"postgres":{"parameters":{"jit":"off"}}}`, "update", "postgres.parameters: jit", nil},
 			{`{}`, "", "", nil},
 		} {
 			a := w.must(t, "key-member", "POST", "/projects/shop/databases/mine/preview", test.body, 200)
