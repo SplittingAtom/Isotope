@@ -9,6 +9,19 @@ export type DatabaseChange = Schemas["DatabaseChange"];
 export type NewDatabase = Schemas["NewDatabase"];
 export type Preset = Schemas["Preset"];
 export type Preview = Schemas["Preview"];
+export type Groups = Schemas["Groups"];
+export type Quota = Schemas["Quota"];
+export type ProjectChange = Schemas["ProjectChange"];
+export type NewProject = Schemas["NewProject"];
+export type ObjectStore = Schemas["ObjectStore"];
+export type NewObjectStore = Schemas["NewObjectStore"];
+export type StoreKeys = Schemas["StoreKeys"];
+export type Catalog = Schemas["Catalog"];
+export type CatalogVersion = Schemas["CatalogVersion"];
+export type CatalogExtension = Schemas["CatalogExtension"];
+export type PresetSize = Schemas["PresetSize"];
+export type Parameter = Schemas["Parameter"];
+export type Limits = Schemas["Limits"];
 
 /** What the API refused, in its own words, which are written for people. */
 export class Refusal extends Error {

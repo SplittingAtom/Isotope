@@ -312,6 +312,19 @@ func TestAPI(t *testing.T) {
 		w.must(t, "key-admin", "PUT", "/object-stores/main/keys", `{"accessKeyId":"good","secretAccessKey":"wr0ng-secret"}`, 422)
 		w.must(t, "key-admin", "PUT", "/object-stores/main/keys", `{"accessKeyId":"good","secretAccessKey":"good"}`, 204)
 		w.must(t, "key-admin", "POST", "/projects", `{"name":"shop","objectStore":"main","groups":{"owners":["Shop Leads"],"members":["Shop"],"viewers":["Support"]}}`, 201)
+		// Its namespace takes a moment.
+		early := w.call(t, "key-owner", "POST", "/projects/shop/databases", `{"name":"early",`+small+`,"deletionProtection":false}`)
+		switch {
+		case early.status == 201: // Everything was there already.
+			eventually(t, "early to be deleted", func() string {
+				if a := w.call(t, "key-owner", "DELETE", "/projects/shop/databases/early", ""); a.status != 404 {
+					return a.text
+				}
+				return ""
+			})
+		case strings.Contains(early.text, "does not exist") || !strings.Contains(early.text, "still being") && !strings.Contains(early.text, "is not working"):
+			t.Errorf("got %d %s", early.status, early.text)
+		}
 		if a := w.must(t, "key-admin", "POST", "/projects", `{"name":"shop"}`, 409); a.at("error.code") != "conflict" {
 			t.Error(a.text)
 		}

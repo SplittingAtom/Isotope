@@ -239,6 +239,9 @@ func (c *Check) storeWorks(ctx context.Context, p *v1alpha1.Project) error {
 	}
 	var store v1alpha1.ObjectStore
 	err := c.Reader.Get(ctx, client.ObjectKey{Name: p.Spec.ObjectStore}, &store)
+	if err == nil && store.Status.Phase == "" {
+		return &invalid.Busy{Message: fmt.Sprintf("the object store %q of project %q was registered a moment ago and is still being tested; try again in a few seconds", store.Name, p.Name)}
+	}
 	if apierrors.IsNotFound(err) || err == nil && store.Status.Phase != v1alpha1.PhaseReady {
 		return invalid.At("metadata.namespace", "the object store %q of project %q is not working, and every database is backed up; a platform administrator can check it", p.Spec.ObjectStore, p.Name)
 	}

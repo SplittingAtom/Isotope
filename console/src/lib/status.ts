@@ -59,3 +59,15 @@ export function operationStatus(phase: string): Shown {
       return { word: phase, tone: "neutral" };
   }
 }
+
+/** What to call the state of anything else. */
+export function thingStatus({ phase, message }: { phase: string; message?: string }): Shown {
+  switch (phase) {
+    case "Ready":
+      return { word: "Ready", tone: "success" };
+    case "Failed":
+      return { word: "Failed", tone: "error", why: message };
+    default:
+      return { word: phase || "Waiting", tone: "info", busy: true, why: message };
+  }
+}

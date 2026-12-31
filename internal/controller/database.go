@@ -43,7 +43,9 @@ type databaseReconciler struct {
 
 func (r *databaseReconciler) setup(manager ctrl.Manager) error {
 	b := ctrl.NewControllerManagedBy(manager).For(&v1alpha1.Database{}).
-		Watches(&v1alpha1.PlatformSettings{}, everyone(r, &v1alpha1.DatabaseList{}), builder.WithPredicates(predicate.GenerationChangedPredicate{}))
+		Watches(&v1alpha1.PlatformSettings{}, everyone(r, &v1alpha1.DatabaseList{}), builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		Watches(&v1alpha1.PostgresCatalog{}, everyone(r, &v1alpha1.DatabaseList{}), builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		Watches(&v1alpha1.ComputePreset{}, everyone(r, &v1alpha1.DatabaseList{}), builder.WithPredicates(predicate.GenerationChangedPredicate{}))
 	for _, e := range r.engines.All() {
 		for _, kind := range e.Owns() {
 			b = b.Owns(kind)

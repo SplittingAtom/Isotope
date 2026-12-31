@@ -2,11 +2,20 @@ import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "next-themes";
 import { type createBrowserRouter, Link, type RouteObject, RouterProvider } from "react-router";
 import { Toaster } from "sonner";
+import { AdminPage } from "./pages/admin/admin";
+import { LimitsPage } from "./pages/admin/limits";
+import { NamespacesPage } from "./pages/admin/namespaces";
+import { ParametersPage } from "./pages/admin/parameters";
+import { PostgresPage } from "./pages/admin/postgres";
+import { ProjectsPage } from "./pages/admin/projects";
+import { SizesPage } from "./pages/admin/sizes";
+import { StoresPage } from "./pages/admin/stores";
 import { CreatePage } from "./pages/create";
 import { DatabasePage } from "./pages/database/database";
 import { OverviewPage } from "./pages/database/overview";
 import { SettingsPage } from "./pages/database/settings";
 import { DatabasesPage } from "./pages/databases";
+import { ProjectSettingsPage } from "./pages/project-settings";
 import { SignedOutPage } from "./pages/signed-out";
 import { Shell } from "./shell/shell";
 import { buttonStyle } from "./ui/button";
@@ -19,6 +28,20 @@ export const routes: RouteObject[] = [
     children: [
       { path: "/", element: <DatabasesPage /> },
       { path: "/projects/:project", element: <DatabasesPage /> },
+      { path: "/projects/:project/settings", element: <ProjectSettingsPage /> },
+      {
+        path: "/administration",
+        element: <AdminPage />,
+        children: [
+          { index: true, element: <StoresPage /> },
+          { path: "postgres", element: <PostgresPage /> },
+          { path: "sizes", element: <SizesPage /> },
+          { path: "parameters", element: <ParametersPage /> },
+          { path: "projects", element: <ProjectsPage /> },
+          { path: "namespaces", element: <NamespacesPage /> },
+          { path: "limits", element: <LimitsPage /> },
+        ],
+      },
       { path: "/create", element: <CreatePage /> },
       {
         path: "/projects/:project/databases/:database",

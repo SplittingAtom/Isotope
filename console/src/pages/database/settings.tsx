@@ -9,7 +9,7 @@ import { Button } from "../../ui/button";
 import { Confirm } from "../../ui/dialog";
 import { Choice, Field, Input, Switch } from "../../ui/field";
 import { Panel } from "../../ui/panel";
-import { Refused } from "../create";
+import { Refused } from "../../ui/refused";
 import { useThis } from "./database";
 
 export function SettingsPage() {

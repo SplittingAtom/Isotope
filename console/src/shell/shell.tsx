@@ -1,6 +1,9 @@
 import { useEffect, useRef } from "react";
-import { Link, Outlet, useLocation } from "react-router";
+import { Link, NavLink, Outlet, useLocation } from "react-router";
+import { Settings } from "lucide-react";
 import { useDatabases, useMe, useProjects } from "../api/queries";
+import { cn } from "../lib/cn";
+import { buttonStyle } from "../ui/button";
 import { Problem } from "../ui/problem";
 import { CommandMenu } from "./command-menu";
 import { ProjectSwitcher } from "./project-switcher";
@@ -51,7 +54,13 @@ export function Shell() {
             <ProjectSwitcher projects={projects.data ?? []} />
           </nav>
           <div className="ml-auto flex items-center gap-1">
-            <CommandMenu projects={projects.data ?? []} databases={databases.data ?? []} />
+            {me.data.administrator && (
+              <NavLink to="/administration" aria-label="Administration" className={({ isActive }) => cn(buttonStyle({ intent: "quiet" }), isActive && "bg-secondary text-foreground")}>
+                <Settings aria-hidden />
+                <span className="max-md:hidden">Administration</span>
+              </NavLink>
+            )}
+            <CommandMenu projects={projects.data ?? []} databases={databases.data ?? []} administrator={me.data.administrator} />
             <UserMenu me={me.data} />
           </div>
         </div>

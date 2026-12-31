@@ -96,3 +96,19 @@ export function Switch({ label, hint, checked, onChange, disabled }: { label: st
     </Base.Root>
   );
 }
+
+/** A text of several lines, with its label. */
+export function Lines({ label, hint, error, value, onChange, disabled, rows = 3 }: { label: string; hint?: ReactNode; error?: string; value: string; onChange: (value: string) => void; disabled?: boolean; rows?: number }) {
+  return (
+    <Field label={label} hint={hint} error={error}>
+      <Base.Control
+        render={<textarea rows={rows} />}
+        value={value}
+        onValueChange={onChange}
+        disabled={disabled}
+        spellCheck={false}
+        className="w-full rounded-md border border-input bg-card px-3 py-2 text-sm disabled:cursor-not-allowed disabled:opacity-60 data-invalid:border-destructive"
+      />
+    </Field>
+  );
+}
