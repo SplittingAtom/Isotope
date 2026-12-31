@@ -1,6 +1,7 @@
 {{- $env := list
   (dict "name" "ISOTOPE_PUBLIC_URL" "value" .Values.publicURL)
   (dict "name" "ISOTOPE_CATALYST_URL" "value" .Values.catalyst.url)
+  (dict "name" "ISOTOPE_CATALYST_PUBLIC_URL" "value" (.Values.catalyst.publicURL | default .Values.catalyst.url))
   (dict "name" "ISOTOPE_CONSOLE_CLIENT_ID" "value" .Values.catalyst.consoleClientID)
   (dict "name" "ISOTOPE_CATALYST_DIRECTORY_KEY" "valueFrom" (dict "secretKeyRef" .Values.catalyst.directoryKeySecret))
   (dict "name" "ISOTOPE_HISTORY_DATABASE_URL" "valueFrom" (dict "secretKeyRef" (dict "name" "isotope-history-app" "key" "uri"))) }}

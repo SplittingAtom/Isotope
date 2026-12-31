@@ -1,5 +1,5 @@
-// Package catalysttest is a stand-in for Catalyst in tests: introspection and the service
-// directory, with the rules of their contracts (version 1) that Isotope depends on.
+// Package catalysttest is a stand-in for Catalyst in tests: introspection, the service
+// directory and signing in, with the rules of their contracts (version 1) that Isotope depends on.
 package catalysttest
 
 import (
@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/splittingatom/isotope/internal/identity"
 )
@@ -39,6 +40,8 @@ type Credential struct {
 // Catalyst is the stand-in. Change it only through Set.
 type Catalyst struct {
 	URL string
+	// Resource is Isotope's address, for a test that serves it at a real one.
+	Resource string
 
 	mu          sync.Mutex
 	People      map[string]*Person
@@ -48,6 +51,9 @@ type Catalyst struct {
 	Version string
 	// Asked counts requests.
 	Asked int
+	// AccessLife is how long the access token of a sign-in lasts; an hour if not set.
+	AccessLife time.Duration
+	grants     []*grant
 }
 
 // New starts a stand-in that lasts as long as the test.
@@ -59,10 +65,13 @@ func New(t *testing.T) *Catalyst {
 // NewAt starts one that listens on an address of this machine, for a cluster in Docker to reach.
 func NewAt(t *testing.T, address string) *Catalyst {
 	t.Helper()
-	c := &Catalyst{People: map[string]*Person{}, Credentials: map[string]Credential{}, Version: "1"}
+	c := &Catalyst{Resource: Resource, People: map[string]*Person{}, Credentials: map[string]Credential{}, Version: "1"}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /auth/introspect", c.introspect)
 	mux.HandleFunc("GET /auth/directory/people/{id}", c.lookup)
+	mux.HandleFunc("GET /oauth/authorize", c.authorize)
+	mux.HandleFunc("POST /oauth/token", c.token)
+	mux.HandleFunc("POST /oauth/revoke", c.revoke)
 	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", net.JoinHostPort(address, "0"))
 	if err != nil {
 		t.Fatal(err)
@@ -95,11 +104,7 @@ func (c *Catalyst) Set(change func(*Catalyst)) {
 // Provider returns Isotope's client for this Catalyst.
 func (c *Catalyst) Provider(t *testing.T) identity.Provider {
 	t.Helper()
-	p, err := identity.NewCatalyst(identity.CatalystConfig{URL: c.URL, Resource: Resource, ConsoleClientID: ConsoleClientID, DirectoryKey: DirectoryKey})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return p
+	return c.Client(t)
 }
 
 func answer(w http.ResponseWriter, status int, body any) {

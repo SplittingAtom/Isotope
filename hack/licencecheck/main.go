@@ -25,7 +25,7 @@ import (
 // accepted licences, by SPDX id. All allow use in a product offered as a service.
 var accepted = []string{
 	"0BSD", "Apache-2.0", "BlueOak-1.0.0", "BSD-2-Clause", "BSD-3-Clause", "CC-BY-4.0", "CC0-1.0",
-	"ISC", "MIT", "MIT-0", "MPL-2.0", "PostgreSQL", "Python-2.0", "Unlicense", "Zlib",
+	"ISC", "MIT", "MIT-0", "MPL-2.0", "OFL-1.1", "PostgreSQL", "Python-2.0", "Unlicense", "Zlib",
 }
 
 // minCoverage is how much of a licence file must be recognised licence text, in

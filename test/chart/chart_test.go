@@ -238,6 +238,14 @@ func TestInstall(t *testing.T) {
 	t.Logf("installed in %s", time.Since(began).Round(time.Second))
 	s.use(t, "highly-available")
 
+	t.Run("the console is served, and its other addresses are its own", func(t *testing.T) {
+		const inCluster = "/api/v1/namespaces/" + system + "/services/isotope-console:http/proxy"
+		for _, path := range []string{"/", "/projects/apps"} {
+			if page := s.kubectl(t, "", "get", "--raw", inCluster+path); !strings.Contains(page, `<div id="root">`) {
+				t.Errorf("%s is %.300s", path, page)
+			}
+		}
+	})
 	t.Run("nothing runs as root or writes to its image", func(t *testing.T) {
 		replicas := map[string]int{}
 		for _, pod := range append(s.pods(t, system), s.pods(t, "iso-apps")...) {
@@ -253,7 +261,7 @@ func TestInstall(t *testing.T) {
 				}
 			}
 		}
-		for _, name := range []string{"isotope-controller", "isotope-api", "isotope-mcp", "isotope-historyinstance"} {
+		for _, name := range []string{"isotope-controller", "isotope-api", "isotope-mcp", "isotope-console", "isotope-historyinstance"} {
 			if replicas[name] != 2 {
 				t.Errorf("%s has %d replicas, want 2", name, replicas[name])
 			}

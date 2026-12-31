@@ -27,7 +27,7 @@ func (a *Authenticator) Require(log *slog.Logger, next http.Handler) http.Handle
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, principal)))
 		case errors.Is(err, ErrDenied):
 			w.Header().Set("WWW-Authenticate", "Bearer")
-			refuse(w, http.StatusUnauthorized, "unauthenticated", ErrDenied)
+			Refuse(w, http.StatusUnauthorized, "unauthenticated", ErrDenied)
 		default:
 			log.WarnContext(r.Context(), "a caller could not be checked", "error", err)
 			w.Header().Set("Retry-After", "5")
@@ -35,7 +35,7 @@ func (a *Authenticator) Require(log *slog.Logger, next http.Handler) http.Handle
 			if errors.Is(err, ErrTokensUnavailable) {
 				reason = ErrTokensUnavailable
 			}
-			refuse(w, http.StatusServiceUnavailable, "identity_unavailable", reason)
+			Refuse(w, http.StatusServiceUnavailable, "identity_unavailable", reason)
 		}
 	})
 }
@@ -47,7 +47,8 @@ func credential(r *http.Request) string {
 	return r.Header.Get("X-API-Key")
 }
 
-func refuse(w http.ResponseWriter, status int, code string, reason error) {
+// Refuse writes a refusal in the shape of the API's errors.
+func Refuse(w http.ResponseWriter, status int, code string, reason error) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)

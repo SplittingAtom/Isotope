@@ -20,7 +20,7 @@ spec:
     - host: {{ $host }}
       http:
         paths:
-          {{- range $path, $to := dict "/api" "api" "/mcp" "mcp" }}
+          {{- range $path, $to := dict "/" "console" "/api" "api" "/mcp" "mcp" }}
           - {path: {{ $path }}, pathType: Prefix, backend: {service: {name: isotope-{{ $to }}, port: {name: http}}}}
           {{- end }}
 {{- end }}

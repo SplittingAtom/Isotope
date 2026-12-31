@@ -1,5 +1,6 @@
-// Package history is the control plane's own small Postgres. It keeps access tokens, and
-// from ISO-24 on audit entries and finished operations. It never holds a secret.
+// Package history is the control plane's own small Postgres. It keeps access tokens,
+// audit entries, finished operations and sign-ins to the console. It never holds a secret that
+// can be read with the database alone.
 package history
 
 import (

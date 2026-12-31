@@ -46,7 +46,7 @@ spec:
       {{- end }}
     spec:
       serviceAccountName: isotope-{{ .name }}
-      automountServiceAccountToken: {{ ne .name "mcp" }}
+      automountServiceAccountToken: {{ not (has .name (list "mcp" "console")) }}
       {{- with .root.Values.imagePullSecrets }}
       imagePullSecrets: {{- toYaml . | nindent 8 }}
       {{- end }}
