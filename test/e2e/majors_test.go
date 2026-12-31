@@ -98,12 +98,7 @@ func majors(t *testing.T, c client.Client) {
 		if u := check(t, "epoch-looked-at", name, false); u.Status.Phase != v1alpha1.PhaseReady || len(u.Status.Blockers) > 0 {
 			t.Errorf("a check says %+v", u.Status)
 		}
-		within(t, 5*time.Minute, "the first backup", func() string {
-			if r := get(t, name).Status.Recovery; r == nil || r.EarliestPoint == nil {
-				return fmt.Sprintf("%+v", r)
-			}
-			return ""
-		})
+		// Which waits for the first backup.
 		u := check(t, "epoch-rehearsed", name, true)
 		if u.Status.Phase != v1alpha1.PhaseReady || u.Status.Rehearsal.OutageSeconds <= 0 {
 			t.Fatalf("a rehearsal says %+v, %+v", u.Status, u.Status.Rehearsal)

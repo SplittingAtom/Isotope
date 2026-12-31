@@ -210,6 +210,12 @@ func (r *checkReconciler) rehearse(ctx context.Context, check *v1alpha1.UpgradeC
 // copy asks for the copy. It has one server, whatever the database has: the others are made anew
 // after an upgrade, while the first serves.
 func (r *checkReconciler) copy(ctx context.Context, check *v1alpha1.UpgradeCheck, key client.ObjectKey) (state, error) {
+	var db v1alpha1.Database
+	if err := r.Get(ctx, client.ObjectKey{Namespace: check.Namespace, Name: check.Spec.Database}, &db); client.IgnoreNotFound(err) != nil {
+		return state{}, err
+	} else if err == nil && (db.Status.Recovery == nil || db.Status.Recovery.EarliestPoint == nil) {
+		return state{v1alpha1.PhasePending, "WaitingForBackup", "The copy is made from the first backup of the database, which is not complete yet."}, nil
+	}
 	making := &v1alpha1.Restore{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace, Annotations: map[string]string{v1alpha1.AnnotationRehearsal: check.Name},
 		OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(check, v1alpha1.GroupVersion.WithKind("UpgradeCheck"))}},
 		Spec: v1alpha1.RestoreSpec{Source: v1alpha1.RestoreSource{Database: check.Spec.Database}, Target: v1alpha1.RestoreTarget{Name: key.Name, Shape: "single"}}}
