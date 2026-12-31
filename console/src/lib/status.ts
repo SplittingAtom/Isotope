@@ -1,0 +1,45 @@
+import type { Database } from "../api/client";
+
+export type Tone = "success" | "warning" | "error" | "info" | "neutral";
+export interface Shown {
+  word: string;
+  tone: Tone;
+  /** Whether something is going on. */
+  busy?: boolean;
+  /** Why, in the API's words, when it matters. */
+  why?: string;
+}
+
+const doing: Record<string, string> = {
+  create: "Creating",
+  update: "Changing",
+  resize: "Resizing",
+  stop: "Stopping",
+  start: "Starting",
+  delete: "Deleting",
+  backup: "Backing up",
+  restore: "Restoring",
+  "minor-upgrade": "Upgrading",
+  "major-upgrade": "Upgrading",
+};
+
+/** What to call the state of a database. */
+export function databaseStatus({ status, operation, storageWarning }: Pick<Database, "status" | "operation" | "storageWarning">): Shown {
+  switch (status.phase) {
+    case "Ready":
+      return storageWarning ? { word: "Storage nearly full", tone: "warning", why: storageWarning } : { word: "Ready", tone: "success" };
+    case "Stopped":
+      return { word: "Stopped", tone: "neutral" };
+    case "Failed":
+      return { word: "Failed", tone: "error", why: status.message };
+    case "Deleting":
+      return { word: "Deleting", tone: "info", busy: true };
+    case "Pending":
+    case "Changing": {
+      const running = operation && !["Succeeded", "Failed"].includes(operation.phase) ? doing[operation.type] : undefined;
+      return { word: running ?? (status.phase === "Pending" ? "Creating" : "Changing"), tone: "info", busy: true, why: status.message };
+    }
+    default: // A newer API may have more.
+      return { word: status.phase, tone: "neutral", why: status.message };
+  }
+}

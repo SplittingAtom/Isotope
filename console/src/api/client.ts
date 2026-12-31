@@ -1,0 +1,60 @@
+import createClient from "openapi-fetch";
+import type { components, paths } from "./schema";
+
+type Schemas = components["schemas"];
+export type Me = Schemas["Me"];
+export type Project = Schemas["Project"];
+export type Database = Schemas["Database"];
+
+/** What the API refused, in its own words, which are written for people. */
+export class Refusal extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly fields: readonly { field: string; message: string }[];
+
+  constructor(status: number, detail?: Partial<Schemas["ErrorDetail"]>) {
+    super(detail?.message ?? "Isotope gave no usable answer. It may be starting or being upgraded; your databases are not affected.");
+    this.status = status;
+    this.code = detail?.code ?? "unavailable";
+    this.fields = detail?.fields ?? [];
+  }
+}
+
+/** Where to sign in, coming back to the page that is open. */
+export const signInAddress = (to = window.location.pathname + window.location.search) => `/api/auth/sign-in?to=${encodeURIComponent(to)}`;
+
+/** Leaves the console. Tests put something else in its place. */
+export const leave = { to: (address: string) => window.location.assign(address) };
+
+export const api = createClient<paths>({ baseUrl: window.location.origin, fetch: (request) => fetch(request) });
+
+api.use({
+  async onResponse({ response }) {
+    if (response.ok) return;
+    const text = await response.text();
+    let detail: Schemas["ErrorDetail"] | undefined;
+    try {
+      detail = (JSON.parse(text) as Schemas["Error"]).error;
+    } catch {
+      // Something in between answered, not the API.
+    }
+    if (response.status === 401) leave.to(signInAddress());
+    throw new Refusal(response.status, detail);
+  },
+  onError() {
+    throw new Refusal(0);
+  },
+});
+
+/** The body of an answer. Anything but success has been thrown before. */
+export async function body<T>(answer: Promise<{ data?: T }>): Promise<T> {
+  const { data } = await answer;
+  if (data === undefined) throw new Refusal(0);
+  return data;
+}
+
+export async function signOut() {
+  const response = await fetch("/api/auth/sign-out", { method: "POST" });
+  if (!response.ok) throw new Refusal(response.status);
+  leave.to("/signed-out");
+}

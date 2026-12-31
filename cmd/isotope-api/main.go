@@ -20,6 +20,7 @@ import (
 	"github.com/splittingatom/isotope/internal/history"
 	"github.com/splittingatom/isotope/internal/identity"
 	"github.com/splittingatom/isotope/internal/process"
+	"github.com/splittingatom/isotope/internal/signin"
 )
 
 // migrateAgain is how long to wait for the history database to answer.
@@ -36,6 +37,7 @@ func main() {
 			flags.BoolVar(&logAudit, "log-audit", false, "write audit entries to the log too, for a log system to collect")
 			flags.DurationVar(&credentialLife, "credential-life", api.DefaultCredentialLife, "how long a person's credential lasts when they do not say")
 			flags.StringVar(&catalyst.URL, "catalyst-url", os.Getenv("ISOTOPE_CATALYST_URL"), "address of Catalyst's API")
+			flags.StringVar(&catalyst.PublicURL, "catalyst-public-url", os.Getenv("ISOTOPE_CATALYST_PUBLIC_URL"), "address at which a browser reaches Catalyst's API; left out, the same")
 			flags.StringVar(&catalyst.Resource, "public-url", os.Getenv("ISOTOPE_PUBLIC_URL"), "Isotope's own address, as registered with Catalyst")
 			flags.StringVar(&catalyst.ConsoleClientID, "console-client-id", os.Getenv("ISOTOPE_CONSOLE_CLIENT_ID"), "OAuth client the console signs people in with")
 		},
@@ -62,7 +64,12 @@ func main() {
 			if err != nil {
 				return process.Work{}, err
 			}
-			api.Register(mux, api.Options{Client: kubernetes, Engines: engine.NewSet(postgres.New()), Namespace: namespace, Authenticator: identity.NewAuthenticator(provider, store), Tokens: store, History: store, CredentialLife: credentialLife, LogAudit: logAudit, Log: log}) //nolint:contextcheck // Handlers get the context of their request.
+			authenticator := identity.NewAuthenticator(provider, store)
+			signIn, err := signin.New(catalyst.Resource, provider, authenticator, store, log)
+			if err != nil {
+				return process.Work{}, err
+			}
+			api.Register(mux, api.Options{Client: kubernetes, Engines: engine.NewSet(postgres.New()), Namespace: namespace, Authenticator: authenticator, SignIn: signIn, Tokens: store, History: store, CredentialLife: credentialLife, LogAudit: logAudit, Log: log}) //nolint:contextcheck // Handlers get the context of their request.
 			return process.Work{Run: func(ctx context.Context) error {
 				defer store.Close()
 				// Without the history database nothing can be changed, and access tokens do not work.

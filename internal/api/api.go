@@ -27,6 +27,7 @@ import (
 	"github.com/splittingatom/isotope/internal/identity"
 	"github.com/splittingatom/isotope/internal/objectstore"
 	"github.com/splittingatom/isotope/internal/project"
+	"github.com/splittingatom/isotope/internal/signin"
 	"github.com/splittingatom/isotope/internal/version"
 )
 
@@ -53,7 +54,7 @@ const (
 // DefaultCredentialLife is how long a person's credential lasts (R-CONN-4).
 const DefaultCredentialLife = 8 * time.Hour
 
-// Options are what the server needs. All are required, but OpenStore.
+// Options are what the server needs. All are required, but OpenStore and SignIn.
 type Options struct {
 	// Client reads and writes without a cache, so that what was just changed is seen.
 	Client client.Client
@@ -63,6 +64,8 @@ type Options struct {
 	Namespace     string
 	Authenticator *identity.Authenticator
 	Tokens        identity.TokenStore
+	// SignIn is for people with the console. Without it, every caller needs a credential.
+	SignIn *signin.Service
 	// History has the audit entries and finished operations.
 	History   *history.Store
 	OpenStore objectstore.Opener
@@ -108,7 +111,12 @@ func Register(mux *http.ServeMux, options Options) {
 			next.ServeHTTP(w, r)
 		})
 	}
-	mux.Handle(Base+"/", headers(options.Authenticator.Require(options.Log, inner)))
+	guarded := options.Authenticator.Require(options.Log, inner)
+	if options.SignIn != nil {
+		guarded = options.SignIn.Wrap(guarded)
+		mux.Handle(signin.Base, headers(options.SignIn.Handler()))
+	}
+	mux.Handle(Base+"/", headers(guarded))
 	mux.Handle("GET "+DescriptionPath, headers(inner))
 }
 

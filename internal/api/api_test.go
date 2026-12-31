@@ -34,6 +34,7 @@ import (
 	"github.com/splittingatom/isotope/internal/objectstore/storetest"
 	"github.com/splittingatom/isotope/internal/operation"
 	"github.com/splittingatom/isotope/internal/pgtest"
+	"github.com/splittingatom/isotope/internal/signin"
 )
 
 func TestTheDescriptionIsUpToDate(t *testing.T) {
@@ -56,6 +57,7 @@ type world struct {
 	log      *safeBuffer
 	records  *history.Store
 	server   *pgtest.Operator
+	mux      *http.ServeMux
 }
 
 type safeBuffer struct {
@@ -78,7 +80,7 @@ func newWorld(t *testing.T) *world {
 		t.Fatal(err)
 	}
 	t.Cleanup(records.Close)
-	w := &world{catalyst: catalysttest.New(t), kube: cluster.Client, log: &safeBuffer{}, records: records, server: pgtest.StartOperator(t)}
+	w := &world{mux: http.NewServeMux(), catalyst: catalysttest.New(t), kube: cluster.Client, log: &safeBuffer{}, records: records, server: pgtest.StartOperator(t)}
 	log, stores := slog.New(slog.NewTextHandler(w.log, nil)), &storetest.Memory{}
 	q := func(s string) *resource.Quantity { v := resource.MustParse(s); return &v }
 	ten := int32(10)
@@ -106,11 +108,18 @@ func newWorld(t *testing.T) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mux := http.NewServeMux()
-	api.Register(mux, api.Options{Client: own, Engines: engine.NewSet(postgres.New()), Namespace: "isotope-system", Authenticator: identity.NewAuthenticator(w.catalyst.Provider(t), records), Tokens: records, History: records, LogAudit: true, OpenStore: stores.Open, Log: log})
-	server := httptest.NewServer(mux)
+	server := httptest.NewUnstartedServer(w.mux)
+	w.url = "http://" + server.Listener.Addr().String()
+	w.catalyst.Set(func(c *catalysttest.Catalyst) { c.Resource = w.url })
+	catalyst := w.catalyst.Client(t)
+	authenticator := identity.NewAuthenticator(catalyst, records)
+	signIn, err := signin.New(w.url, catalyst, authenticator, records, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api.Register(w.mux, api.Options{Client: own, Engines: engine.NewSet(postgres.New()), Namespace: "isotope-system", Authenticator: authenticator, SignIn: signIn, Tokens: records, History: records, LogAudit: true, OpenStore: stores.Open, Log: log})
+	server.Start()
 	t.Cleanup(server.Close)
-	w.url = server.URL
 
 	w.catalyst.Set(func(c *catalysttest.Catalyst) {
 		for id, groups := range map[string][]string{"admin": {identity.AdministratorsGroup}, "owner": {"Shop Leads"}, "member": {"Shop"}, "member2": {"Shop"}, "viewer": {"Support"}, "outsider": {"Sales"}} {

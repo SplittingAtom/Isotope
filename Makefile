@@ -8,7 +8,7 @@ ENVTEST_VERSION  := v0.25.3
 ENVTEST_K8S      := 1.35
 BIN              := $(CURDIR)/bin
 
-.PHONY: e2e test-chart test test-go test-console lint lint-go lint-console licences chart tools build generate
+.PHONY: e2e test-browser test-chart test test-go test-console lint lint-go lint-console licences chart tools build generate
 
 # make -j runs the parts side by side.
 test: test-go test-console
@@ -23,15 +23,21 @@ e2e: $(BIN)/kind
 	hack/e2e.sh $(ARGS)
 
 # Writes config/ and the generated Go code, from the types in api/ and the markers in internal/.
-generate: $(BIN)/controller-gen
+generate: $(BIN)/controller-gen console/node_modules
 	$(BIN)/controller-gen object crd paths=./api/... output:crd:dir=config/crd
 	$(BIN)/controller-gen rbac:roleName=isotope-controller webhook paths=./internal/controller/... paths=./internal/admission/... paths=./internal/engine/... output:rbac:dir=config/rbac output:webhook:dir=config/webhook
 	$(BIN)/controller-gen rbac:roleName=isotope-api,fileName=api.yaml paths=./internal/api/... output:rbac:dir=config/rbac
 	go run ./hack/apidescription docs/api/openapi.yaml
+	cd console && npm run generate
 	rm -rf charts/isotope/files && mkdir -p charts/isotope/files && cp -r config/crd config/rbac config/webhook charts/isotope/files/
 
 test-console: console/node_modules
 	cd console && npm test
+
+# The built console in a real browser, against the API server.
+test-browser: $(BIN)/setup-envtest console/node_modules
+	cd console && npx vite build && npx playwright install chromium-headless-shell
+	KUBEBUILDER_ASSETS="$$($(BIN)/setup-envtest use $(ENVTEST_K8S) --bin-dir $(BIN)/envtest -p path)" go test -tags browser -count=1 -run TestConsole -v ./internal/api
 
 lint-go: $(BIN)/golangci-lint
 	go vet ./...

@@ -10,3 +10,5 @@ coverage.out
 CLAUDE.local.md
 .claude/settings.local.json
 .claude/worktrees/
+console/test-results/
+console/playwright-report/

@@ -13,6 +13,8 @@ publicURL: ""
 catalyst:
   # Address of its API, as pods in this cluster reach it.
   url: ""
+  # Address at which people's browsers reach it. Empty when that is the same.
+  publicURL: ""
   # The OAuth client the console signs people in with.
   consoleClientID: ""
   # A Secret in this namespace, made beforehand, with Isotope's key for Catalyst's directory.
@@ -60,6 +62,12 @@ mcp:
   resources:
     requests: {cpu: 20m, memory: 64Mi}
     limits: {memory: 256Mi}
+
+console:
+  replicas: 2
+  resources:
+    requests: {cpu: 10m, memory: 16Mi}
+    limits: {memory: 64Mi}
 
 # Isotope's own Postgres, with audit entries and finished operations. It stays when Isotope is
 # uninstalled.

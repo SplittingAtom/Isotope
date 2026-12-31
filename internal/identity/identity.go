@@ -47,3 +47,22 @@ type Provider interface {
 	// Lookup finds an active person by id. ErrDenied means they are deactivated or gone.
 	Lookup(ctx context.Context, id string) (Person, error)
 }
+
+// Tokens are what the provider gives for one sign-in to the console.
+type Tokens struct {
+	Access, Refresh string
+	ExpiresAt       time.Time
+}
+
+// SignIn is how the provider signs people in to the console. Its errors are those of Provider.
+type SignIn interface {
+	// SignInURL is where to send a browser. challenge is the PKCE challenge of the verifier that
+	// Exchange gets later.
+	SignInURL(state, challenge string) string
+	// Issuer is what the provider calls itself when it sends a person back.
+	Issuer() string
+	Exchange(ctx context.Context, code, verifier string) (Tokens, error)
+	// Refresh uses up the refresh token: using one twice ends the sign-in.
+	Refresh(ctx context.Context, refreshToken string) (Tokens, error)
+	Revoke(ctx context.Context, refreshToken string) error
+}

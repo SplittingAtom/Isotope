@@ -1,0 +1,4 @@
+{{ include "isotope.deployment" (dict "root" . "name" "console" "values" .Values.console "ports" (list (dict "name" "http" "containerPort" 8080))
+  "mounts" (list (dict "name" "tmp" "mountPath" "/tmp")) "volumes" (list (dict "name" "tmp" "emptyDir" (dict "sizeLimit" "64Mi")))) }}
+---
+{{ include "isotope.service" (dict "root" . "name" "console" "port" "http" "number" 80) }}
