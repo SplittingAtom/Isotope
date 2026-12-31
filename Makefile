@@ -9,7 +9,7 @@ ENVTEST_VERSION  := v0.25.3
 ENVTEST_K8S      := 1.35
 BIN              := $(CURDIR)/bin
 
-.PHONY: e2e test-browser test-chart test test-go test-console lint lint-go lint-console licences chart tools build generate
+.PHONY: e2e test-browser test-chart test-journeys test test-go test-console lint lint-go lint-console licences chart tools build generate
 
 # make -j runs the parts side by side.
 test: test-go test-console
@@ -53,6 +53,10 @@ licences:
 # Installs the chart on throwaway clusters.
 test-chart: $(BIN)/helm $(BIN)/kind
 	hack/chart.sh
+
+# Does what people and agents do, with the whole product on a throwaway cluster.
+test-journeys: $(BIN)/helm $(BIN)/kind
+	hack/chart.sh journeys $(ARGS)
 
 chart: $(BIN)/helm
 	$(BIN)/helm lint --strict charts/isotope -f test/chart/values.yaml

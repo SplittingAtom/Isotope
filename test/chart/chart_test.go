@@ -64,7 +64,7 @@ func (s *site) helm(t *testing.T, tag string, settings ...string) (string, error
 	t.Helper()
 	args := []string{"upgrade", "--install", "isotope", "../../charts/isotope", "-n", system, "--create-namespace", "--wait", "--timeout", "10m",
 		"--set", "image.registry=example.com/chart-test,image.tag=" + tag + ",image.pullPolicy=Never,history.storage=1Gi",
-		"--set", "publicURL=" + catalysttest.Resource + ",catalyst.url=" + s.catalyst.URL + ",catalyst.consoleClientID=" + catalysttest.ConsoleClientID + ",catalyst.directoryKeySecret.name=catalyst"}
+		"--set", "publicURL=" + s.catalyst.Resource + ",catalyst.url=" + s.catalyst.URL + ",catalyst.consoleClientID=" + catalysttest.ConsoleClientID + ",catalyst.directoryKeySecret.name=catalyst"}
 	for _, setting := range settings {
 		args = append(args, "--set", setting)
 	}
@@ -160,10 +160,9 @@ func (withKey) RoundTrip(r *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(r)
 }
 
-// use does what a new installation is for: it registers a store and runs a database.
-func (s *site) use(t *testing.T, shape string) {
+// store registers the object store of this cluster.
+func (s *site) store(t *testing.T) {
 	t.Helper()
-	s.forward(t)
 	node := s.kubectl(t, "", "get", "nodes", "-o", `jsonpath={.items[0].status.addresses[?(@.type=="InternalIP")].address}`)
 	// The admission check, the API and the history database all take part in each of these.
 	store := fmt.Sprintf(`{"name":"main","endpointURL":"http://%s:30900","bucket":"backups","region":"us-east-1","keys":{"accessKeyID":%q,"secretAccessKey":%q}}`, node, s.id, s.secret)
@@ -173,6 +172,13 @@ func (s *site) use(t *testing.T, shape string) {
 		}
 		return ""
 	})
+}
+
+// use does what a new installation is for: it registers a store and runs a database.
+func (s *site) use(t *testing.T, shape string) {
+	t.Helper()
+	s.forward(t)
+	s.store(t)
 	within(t, time.Minute, "a project", func() string {
 		if status, _, text := s.ask(t, key, "POST", "/projects", `{"name":"apps","objectStore":"main"}`); status != http.StatusCreated {
 			return fmt.Sprintf("%d %s", status, text)
