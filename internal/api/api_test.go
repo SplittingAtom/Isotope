@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	cnpgv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -81,6 +82,10 @@ func newWorld(t *testing.T) *world {
 	}
 	t.Cleanup(records.Close)
 	w := &world{mux: http.NewServeMux(), catalyst: catalysttest.New(t), kube: cluster.Client, log: &safeBuffer{}, records: records, server: pgtest.StartOperator(t)}
+	// Before anything reads the scheme beside it.
+	if err := cnpgv1.AddToScheme(w.kube.Scheme()); err != nil {
+		t.Fatal(err)
+	}
 	log, stores := slog.New(slog.NewTextHandler(w.log, nil)), &storetest.Memory{}
 	q := func(s string) *resource.Quantity { v := resource.MustParse(s); return &v }
 	ten := int32(10)

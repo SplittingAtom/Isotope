@@ -1,3 +1,5 @@
-{{ include "isotope.deployment" (dict "root" . "name" "mcp" "values" .Values.mcp "ports" (list (dict "name" "http" "containerPort" 8080))) }}
+{{ include "isotope.deployment" (dict "root" . "name" "mcp" "values" .Values.mcp
+  "args" (list "--api-url=http://isotope-api" (printf "--read-only=%v" .Values.mcp.readOnly))
+  "ports" (list (dict "name" "http" "containerPort" 8080))) }}
 ---
 {{ include "isotope.service" (dict "root" . "name" "mcp" "port" "http" "number" 80) }}
