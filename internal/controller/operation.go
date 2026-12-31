@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -36,6 +37,8 @@ const (
 	// failsAfter is how long a database has to have failed before its operation has. Before that
 	// it may be a hiccup.
 	failsAfter = 5 * time.Minute
+	// passesWithin is how long a failure is not spoken of, as it may pass by itself.
+	passesWithin = 30 * time.Second
 	// lingers is how long a finished operation stays. What it is about hears of its end a moment
 	// later, and would make it again if it were gone by then.
 	lingers = 5 * time.Second
@@ -103,6 +106,19 @@ func step(s *v1alpha1.OperationStatus, name, message string) {
 		at = len(s.Steps) - 1
 	}
 	s.Steps[at].Phase, s.Steps[at].Message, s.Steps[at].FinishedAt = v1alpha1.OperationRunning, message, nil
+}
+
+// unsettled is for a failure that has only just been seen. While a database is made or changed,
+// several come and go by themselves, such as a volume that is not there yet, and whoever follows
+// the operation takes them for real. The step it is in goes on.
+func unsettled(s *v1alpha1.OperationStatus, seen *engine.Observed, creating bool) {
+	running := func(o v1alpha1.OperationStep) bool { return !operation.Finished(o.Phase) }
+	if !slices.ContainsFunc(s.Steps, running) {
+		step(s, "Starting", "Waiting for Kubernetes to make what the database needs.")
+	}
+	if creating { // Any other can be changed back at once, which takes a failed one.
+		seen.Phase, seen.Reason, seen.Message = v1alpha1.PhasePending, s.Steps[slices.IndexFunc(s.Steps, running)].Name, s.Message
+	}
 }
 
 // finish ends an operation with the step it is in.
@@ -174,6 +190,8 @@ func (r operations) follow(ctx context.Context, db *v1alpha1.Database, seen *eng
 			step(s, "Checking", "The change is made, and is being checked.")
 		case failing && (seen.Lasting || failingFor >= failsAfter):
 			finish(s, v1alpha1.OperationFailed, seen.Message)
+		case failing && failingFor < passesWithin:
+			unsettled(s, seen, db.Generation == 1)
 		default:
 			step(s, seen.Reason, seen.Message)
 		}
