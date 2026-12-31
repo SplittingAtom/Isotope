@@ -29,10 +29,14 @@ export function ExtensionsPage() {
 
 function Extensions({ db, offered, enabled }: { db: Database; offered: CatalogExtension[]; enabled: string[] }) {
   const [wanted, setWanted] = useState(enabled);
+  const [find, setFind] = useState("");
   const known = new Map(offered.map((e) => [e.name, e]));
   // One that is enabled and no longer on offer can still be disabled.
-  const all = [...offered, ...enabled.filter((name) => !known.has(name)).map((name): CatalogExtension => ({ name }))].toSorted((a, b) => a.name.localeCompare(b.name));
+  const all = [...offered, ...enabled.filter((name) => !known.has(name)).map((name): CatalogExtension => ({ name }))].toSorted(
+    (a, b) => Number(enabled.includes(b.name)) - Number(enabled.includes(a.name)) || a.name.localeCompare(b.name),
+  );
   const always = (name: string) => db.flavor === "vector" && name === "vector";
+  const shown = all.filter(({ name }) => name.includes(find.trim().toLowerCase()));
   const set = ({ name, requires }: CatalogExtension, on: boolean) => {
     if (on) return setWanted([...new Set([...wanted, name, ...(requires ?? [])])]);
     // What needs it goes with it.
@@ -41,19 +45,30 @@ function Extensions({ db, offered, enabled }: { db: Database; offered: CatalogEx
   const about = ({ name, image, preloadLibrary, requires }: CatalogExtension) => {
     if (always(name)) return "A Vector database always has it.";
     if (!known.has(name)) return "It is no longer on offer. Once disabled, it cannot be enabled again.";
-    return [image || preloadLibrary ? "Enabling or disabling it restarts the database." : "Enabled and disabled without a restart.", requires?.length ? `Needs ${requires.join(", ")}.` : ""].join(" ").trim();
+    return [image || preloadLibrary ? "Enabling or disabling it restarts the database." : "", requires?.length ? `Needs ${requires.join(", ")}.` : ""].join(" ").trim();
   };
   const same = wanted.toSorted().join() === enabled.toSorted().join();
   return (
     <Setting
       db={db}
       title="Extensions"
-      about="They are created in the database and removed from it for you. One that tables still use is not removed."
+      long
+      about="They are created in the database and removed from it for you. One that tables still use is not removed. The database restarts only where it says so."
       change={same ? undefined : { postgres: { extensions: wanted } }}
     >
       {(_, disabled) => (
+        <>
+          <input
+            type="search"
+            aria-label="Find an extension"
+            placeholder="Find an extension"
+            value={find}
+            onChange={(event) => setFind(event.target.value)}
+            className="h-9 w-full max-w-xs rounded-md border border-input bg-card px-3 text-sm placeholder:text-muted-foreground"
+          />
+          {shown.length === 0 && <p className="text-sm text-muted-foreground">Nothing on offer has that name.</p>}
         <ul className="grid gap-x-8 gap-y-5 sm:grid-cols-2">
-          {all.map((extension) => (
+          {shown.map((extension) => (
             <li key={extension.name}>
               <Switch
                 label={extension.name}
@@ -65,6 +80,7 @@ function Extensions({ db, offered, enabled }: { db: Database; offered: CatalogEx
             </li>
           ))}
         </ul>
+        </>
       )}
     </Setting>
   );

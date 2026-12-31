@@ -2,6 +2,7 @@ import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { type Database, type DatabaseChange, type Preview, saidOther } from "../../api/client";
 import { isBusy, useChangeDatabase, usePreview } from "../../api/queries";
+import { cn } from "../../lib/cn";
 import { capital } from "../../lib/words";
 import { Button } from "../../ui/button";
 import { Confirm } from "../../ui/dialog";
@@ -30,13 +31,15 @@ interface SettingProps {
   change?: DatabaseChange;
   /** The fields that show their own errors. */
   fields?: string[];
+  /** For a long list: the button stays in view. */
+  long?: boolean;
   /** What the button says. */
   action?: string;
   children: (error: Error | null, disabled: boolean) => ReactNode;
 }
 
 /** A group of settings that are saved together. A change that restarts the database is asked about first. */
-export function Setting({ db, title, about, change, fields = [], action = "Save", children }: SettingProps) {
+export function Setting({ db, title, about, change, fields = [], action = "Save", long, children }: SettingProps) {
   const preview = usePreview(db);
   const save = useChangeDatabase(db, () => toast.success("Saved"));
   const [asked, setAsked] = useState<Preview>();
@@ -60,12 +63,14 @@ save.mutate(wanted, { onSettled: () => setAsked(undefined) });
         }}
       >
         {children(error, disabled)}
-        <Refused>{saidOther(error, ...fields)}</Refused>
-        {db.canManage && (
-          <Button type="submit" intent={change ? "primary" : "secondary"} disabled={!change || pending || disabled}>
-            {pending ? "Saving" : action}
-          </Button>
-        )}
+        <div className={cn("space-y-4 empty:hidden", long && "sticky bottom-0 -mx-5 -mb-5 rounded-b-xl border-t bg-card px-5 py-4")}>
+          <Refused>{saidOther(error, ...fields)}</Refused>
+          {db.canManage && (
+            <Button type="submit" intent={change ? "primary" : "secondary"} disabled={!change || pending || disabled}>
+              {pending ? "Saving" : action}
+            </Button>
+          )}
+        </div>
       </form>
       <Confirm open={!!asked} onClose={() => setAsked(undefined)} title="This restarts the database" action="Save and restart" busy={save.isPending} onConfirm={() => change && apply(change)}>
         <p>{interruption(db)}</p>

@@ -29,7 +29,7 @@ function Parameters({ db, allowed, saved }: { db: Database; allowed: Parameter[]
   const [find, setFind] = useState("");
   // One that was withdrawn since stays until it is taken off.
   const known = new Set(allowed.map(({ name }) => name));
-  const all = [...allowed, ...Object.keys(saved).filter((name) => !known.has(name)).map((name): Parameter => ({ name, type: "enum", values: [saved[name] ?? ""] }))].toSorted((a, b) => a.name.localeCompare(b.name));
+  const all = [...allowed, ...Object.keys(saved).filter((name) => !known.has(name)).map((name): Parameter => ({ name, type: "enum", values: [saved[name] ?? ""] }))].toSorted((a, b) => Number(b.name in saved) - Number(a.name in saved) || a.name.localeCompare(b.name));
   const wanted = Object.fromEntries(Object.entries(values).filter(([, value]) => value.trim() !== ""));
   const changed = all.filter(({ name }) => (wanted[name] ?? "") !== (saved[name] ?? ""));
   const shown = all.filter(({ name }) => name.includes(find.trim().toLowerCase()));
@@ -37,7 +37,8 @@ function Parameters({ db, allowed, saved }: { db: Database; allowed: Parameter[]
     <Setting
       db={db}
       title="Parameters"
-      about="Settings of Postgres that differ from the default. A field that is empty has the default."
+      long
+      about="Settings of Postgres that differ from the default. A field that is empty has the default. Those that are set come first."
       change={changed.length > 0 ? { postgres: { parameters: wanted } } : undefined}
       action={changed.length > 1 ? `Save ${changed.length} changes` : "Save"}
     >
