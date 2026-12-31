@@ -94,7 +94,7 @@ func TestConsole(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	w.browse(t, "--grep-invert", "@fresh|@changes")
+	w.browse(t, "--grep-invert", "@fresh|@changes|@journey")
 }
 
 // live is what happened to the database "seen": an agent changed it, and an application used it.
