@@ -126,18 +126,13 @@ func start(t *testing.T) (c client.Client, removeDatabases func(context.Context)
 			var waits []string
 			for i := range left.Items {
 				db := &left.Items[i]
-				if off := false; db.Spec.Protected() {
-					before := db.DeepCopy()
-					db.Spec.DeletionProtection = &off
-					_ = c.Patch(ctx, db, client.MergeFrom(before))
-				}
-				_ = c.Delete(ctx, db)
+				remove(ctx, c, db)
 				waits = append(waits, db.Name)
 			}
 			return strings.Join(waits, ", ")
 		})
 	}
-	remove := func(ctx context.Context) {
+	removeAll := func(ctx context.Context) {
 		_ = c.DeleteAllOf(ctx, &v1alpha1.UpgradeCheck{}, client.InNamespace(namespace))
 		_ = c.DeleteAllOf(ctx, &v1alpha1.Backup{}, client.InNamespace(namespace))
 		removeDatabases(ctx)
@@ -151,8 +146,8 @@ func start(t *testing.T) (c client.Client, removeDatabases func(context.Context)
 			return ""
 		})
 	}
-	remove(t.Context()) // What an earlier run left.
-	t.Cleanup(func() { remove(ctx) })
+	removeAll(t.Context()) // What an earlier run left.
+	t.Cleanup(func() { removeAll(ctx) })
 	t.Cleanup(func() {
 		if t.Failed() {
 			explain(t)
@@ -196,6 +191,41 @@ func start(t *testing.T) (c client.Client, removeDatabases func(context.Context)
 		return isReady(&p.Status.Status, p.Generation)
 	})
 	return c, removeDatabases
+}
+
+func remove(ctx context.Context, c client.Client, db *v1alpha1.Database) {
+	if off := false; db.Spec.Protected() {
+		before := db.DeepCopy()
+		db.Spec.DeletionProtection = &off
+		_ = c.Patch(ctx, db, client.MergeFrom(before))
+	}
+	_ = c.Delete(ctx, db)
+}
+
+// removeAfter removes databases when the test that uses them has passed. The parts together make
+// more of them than a small machine has room for. After a failure they stay, to look at.
+func removeAfter(t *testing.T, c client.Client, names ...string) {
+	t.Helper()
+	t.Cleanup(func() {
+		if t.Failed() {
+			return
+		}
+		ctx := context.WithoutCancel(t.Context())
+		within(t, 5*time.Minute, strings.Join(names, " and ")+" to be gone", func() string {
+			var left []string
+			for _, name := range names {
+				var db v1alpha1.Database
+				if err := c.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &db); apierrors.IsNotFound(err) {
+					continue
+				} else if err != nil {
+					return err.Error()
+				}
+				remove(ctx, c, &db)
+				left = append(left, name)
+			}
+			return strings.Join(left, ", ")
+		})
+	})
 }
 
 // explain logs what a failure may have left stuck, before it is removed.
@@ -339,6 +369,9 @@ func databases(t *testing.T, c client.Client) {
 		for _, w := range all {
 			t.Run(name(w), func(t *testing.T) {
 				t.Parallel()
+				if w != all[0] { // The next test removes that one.
+					removeAfter(t, c, name(w))
+				}
 				name, began := name(w), time.Now()
 				db := waitReady(t, c, name)
 				t.Logf("ready after %s", time.Since(began).Round(time.Second))

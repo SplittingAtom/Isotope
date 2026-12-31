@@ -40,6 +40,7 @@ func backups(t *testing.T, c client.Client) {
 	})
 
 	const name = "kept"
+	removeAfter(t, c, name)
 	db := &v1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name}, Spec: v1alpha1.DatabaseSpec{
 		Preset: "tiny", Storage: resource.MustParse("1Gi"), Postgres: &v1alpha1.PostgresSpec{Version: "18"}}}
 	if err := c.Create(t.Context(), db); err != nil {

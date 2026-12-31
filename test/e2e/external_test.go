@@ -49,6 +49,7 @@ func (m machine) ask(t *testing.T, host, port, ingress, name, password, options 
 
 func external(t *testing.T, c client.Client) {
 	const name = "outside"
+	removeAfter(t, c, name)
 	const strict = "sslmode=verify-full sslrootcert=/tmp/ca.crt"
 	db := &v1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name}, Spec: v1alpha1.DatabaseSpec{
 		Shape: "single", Preset: "tiny", Storage: resource.MustParse("1Gi"), Postgres: &v1alpha1.PostgresSpec{Version: "18"}}}

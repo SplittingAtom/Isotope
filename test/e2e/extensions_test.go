@@ -27,6 +27,7 @@ func extensions(t *testing.T, c client.Client) {
 		t.Run(version.Major, func(t *testing.T) {
 			t.Parallel()
 			name := "extended-" + version.Major
+			removeAfter(t, c, name)
 			if err := c.Create(t.Context(), &v1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name},
 				Spec: v1alpha1.DatabaseSpec{Preset: "bigger", Storage: resource.MustParse("1Gi"), Postgres: &v1alpha1.PostgresSpec{Version: version.Major}}}); err != nil {
 				t.Fatal(err)

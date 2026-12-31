@@ -24,6 +24,7 @@ func majors(t *testing.T, c client.Client) {
 	create := func(t *testing.T, name string, spec v1alpha1.DatabaseSpec) {
 		t.Helper()
 		spec.Preset, spec.Storage, spec.Postgres.Version = "half", resource.MustParse("1Gi"), "18"
+		removeAfter(t, c, name)
 		if err := c.Create(t.Context(), &v1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name}, Spec: spec}); err != nil {
 			t.Fatal(err)
 		}
@@ -176,6 +177,7 @@ func majors(t *testing.T, c client.Client) {
 		}
 
 		// The way back is a new database.
+		removeAfter(t, c, "epoch-back")
 		r := &v1alpha1.Restore{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "epoch-back"}, Spec: v1alpha1.RestoreSpec{Source: v1alpha1.RestoreSource{Database: earlier.Name}, Target: v1alpha1.RestoreTarget{Name: "epoch-back", Shape: "single"}}}
 		if err := c.Create(t.Context(), r); err != nil {
 			t.Fatal(err)
