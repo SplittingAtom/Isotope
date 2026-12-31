@@ -56,7 +56,7 @@ func upgrades(t *testing.T, c client.Client) {
 	if out, err := sql(t, name, "show server_version"); err != nil || !strings.HasPrefix(out, "18.6") {
 		t.Fatalf("it runs %q, %v", out, err)
 	}
-	_ = startClient(t, name)
+	_ = startClient(t, c, name)
 	waited := startWriters(t, name, first.Status.Endpoints.Pooled)
 	time.Sleep(5 * time.Second)
 	waited(t)

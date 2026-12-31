@@ -127,3 +127,29 @@ spec:
   selector: {app.kubernetes.io/name: isotope-{{ .name }}}
   ports: [{name: {{ .port }}, port: {{ .number }}, targetPort: {{ .port }}}]
 {{- end }}
+
+{{/* The namespace and version of a CloudNativePG that is not from this release, or nothing. */}}
+{{- define "isotope.operator" -}}
+{{- $found := dict }}
+{{- range (lookup "apps/v1" "Deployment" "" "").items }}
+{{- $ours := eq (index (default dict .metadata.annotations) "meta.helm.sh/release-name" | default "") $.Release.Name }}
+{{- $ours = and $ours (eq (index .metadata.annotations "meta.helm.sh/release-namespace" | default "") $.Release.Namespace) }}
+{{- $deployment := . }}
+{{- if eq (index (default dict .metadata.labels) "app.kubernetes.io/name" | default "") "cloudnative-pg" }}
+{{- range .spec.template.spec.containers }}
+{{- if and (not $ours) (regexMatch "/cloudnative-pg(@|:|$)" .image) }}
+{{- $_ := set $found "namespace" $deployment.metadata.namespace }}
+{{- $_ := set $found "version" (regexFind "[0-9]+\\.[0-9]+\\.[0-9]+" (last (splitList "/" .image))) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- toYaml $found }}
+{{- end }}
+
+{{/* Where the CloudNativePG that runs the databases is. */}}
+{{- define "isotope.operatorNamespace" -}}
+{{- $found := include "isotope.operator" . | fromYaml -}}
+{{- $given := (index .Values "cloudnative-pg").namespaceOverride -}}
+{{- $found.namespace | default $given | default (index .Values "plugin-barman-cloud").namespaceOverride | default .Release.Namespace -}}
+{{- end }}

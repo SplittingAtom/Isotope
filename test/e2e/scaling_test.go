@@ -31,12 +31,12 @@ func startWriters(t *testing.T, name, host string) func(t *testing.T) (longest, 
 	pod := "client-" + name
 	in := func(t *testing.T, script string) string {
 		t.Helper()
-		return must(t, "exec", pod, "--", "bash", "-c", script)
+		return must(t, "-n", clients, "exec", pod, "--", "bash", "-c", script)
 	}
-	in(t, fmt.Sprintf(`psql "host=%[1]s user=%[2]s dbname=%[2]s sslmode=require" -qc 'create table written (at timestamptz default now())'
+	in(t, fmt.Sprintf(`psql "host=%[1]s dbname=%[2]s sslmode=require" -qc 'create table written (at timestamptz default now())'
 for w in 1 2 3 4; do
   while :; do
-    PGCONNECT_TIMEOUT=2 timeout 3 psql "host=%[1]s user=%[2]s dbname=%[2]s sslmode=require" -qc 'insert into written default values' 2>/dev/null && date +%%s%%N >>/tmp/$w
+    PGCONNECT_TIMEOUT=2 timeout 3 psql "host=%[1]s dbname=%[2]s sslmode=require" -qc 'insert into written default values' 2>/dev/null && date +%%s%%N >>/tmp/$w
   done </dev/null >/dev/null 2>&1 &
 done
 while sleep 1; do
@@ -128,7 +128,7 @@ func scaling(t *testing.T, c client.Client) {
 		t.Fatal(err)
 	}
 	first := waitReady(t, c, name).Status.Endpoints
-	query := startClient(t, name)
+	query := startClient(t, c, name)
 	waited := startWriters(t, name, first.Pooled)
 	time.Sleep(5 * time.Second)
 	waited(t)

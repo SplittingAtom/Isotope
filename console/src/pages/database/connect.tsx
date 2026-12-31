@@ -38,7 +38,7 @@ export function ConnectPage() {
           .
         </p>
       )}
-      <Part title="Addresses inside the cluster" about="Applications in the cluster use these. They never change.">
+      <Part title="Addresses inside the cluster" about="Applications in the cluster use these. They never change. Only a namespace with a credential gets through to them.">
         <Panel className="p-5">
           {db.endpoints ? (
             <dl className="space-y-4">

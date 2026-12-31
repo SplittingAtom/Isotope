@@ -2,12 +2,14 @@ package controller_test
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	cnpgv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -23,6 +25,28 @@ import (
 	"github.com/splittingatom/isotope/internal/project"
 )
 
+// admits waits until exactly these namespaces get to Postgres, at the instances and the pooler.
+func admits(t *testing.T, c client.Client, db *v1alpha1.Database, want ...string) {
+	t.Helper()
+	for _, name := range []string{db.Name, db.Name + ".pooled"} {
+		eventually(t, "the policy "+name, func() string {
+			var policy networkingv1.NetworkPolicy
+			if err := c.Get(t.Context(), client.ObjectKey{Namespace: db.Namespace, Name: name}, &policy); err != nil {
+				return err.Error()
+			}
+			for _, rule := range policy.Spec.Ingress {
+				if from := rule.From[0].NamespaceSelector; from != nil && len(rule.Ports) == 1 && rule.Ports[0].Port.IntValue() == 5432 {
+					if got := from.MatchExpressions[0].Values; !slices.Equal(got, want) {
+						return fmt.Sprintf("it admits %v, and not %v", got, want)
+					}
+					return ""
+				}
+			}
+			return "it admits nobody"
+		})
+	}
+}
+
 // The roles are in a real Postgres, which stands in for the database's own.
 func TestCredentials(t *testing.T) {
 	cluster := kubetest.StartWithAdmission(t)
@@ -32,7 +56,7 @@ func TestCredentials(t *testing.T) {
 	}
 	startController(t, cluster.AsController(t), webhook.NewServer(webhook.Options{Host: cluster.Webhooks.LocalServingHost, Port: cluster.Webhooks.LocalServingPort, CertDir: cluster.Webhooks.LocalServingCertDir}),
 		func(o *controller.Options) {
-			o.Engines = engine.NewSet(postgres.New(postgres.WithConnection(server.Open)))
+			o.Engines = engine.NewSet(postgres.New(postgres.WithConnection(server.Open), postgres.WithNamespaces(postgres.Namespaces{Isotope: "isotope-system"})))
 			o.Limits.MaxCredentialHours = number(24)
 		})
 	quotaCounting(t, c)
@@ -140,6 +164,7 @@ func TestCredentials(t *testing.T) {
 		}
 	})
 
+	admits(t, c, db, "isotope-system")
 	early := credential("early")
 	create(t, early)
 	becomes(t, early, "WaitingForDatabase")
@@ -149,6 +174,22 @@ func TestCredentials(t *testing.T) {
 	other := credential("other", func(s *v1alpha1.CredentialSpec) { s.Access = v1alpha1.AccessReadOnly })
 	create(t, other)
 	becomes(t, other, "Ready")
+
+	t.Run("their namespaces get to the database, and no others", func(t *testing.T) {
+		admits(t, c, db, "isotope-system", "shop")
+		more := credential("more", in("closing", "more"))
+		create(t, more)
+		admits(t, c, db, "closing", "isotope-system", "shop")
+		if err := c.Delete(t.Context(), more); err != nil {
+			t.Fatal(err)
+		}
+		admits(t, c, db, "isotope-system", "shop")
+		// Somebody who takes a policy away does not open the database.
+		if err := c.Delete(t.Context(), &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: db.Namespace, Name: db.Name}}); err != nil {
+			t.Fatal(err)
+		}
+		admits(t, c, db, "isotope-system", "shop")
+	})
 
 	t.Run("the Secret has all that is needed", func(t *testing.T) {
 		s := secretOf(t, early)

@@ -31,6 +31,7 @@ import (
 func main() {
 	var options controller.Options
 	external := postgres.External{Port: 443}
+	var others postgres.Namespaces
 	var certificates string
 	var port int
 	own := postgres.History{Instances: 2, Storage: resource.MustParse("5Gi")}
@@ -51,6 +52,9 @@ func main() {
 			flags.StringVar(&external.Domain, "external-domain", "", "domain below which databases have a name outside the cluster, all of it leading to Traefik; empty to offer no access from outside")
 			number(flags, "external-port", 1, &external.Port, "port that clients outside the cluster connect to")
 			flags.StringVar(&external.EntryPoint, "external-entry-point", "websecure", "what Traefik calls that port")
+			flags.StringVar(&external.Namespace, "external-namespace", "kube-system", "namespace that Traefik runs in")
+			flags.StringVar(&others.Operator, "operator-namespace", "", "namespace that CloudNativePG runs in, or empty for Isotope's own")
+			flags.StringVar(&others.Monitoring, "monitoring-namespace", "monitoring", "namespace of the Prometheus that scrapes databases")
 			flags.BoolVar(&monitoring, "monitoring", false, "have the cluster's Prometheus scrape every database, by the resource types of the Prometheus Operator")
 			flags.StringVar(&options.MetricsAddress, "metrics-address", "", "address to serve the controller's own metrics at, such as :8081; empty for nowhere")
 			flags.Func("project-namespace-label", "label for the namespace of every project, as name=value; can be repeated", func(value string) error {
@@ -112,7 +116,8 @@ func main() {
 			if err != nil {
 				return process.Work{}, err
 			}
-			with := []postgres.Option{postgres.WithExternal(external), postgres.WithLogs(postgres.PodLogs(pods))}
+			others.Isotope, others.Operator = options.Namespace, cmp.Or(others.Operator, options.Namespace)
+			with := []postgres.Option{postgres.WithExternal(external), postgres.WithNamespaces(others), postgres.WithLogs(postgres.PodLogs(pods))}
 			if monitoring {
 				with = append(with, postgres.WithMonitoring())
 			}

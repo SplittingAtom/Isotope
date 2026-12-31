@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -18,11 +20,31 @@ import (
 	"github.com/splittingatom/isotope/api/v1alpha1"
 )
 
-// startClient starts a pod that has the owner's password and the CA certificate of a
-// database, and returns a function that runs a statement at one of its endpoints.
-func startClient(t *testing.T, name string) func(host, options, statement string) (string, error) {
+// clients is where startClient has its pods.
+const clients = "e2e-clients"
+
+// startClient starts a pod in another namespace that has an owner's credential for a database, and
+// returns a function that runs a statement at one of its endpoints.
+func startClient(t *testing.T, c client.Client, name string) func(host, options, statement string) (string, error) {
 	t.Helper()
-	apply := exec.CommandContext(t.Context(), "kubectl", "-n", namespace, "apply", "-f", "-")
+	if err := c.Create(t.Context(), &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: clients, Labels: map[string]string{"isotope.splittingatom.io/accept-credentials": "true"}}}); err != nil && !apierrors.IsAlreadyExists(err) {
+		t.Fatal(err)
+	}
+	cred := &v1alpha1.Credential{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "client-" + name}, Spec: v1alpha1.CredentialSpec{
+		Database: name, Access: v1alpha1.AccessOwner, Application: &v1alpha1.ApplicationTarget{Namespace: clients, SecretName: name}}}
+	within(t, time.Minute, "a credential", func() string { // One of an earlier run may be on its way out.
+		if err := c.Create(t.Context(), cred); err != nil {
+			return err.Error()
+		}
+		return ""
+	})
+	within(t, time.Minute, "the credential to work", func() string {
+		if err := c.Get(t.Context(), client.ObjectKeyFromObject(cred), cred); err != nil {
+			return err.Error()
+		}
+		return isReady(&cred.Status.Status, cred.Generation)
+	})
+	apply := exec.CommandContext(t.Context(), "kubectl", "-n", clients, "apply", "-f", "-")
 	apply.Stdin = strings.NewReader(fmt.Sprintf(`
 apiVersion: v1
 kind: Pod
@@ -33,20 +55,22 @@ spec:
     - name: psql
       image: ghcr.io/cloudnative-pg/postgresql:18.6-minimal-trixie
       command: [sleep, "3600"]
-      env: [{name: PGPASSWORD, valueFrom: {secretKeyRef: {name: %[1]s-app, key: password}}}]
+      env:
+        - {name: PGPASSWORD, valueFrom: {secretKeyRef: {name: %[1]s, key: password}}}
+        - {name: PGUSER, valueFrom: {secretKeyRef: {name: %[1]s, key: user}}}
       volumeMounts: [{name: ca, mountPath: /ca}]
-  volumes: [{name: ca, secret: {secretName: %[1]s-ca, items: [{key: ca.crt, path: ca.crt}]}}]
+  volumes: [{name: ca, secret: {secretName: %[1]s, items: [{key: ca.crt, path: ca.crt}]}}]
 `, name))
 	if out, err := apply.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	must(t, "wait", "--for=condition=Ready", "pod/client-"+name, "--timeout=120s")
+	must(t, "-n", clients, "wait", "--for=condition=Ready", "pod/client-"+name, "--timeout=120s")
 	t.Cleanup(func() { // What runs in it would go on, and take the machine from other tests.
-		_ = exec.CommandContext(context.WithoutCancel(t.Context()), "kubectl", "-n", namespace, "delete", "pod", "client-"+name, "--wait=false").Run()
+		_ = exec.CommandContext(context.WithoutCancel(t.Context()), "kubectl", "-n", clients, "delete", "pod", "client-"+name, "--wait=false").Run()
 	})
 	return func(host, options, statement string) (string, error) {
-		return kubectl(t, "exec", "client-"+name, "--", "psql", "-qAt", "-c", statement,
-			fmt.Sprintf("host=%s user=%s dbname=%s connect_timeout=5 %s", host, name, name, options))
+		return kubectl(t, "-n", clients, "exec", "client-"+name, "--", "psql", "-qAt", "-c", statement,
+			fmt.Sprintf("host=%s dbname=%s connect_timeout=5 %s", host, name, options))
 	}
 }
 
@@ -78,7 +102,7 @@ func endpoints(t *testing.T, c client.Client) {
 		t.Errorf("%d poolers for a highly available database", n)
 	}
 
-	query := startClient(t, name)
+	query := startClient(t, c, name)
 	if out, err := query(first.Pooled, verified, "create table kept (id int)"); err != nil {
 		t.Fatalf("%s: %v", out, err)
 	}

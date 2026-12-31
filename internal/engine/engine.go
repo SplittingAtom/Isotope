@@ -119,6 +119,9 @@ type Engine interface {
 	// error. Pods that only a new version of Isotope or of what it runs on would make otherwise are
 	// replaced with renew, and left alone without.
 	Reconcile(ctx context.Context, c client.Client, database *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, store Store, renew bool) (Observed, error)
+	// Guard has only these namespaces get to a database over the network, besides what manages and
+	// scrapes it. A new database is closed until then.
+	Guard(ctx context.Context, c client.Client, database *v1alpha1.Database, admitted []string) error
 	// StorageUsed is how many bytes of its storage a running database uses.
 	StorageUsed(ctx context.Context, c client.Client, database *v1alpha1.Database) (int64, error)
 	// Series are what Prometheus knows about a database, once it scrapes it.
