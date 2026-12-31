@@ -151,6 +151,9 @@ func (c *Check) database(ctx context.Context, before, db *v1alpha1.Database) err
 	if days := db.Spec.Backup.RetentionDays; days > c.MaxRetentionDays && (before == nil || days > before.Spec.Backup.RetentionDays) {
 		return invalid.At("spec.backup.retentionDays", "backups can be kept for at most %d days here, and %d were requested", c.MaxRetentionDays, days)
 	}
+	if err := putOff(before, db); err != nil {
+		return err
+	}
 	p, err := c.projectOf(ctx, db)
 	if err != nil {
 		return err
@@ -189,6 +192,21 @@ func (c *Check) free(ctx context.Context, db *v1alpha1.Database) error {
 		if b.Spec.Database == db.Name && b.DeletionTimestamp.IsZero() && b.Status.Phase != v1alpha1.PhaseReady && b.Status.Phase != v1alpha1.PhaseFailed {
 			return &invalid.Busy{Message: fmt.Sprintf("the backup %q of the database %q is still running, and only one operation runs at a time; try again when it has finished, or delete it", b.Name, db.Name)}
 		}
+	}
+	return nil
+}
+
+// putOff refuses to put a minor upgrade off when there is none, or beyond the limit (R-UPG-2).
+func putOff(before, db *v1alpha1.Database) error {
+	until := db.Spec.UpgradeNotBefore
+	if until == nil || before != nil && equality.Semantic.DeepEqual(before.Spec.UpgradeNotBefore, until) {
+		return nil
+	}
+	if before == nil || before.Status.Upgrade == nil {
+		return invalid.At("spec.upgradeNotBefore", "there is no upgrade for the database %q to put off", db.Name)
+	}
+	if limit := before.Status.Upgrade.DeferrableUntil; until.After(limit.Time) {
+		return invalid.At("spec.upgradeNotBefore", "the upgrade of the database %q can be put off until %s, and %s was requested", db.Name, limit.UTC().Format(time.RFC3339), until.UTC().Format(time.RFC3339))
 	}
 	return nil
 }

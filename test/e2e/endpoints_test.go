@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"context"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -40,6 +41,9 @@ spec:
 		t.Fatalf("%v: %s", err, out)
 	}
 	must(t, "wait", "--for=condition=Ready", "pod/client-"+name, "--timeout=120s")
+	t.Cleanup(func() { // What runs in it would go on, and take the machine from other tests.
+		_ = exec.CommandContext(context.WithoutCancel(t.Context()), "kubectl", "-n", namespace, "delete", "pod", "client-"+name, "--wait=false").Run()
+	})
 	return func(host, options, statement string) (string, error) {
 		return kubectl(t, "exec", "client-"+name, "--", "psql", "-qAt", "-c", statement,
 			fmt.Sprintf("host=%s user=%s dbname=%s connect_timeout=5 %s", host, name, name, options))

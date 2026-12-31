@@ -98,6 +98,10 @@ type DatabaseSpec struct {
 	// MaintenanceWindow overrides the project's.
 	// +optional
 	MaintenanceWindow *MaintenanceWindow `json:"maintenanceWindow,omitempty"`
+	// UpgradeNotBefore puts a minor upgrade off, up to the administrator's limit. It then comes in
+	// the first maintenance window from this time on.
+	// +optional
+	UpgradeNotBefore *metav1.Time `json:"upgradeNotBefore,omitempty"`
 	// +optional
 	Exposure Exposure `json:"exposure,omitempty"`
 	// Postgres holds what only Postgres has.
@@ -163,6 +167,11 @@ type PostgresSpec struct {
 	// Version is the major version, such as "18". The catalog says which are on offer.
 	// +kubebuilder:validation:Pattern=`^[1-9][0-9]$`
 	Version string `json:"version"`
+	// Release is the published release that the database was last upgraded to, as its status names
+	// it. The maintenance window sets it, and so does who applies an upgrade early.
+	// +kubebuilder:validation:MaxLength=30
+	// +optional
+	Release string `json:"release,omitempty"`
 	// Extensions to have enabled, by the name CREATE EXTENSION takes.
 	// +listType=set
 	// +kubebuilder:validation:MaxItems=50
@@ -194,6 +203,23 @@ type DatabaseStatus struct {
 	StorageUsedPercent int32 `json:"storageUsedPercent,omitempty"`
 	// +optional
 	Recovery *RecoveryStatus `json:"recovery,omitempty"`
+	// Upgrade is the minor upgrade that waits for its maintenance window.
+	// +optional
+	Upgrade *UpgradeStatus `json:"upgrade,omitempty"`
+}
+
+// UpgradeStatus is a minor upgrade that was published and not applied yet.
+type UpgradeStatus struct {
+	// Version it brings, such as "18.5".
+	Version string `json:"version"`
+	// Release is what to set in the spec to have it now.
+	Release string `json:"release"`
+	// Since is when an upgrade was first there for this database.
+	Since metav1.Time `json:"since"`
+	// DueAt is when it is applied.
+	DueAt metav1.Time `json:"dueAt"`
+	// DeferrableUntil is how far it can be put off.
+	DeferrableUntil metav1.Time `json:"deferrableUntil"`
 }
 
 // Endpoints are host names inside the cluster.

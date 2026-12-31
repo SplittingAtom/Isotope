@@ -28,7 +28,7 @@ func main() {
 	options := controller.Options{Engines: engine.NewSet(postgres.New())}
 	var certificates string
 	var port int
-	var credentialHours *int32
+	var credentialHours, deferralDays *int32
 	os.Exit(process.Main("isotope-controller", process.Binary{
 		Flags: func(flags *flag.FlagSet) {
 			flags.StringVar(&options.Namespace, "namespace", cmp.Or(os.Getenv("POD_NAMESPACE"), "isotope-system"), "namespace Isotope runs in")
@@ -40,6 +40,9 @@ func main() {
 			hours := int32(controller.DefaultMaxCredentialLife / time.Hour)
 			number(flags, "max-credential-hours", 1, &hours, "most hours a person's credential can last")
 			credentialHours = &hours
+			days := int32(controller.DefaultMaxUpgradeDeferral / (24 * time.Hour))
+			number(flags, "max-upgrade-deferral-days", 0, &days, "most days that a minor upgrade can be put off")
+			deferralDays = &days
 			options.AuditDays, options.OperationsDays = 730, 365
 			number(flags, "keep-audit-days", 1, &options.AuditDays, "days that audit entries are kept")
 			number(flags, "keep-operations-days", 1, &options.OperationsDays, "days that finished operations are kept")
@@ -70,6 +73,7 @@ func main() {
 		Setup: func(ctx context.Context, log *slog.Logger, _ *http.ServeMux) (process.Work, error) {
 			options.Log = log
 			options.MaxCredentialLife = time.Duration(*credentialHours) * time.Hour
+			options.MaxUpgradeDeferral = max(time.Duration(*deferralDays)*24*time.Hour, time.Second)
 			cluster, err := ctrl.GetConfig()
 			if err != nil {
 				return process.Work{}, fmt.Errorf("no access to a Kubernetes cluster: %w", err)

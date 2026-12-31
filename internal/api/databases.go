@@ -82,6 +82,8 @@ type Database struct {
 	CreatedAt          time.Time         `json:"createdAt"`
 	CanManage          bool              `json:"canManage" doc:"Whether you may change it."`
 	RunningVersion     string            `json:"runningVersion,omitempty" example:"18.7"`
+	Upgrade            *Upgrade          `json:"upgrade,omitempty" doc:"The minor upgrade that waits for the maintenance window."`
+	UpgradeNotBefore   *time.Time        `json:"upgradeNotBefore,omitempty" doc:"Until when it was put off."`
 	Instances          int32             `json:"instances"`
 	ReadyInstances     int32             `json:"readyInstances"`
 	Endpoints          *Endpoints        `json:"endpoints,omitempty"`
@@ -146,6 +148,7 @@ func databaseOf(who identity.Principal, p *v1alpha1.Project, db *v1alpha1.Databa
 		CanManage:      who.May(identity.ManageDatabase, identity.Target{Project: p.Name, Groups: p.Spec.Groups, Database: db.Name, CreatedBy: db.Annotations[AnnotationCreatedBy]}),
 		RunningVersion: db.Status.Version, Instances: db.Status.Instances, ReadyInstances: db.Status.ReadyInstances, Status: statusOf(db, db.Status.Status), Operation: current(db)}
 	out.StorageUsedPercent = db.Status.StorageUsedPercent
+	out.Upgrade, out.UpgradeNotBefore = upgradeOf(db.Status.Upgrade), timeOf(spec.UpgradeNotBefore)
 	if storage := meta.FindStatusCondition(db.Status.Conditions, v1alpha1.ConditionStorage); storage != nil && storage.Status == metav1.ConditionFalse {
 		out.StorageWarning = storage.Message
 	}
@@ -251,30 +254,29 @@ func (s *server) databases(api huma.API) {
 			OnDatabase
 			Body DatabaseChange
 		}) (*body[Database], error) {
-			var db *v1alpha1.Database
-			err := s.retried(func() (err error) {
-				if db, err = s.database(ctx, in.Project, in.Database, identity.ManageDatabase); err != nil {
-					return err
+			return s.alter(ctx, in.OnDatabase, func(db *v1alpha1.Database) error { return in.Body.apply(&db.Spec) })
+		})
+	add(api, s, "databases", "apply-upgrade", http.MethodPost, "/projects/{project}/databases/{database}/upgrade", "Apply a waiting minor upgrade now, and not in the maintenance window. It restarts the database", http.StatusOK,
+		func(ctx context.Context, in *OnDatabase) (*body[Database], error) {
+			return s.alter(ctx, *in, func(db *v1alpha1.Database) error {
+				if db.Status.Upgrade == nil || db.Spec.Postgres == nil {
+					return refuse(http.StatusConflict, "there is no upgrade for the database %q; it runs Postgres %s", db.Name, db.Status.Version)
 				}
-				before := db.DeepCopy()
-				if err := in.Body.apply(&db.Spec); err != nil {
-					return err
-				}
-				note(ctx, func(e *history.Entry) { e.Detail = differences(&before.Spec, &db.Spec) })
-				name := stampChange(caller(ctx), before, db)
-				if name == "" {
-					return nil
-				}
-				if err := s.change(ctx, db, before); err != nil {
-					return err
-				}
-				note(ctx, func(e *history.Entry) { e.Operation = name })
+				db.Spec.Postgres.Release = db.Status.Upgrade.Release
+				// An earlier deferral was for this one, and not for the next.
+				db.Spec.UpgradeNotBefore = nil
 				return nil
 			})
-			if err != nil {
-				return nil, err
-			}
-			return s.answer(ctx, in.Project, db)
+		})
+	add(api, s, "databases", "defer-upgrade", http.MethodPost, "/projects/{project}/databases/{database}/upgrade/deferral", "Put a waiting minor upgrade off", http.StatusOK,
+		func(ctx context.Context, in *struct {
+			OnDatabase
+			Body Deferral
+		}) (*body[Database], error) {
+			return s.alter(ctx, in.OnDatabase, func(db *v1alpha1.Database) error {
+				db.Spec.UpgradeNotBefore = &metav1.Time{Time: in.Body.Until.Truncate(time.Second)}
+				return nil
+			})
 		})
 	add(api, s, "databases", previewChange, http.MethodPost, "/projects/{project}/databases/{database}/preview", "What a change would do, and whether it restarts the database, without making it", http.StatusOK,
 		func(ctx context.Context, in *struct {
@@ -356,6 +358,54 @@ func (s *server) databases(api huma.API) {
 			}
 			return listed(out), nil
 		})
+}
+
+// Upgrade is a minor upgrade that waits for the database's maintenance window.
+type Upgrade struct {
+	Version         string    `json:"version" doc:"What it brings." example:"18.8"`
+	Since           time.Time `json:"since" doc:"When an upgrade was first there."`
+	DueAt           time.Time `json:"dueAt" doc:"When it is applied."`
+	DeferrableUntil time.Time `json:"deferrableUntil" doc:"How far it can be put off."`
+}
+
+func upgradeOf(u *v1alpha1.UpgradeStatus) *Upgrade {
+	if u == nil {
+		return nil
+	}
+	return &Upgrade{u.Version, u.Since.UTC(), u.DueAt.UTC(), u.DeferrableUntil.UTC()}
+}
+
+// Deferral says until when.
+type Deferral struct {
+	Until time.Time `json:"until" doc:"The upgrade comes in the first maintenance window from then on. A time that has passed takes an earlier deferral back."`
+}
+
+// alter changes a database's spec, as an operation of the caller.
+func (s *server) alter(ctx context.Context, in OnDatabase, change func(*v1alpha1.Database) error) (*body[Database], error) {
+	var db *v1alpha1.Database
+	err := s.retried(func() (err error) {
+		if db, err = s.database(ctx, in.Project, in.Database, identity.ManageDatabase); err != nil {
+			return err
+		}
+		before := db.DeepCopy()
+		if err := change(db); err != nil {
+			return err
+		}
+		note(ctx, func(e *history.Entry) { e.Detail = differences(&before.Spec, &db.Spec) })
+		name := stampChange(caller(ctx), before, db)
+		if name == "" {
+			return nil
+		}
+		if err := s.change(ctx, db, before); err != nil {
+			return err
+		}
+		note(ctx, func(e *history.Entry) { e.Operation = name })
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.answer(ctx, in.Project, db)
 }
 
 // DeletedDatabase is one whose backups are still there.

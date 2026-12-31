@@ -199,6 +199,12 @@ spec:
                       says which may be set.
                     maxProperties: 100
                     type: object
+                  release:
+                    description: |-
+                      Release is the published release that the database was last upgraded to, as its status names
+                      it. The maintenance window sets it, and so does who applies an upgrade early.
+                    maxLength: 30
+                    type: string
                   version:
                     description: Version is the major version, such as "18". The catalog
                       says which are on offer.
@@ -252,6 +258,12 @@ spec:
                   only when somebody asks.
                 pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                 x-kubernetes-int-or-string: true
+              upgradeNotBefore:
+                description: |-
+                  UpgradeNotBefore puts a minor upgrade off, up to the administrator's limit. It then comes in
+                  the first maintenance window from this time on.
+                format: date-time
+                type: string
             required:
             - preset
             - storage
@@ -404,6 +416,36 @@ spec:
                   uses.
                 format: int32
                 type: integer
+              upgrade:
+                description: Upgrade is the minor upgrade that waits for its maintenance
+                  window.
+                properties:
+                  deferrableUntil:
+                    description: DeferrableUntil is how far it can be put off.
+                    format: date-time
+                    type: string
+                  dueAt:
+                    description: DueAt is when it is applied.
+                    format: date-time
+                    type: string
+                  release:
+                    description: Release is what to set in the spec to have it now.
+                    type: string
+                  since:
+                    description: Since is when an upgrade was first there for this
+                      database.
+                    format: date-time
+                    type: string
+                  version:
+                    description: Version it brings, such as "18.5".
+                    type: string
+                required:
+                - deferrableUntil
+                - dueAt
+                - release
+                - since
+                - version
+                type: object
               version:
                 description: Version running now, such as "18.4".
                 type: string

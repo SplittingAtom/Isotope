@@ -27,6 +27,10 @@ import (
 // says otherwise.
 const DefaultMaxCredentialLife = 7 * 24 * time.Hour
 
+// DefaultMaxUpgradeDeferral is the longest a minor upgrade can be put off unless the installation
+// says otherwise.
+const DefaultMaxUpgradeDeferral = 28 * 24 * time.Hour
+
 // Options are the settings of an installation.
 type Options struct {
 	// Namespace the control plane runs in. Its replicas agree there on which one acts.
@@ -35,6 +39,10 @@ type Options struct {
 	DefaultQuota v1alpha1.Quota
 	// MaxRetentionDays is the most a database's backups are kept.
 	MaxRetentionDays int32
+	// MaxUpgradeDeferral is the longest a minor upgrade can be put off; left out, four weeks.
+	MaxUpgradeDeferral time.Duration
+	// Clock is for tests.
+	Clock func() time.Time
 	// MaxCredentialLife is the longest a person's credential lasts.
 	MaxCredentialLife time.Duration
 	// DefaultProject is created in a new installation, or none when empty.
@@ -130,7 +138,8 @@ func New(cluster *rest.Config, options Options) (ctrl.Manager, error) {
 	if err := (&projectReconciler{Client: manager.GetClient(), live: manager.GetAPIReader(), namespace: options.Namespace, defaults: options.DefaultQuota}).setup(manager); err != nil {
 		return nil, err
 	}
-	if err := (&databaseReconciler{Client: manager.GetClient(), engines: options.Engines, stores: stores, operations: operations}).setup(manager); err != nil {
+	if err := (&databaseReconciler{Client: manager.GetClient(), engines: options.Engines, stores: stores, operations: operations,
+		maxDeferral: cmp.Or(options.MaxUpgradeDeferral, DefaultMaxUpgradeDeferral), clock: options.Clock}).setup(manager); err != nil {
 		return nil, err
 	}
 	if err := manager.Add(&firstInstall{client: manager.GetClient(), live: manager.GetAPIReader(), project: options.DefaultProject, engines: options.Engines, log: options.Log}); err != nil {
