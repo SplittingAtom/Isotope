@@ -9,7 +9,7 @@ export function Tabs({ label, tabs }: { label: string; tabs: { to: string; label
         <NavLink
           key={to}
           to={to}
-          end
+          end={to === "."}
           className={({ isActive }) =>
             cn("border-b-2 px-3 py-2 text-sm font-medium whitespace-nowrap transition-colors duration-150", isActive ? "border-primary" : "border-transparent text-muted-foreground hover:text-foreground")
           }

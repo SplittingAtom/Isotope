@@ -142,7 +142,40 @@ test("a major upgrade is checked, rehearsed and made, and says the way back firs
   await dialog.getByLabel("Type epoch to confirm").fill("epoch");
   await accessible(page);
   await dialog.getByRole("button", { name: "Upgrade" }).click();
-  await expect(major.getByText(/It was upgraded from Postgres 18\.90 to 19/)).toBeVisible({ timeout: 100_000 });
+
+  // It is followed on a screen of its own, which can be left.
+  await expect(page).toHaveURL(/\/upgrades\/epoch-/);
+  const screen = page.getByRole("region", { name: "Progress of the upgrade" });
+  await expect(screen.getByRole("heading", { name: "Upgrading to Postgres 19" })).toBeVisible();
+  await expect(screen.getByRole("listitem")).toHaveCount(6);
+  await expect(screen.locator("[aria-current=step]")).toContainText("Running");
+  await accessible(page);
+  await page.getByRole("link", { name: "Back to upgrades" }).click();
+  await expect(major).toContainText("An upgrade is running.");
+  // The database of this test is away too shortly to see it, so the API's answer is one from the middle.
+  const ago = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString();
+  const step = (name: string, seconds: number, phase = "Succeeded") => ({ name, phase, message: "", startedAt: ago(seconds) });
+  await page.route("**/operations/epoch-*", async (route) => {
+    const real = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...real, phase: "Running", finishedAt: undefined, startedAt: ago(75), steps: [step("BackingUp", 75), step("Stopping", 64), step("Upgrading", 59, "Running")] } });
+  });
+  await major.getByRole("link", { name: "Show its progress" }).click();
+  await expect(screen.getByRole("status").first()).toHaveText("The upgrade is running. The database is offline for now.");
+  await expect(screen).toContainText(/It has been offline for \d+ seconds/);
+  await expect(screen.locator("[aria-current=step]")).toContainText("Upgrade its files");
+  await accessible(page);
+  await page.unrouteAll();
+  await expect(screen.getByText("The upgrade is complete. The database is online.")).toBeVisible({ timeout: 100_000 });
+  await expect(screen.getByRole("listitem").filter({ hasText: "Done" })).toHaveCount(6);
+  await expect(screen.getByText(/It was upgraded from Postgres 18\.90 to 19/)).toBeVisible();
+  await accessible(page);
+  const { steps } = await read(page, `operations/${page.url().split("/").at(-1)}`);
+  expect(steps.map(({ name }: { name: string }) => name)).toEqual(expect.arrayContaining(["BackingUp", "Stopping", "Upgrading", "FirstBackup"]));
+
+  await page.getByRole("link", { name: "History" }).click();
+  await page.getByRole("link", { name: /major/i }).first().click();
+  await expect(screen).toContainText("The upgrade is complete.");
+  await page.getByRole("link", { name: "Back to upgrades" }).click();
   await ready(page);
   await expect(major).toContainText("There is no later version on offer.");
 

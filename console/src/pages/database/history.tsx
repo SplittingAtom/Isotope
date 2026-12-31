@@ -1,3 +1,4 @@
+import { Link } from "react-router";
 import type { Operation } from "../../api/client";
 import { useOperations } from "../../api/insight";
 import { lasted } from "../../lib/moment";
@@ -57,7 +58,13 @@ function Entry({ operation: o }: { operation: Operation }) {
   return (
     <tr>
       <th scope="row" className="font-medium">
-        {operations[o.type] ?? capital(o.type)}
+        {o.type === "major-upgrade" ? (
+          <Link to={`../upgrades/${o.name}`} className="rounded-sm underline underline-offset-4">
+            {operations[o.type]}
+          </Link>
+        ) : (
+          (operations[o.type] ?? capital(o.type))
+        )}
         {o.message && (o.phase !== "Succeeded" || o.type.startsWith("superuser")) && <p className="mt-0.5 max-w-prose text-xs font-normal text-pretty text-muted-foreground">{o.message}</p>}
       </th>
       <td>

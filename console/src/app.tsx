@@ -24,6 +24,7 @@ import { OverviewPage } from "./pages/database/overview";
 import { ParametersPage as DatabaseParametersPage } from "./pages/database/parameters";
 import { QueriesPage } from "./pages/database/queries";
 import { SettingsPage } from "./pages/database/settings";
+import { UpgradeProgressPage } from "./pages/database/upgrade-progress";
 import { UpgradesPage } from "./pages/database/upgrades";
 import { DatabasesPage } from "./pages/databases";
 import { ProjectSettingsPage } from "./pages/project-settings";
@@ -76,6 +77,7 @@ export const routes: RouteObject[] = [
           { path: "parameters", element: <DatabaseParametersPage /> },
           { path: "backups", element: <BackupsPage /> },
           { path: "upgrades", element: <UpgradesPage /> },
+          { path: "upgrades/:operation", element: <UpgradeProgressPage /> },
           { path: "settings", element: <SettingsPage /> },
         ],
       },

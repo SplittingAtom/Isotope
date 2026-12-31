@@ -336,7 +336,7 @@ func (p postgres) arrive(ctx context.Context, c client.Client, db *v1alpha1.Data
 		now := metav1.Now()
 		next.ServingAt = &now
 	}
-	reason, message := "BackingUp", "The database serves again. The first backup of the new version is being taken."
+	reason, message := "FirstBackup", "The database serves again. The first backup of the new version is being taken."
 	if !next.Analyzed {
 		left, err := p.analyze(ctx, c, db)
 		switch {
