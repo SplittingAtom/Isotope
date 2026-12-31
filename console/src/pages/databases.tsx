@@ -1,6 +1,6 @@
 import { Plus, Search } from "lucide-react";
 import { useState } from "react";
-import { Link, useLocation, useParams, useSearchParams } from "react-router";
+import { Link, Navigate, useLocation, useParams, useSearchParams } from "react-router";
 import type { Database } from "../api/client";
 import { useDatabases, useMe, useProjects } from "../api/queries";
 import { databaseStatus } from "../lib/status";
@@ -15,6 +15,7 @@ export function DatabasesPage() {
   const { project: name } = useParams();
   const { key } = useLocation();
   const projects = useProjects();
+  const { data: me } = useMe();
   const databases = useDatabases();
   const project = projects.data?.find((p) => p.name === name);
   const error = projects.error ?? databases.error;
@@ -31,6 +32,8 @@ export function DatabasesPage() {
       </Empty>
     );
   }
+  // In a new installation there is something to do first.
+  if (!name && me?.administrator && databases.data.length === 0 && projects.data.every(({ objectStore }) => !objectStore)) return <Navigate to="/setup" replace />;
   if (projects.data.length === 0) return <NoProjects />;
   const mayCreate = (project ? [project] : projects.data).some(({ role }) => role !== "viewer");
   const shown = name ? databases.data.filter((db) => db.project === name) : databases.data;

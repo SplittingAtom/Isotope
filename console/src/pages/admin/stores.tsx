@@ -68,7 +68,7 @@ export function StoresPage() {
         }
       </Loaded>
       <FormDialog open={registering} onClose={() => setRegistering(false)} title="Register an object store" about="Isotope writes, reads and deletes a small file to test it. It keeps the keys in a Kubernetes Secret, and shows them to nobody.">
-        <Register done={() => setRegistering(false)} />
+        <RegisterStore done={() => setRegistering(false)} inDialog />
       </FormDialog>
       <FormDialog open={!!keysOf} onClose={() => setKeysOf("")} title={`Replace the keys of ${keysOf}`} about="They are tested first. If they do not work, the present keys stay in use.">
         <Keys name={keysOf} done={() => setKeysOf("")} />
@@ -92,7 +92,8 @@ export function StoresPage() {
   );
 }
 
-function Register({ done }: { done: () => void }) {
+/** Asks for a store and its keys, tests them, and keeps them if they work. */
+export function RegisterStore({ done, inDialog }: { done?: () => void; inDialog?: boolean }) {
   const register = useRegisterStore();
   const [store, setStore] = useState({ name: "main", endpointURL: "", bucket: "", prefix: "", region: "" });
   const [keys, setKeys] = useState({ accessKeyId: "", secretAccessKey: "" });
@@ -102,7 +103,7 @@ function Register({ done }: { done: () => void }) {
     <Form
       action="Test and register"
       doing="Testing"
-      cancel={<Cancel />}
+      cancel={inDialog && <Cancel />}
       busy={register.isPending}
       ready={!!(store.name && store.bucket && keys.accessKeyId && keys.secretAccessKey)}
       error={error}

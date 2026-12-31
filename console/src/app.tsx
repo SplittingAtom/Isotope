@@ -16,6 +16,7 @@ import { OverviewPage } from "./pages/database/overview";
 import { SettingsPage } from "./pages/database/settings";
 import { DatabasesPage } from "./pages/databases";
 import { ProjectSettingsPage } from "./pages/project-settings";
+import { SetupPage } from "./pages/setup";
 import { SignedOutPage } from "./pages/signed-out";
 import { Shell } from "./shell/shell";
 import { buttonStyle } from "./ui/button";
@@ -42,6 +43,7 @@ export const routes: RouteObject[] = [
           { path: "limits", element: <LimitsPage /> },
         ],
       },
+      { path: "/setup", element: <SetupPage /> },
       { path: "/create", element: <CreatePage /> },
       {
         path: "/projects/:project/databases/:database",
