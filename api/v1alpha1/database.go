@@ -47,6 +47,7 @@ type Database struct {
 
 // DatabaseSpec keeps what any engine has apart from the postgres section.
 //
+// +kubebuilder:validation:XValidation:rule="has(self.origin) == has(oldSelf.origin) && (!has(self.origin) || self.origin == oldSelf.origin)",message="the origin of a database cannot change"
 // +kubebuilder:validation:XValidation:rule="self.engine != 'postgres' || has(self.postgres)",message="a postgres database needs a postgres section with a version"
 type DatabaseSpec struct {
 	// Engine that runs the database.
@@ -102,6 +103,35 @@ type DatabaseSpec struct {
 	// Postgres holds what only Postgres has.
 	// +optional
 	Postgres *PostgresSpec `json:"postgres,omitempty"`
+	// Origin is where a restored database came from. A Restore sets it.
+	// +optional
+	Origin *Origin `json:"origin,omitempty"`
+}
+
+// Origin is the backups a database was made from.
+type Origin struct {
+	// From is the database they are of.
+	From string `json:"from"`
+	// Database is the name that the data has inside: that of the first database it was in.
+	// +kubebuilder:validation:MinLength=1
+	Database string `json:"database"`
+	// Path is their folder in the project's object store.
+	// +kubebuilder:validation:MinLength=1
+	Path string `json:"path"`
+	// BackupID is the engine's own name of one backup, to restore exactly that.
+	// +optional
+	BackupID string `json:"backupID,omitempty"`
+	// PointInTime to restore to. Without it and a backup, it is the latest state.
+	// +optional
+	PointInTime *metav1.Time `json:"pointInTime,omitempty"`
+}
+
+// Inside is the name that a database with these settings has within its engine.
+func Inside(name string, s *DatabaseSpec) string {
+	if s.Origin != nil {
+		return s.Origin.Database
+	}
+	return name
 }
 
 // BackupPolicy is what can be chosen about the backups every database has.

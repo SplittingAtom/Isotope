@@ -141,6 +141,9 @@ func (r *backupReconciler) take(ctx context.Context, b *v1alpha1.Backup) (engine
 		return engine.ObservedBackup{}, err
 	}
 	b.Status.Engine = e.Name()
+	if b.Status.Settings == nil {
+		b.Status.Settings = db.Spec.DeepCopy()
+	}
 	return e.Backup(ctx, r.Client, &db, b, store)
 }
 
@@ -178,6 +181,11 @@ func (r *backupReconciler) giveUp(ctx context.Context, b *v1alpha1.Backup) error
 	}
 	if problem != "" {
 		return fmt.Errorf("it cannot be reached, because %s", problem)
+	}
+	if name, err := restoring(ctx, r.stores.live, b.Namespace, b.Status.Path); err != nil {
+		return err
+	} else if name != "" {
+		return fmt.Errorf("the database %q is being restored from there", name)
 	}
 	inUse, err := r.inUse(ctx, e, b, store)
 	if err != nil {

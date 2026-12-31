@@ -143,8 +143,8 @@ func (s *server) backup(ctx context.Context, in *OnBackup, action identity.Actio
 	db := &v1alpha1.Database{}
 	if err := s.Client.Get(ctx, client.ObjectKey{Namespace: b.Namespace, Name: b.Spec.Database}, db); client.IgnoreNotFound(err) != nil {
 		return nil, err
-	} else if err != nil {
-		db = nil
+	} else if err != nil || b.CreationTimestamp.Before(&db.CreationTimestamp) {
+		db = nil // It is of an earlier one, which had the name.
 	}
 	if !who.May(action, aboutBackup(p, &b, db)) {
 		return nil, s.forbidden(who, p.Spec.Groups, action)

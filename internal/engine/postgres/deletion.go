@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"time"
@@ -9,6 +10,8 @@ import (
 	cnpgv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/splittingatom/isotope/api/v1alpha1"
@@ -39,7 +42,7 @@ func (p postgres) Preserve(ctx context.Context, c client.Client, db *v1alpha1.Da
 	if cluster.Status.CurrentPrimary == "" {
 		return nil, "", nil // It never ran, so there is nothing in it.
 	}
-	points, err := recovery(ctx, c, db, store)
+	points, err := recovery(ctx, c, db, &cluster, store)
 	if err != nil {
 		return nil, "", err
 	}
@@ -61,6 +64,11 @@ func (p postgres) Preserve(ctx context.Context, c client.Client, db *v1alpha1.Da
 	if cluster.Annotations[hibernationAnnotation] == "on" && meta.IsStatusConditionTrue(cluster.Status.Conditions, hibernationAnnotation) {
 		return points, "", nil
 	}
+	if cluster.Annotations[hibernationAnnotation] != "on" {
+		if at, err := p.Mark(ctx, c, db, false); err == nil {
+			metav1.SetMetaDataAnnotation(&cluster.ObjectMeta, markedAnnotation, at.UTC().Format(time.RFC3339))
+		}
+	}
 	if err := hibernate(ctx, c, &cluster, "on"); err != nil {
 		return nil, "", err
 	}
@@ -71,7 +79,7 @@ func (p postgres) Preserve(ctx context.Context, c client.Client, db *v1alpha1.Da
 		if err := p.archiveNow(ctx, c, db); err != nil {
 			return nil, "The database does not stop, and its last changes are not in its backups: " + err.Error() + ".", nil
 		}
-		points, err = recovery(ctx, c, db, store)
+		points, err = recovery(ctx, c, db, &cluster, store)
 		return points, "", err
 	}
 	return nil, "The database is being stopped, so that its last changes are in its backups.", nil
@@ -81,12 +89,16 @@ func hibernate(ctx context.Context, c client.Client, cluster *cnpgv1.Cluster, to
 	if cluster.Annotations[hibernationAnnotation] == to {
 		return nil
 	}
-	before := cluster.DeepCopy()
-	if cluster.Annotations == nil {
-		cluster.Annotations = map[string]string{}
+	// Another annotation may have been set on it, so the patch says both.
+	annotations := map[string]string{hibernationAnnotation: to}
+	if at := cluster.Annotations[markedAnnotation]; at != "" {
+		annotations[markedAnnotation] = at
 	}
-	cluster.Annotations[hibernationAnnotation] = to
-	return c.Patch(ctx, cluster, client.MergeFrom(before))
+	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": annotations}})
+	if err != nil {
+		return err
+	}
+	return c.Patch(ctx, cluster, client.RawPatch(types.MergePatchType, patch))
 }
 
 // archiveNow has the primary end the piece of the log it is writing, and waits until that is in

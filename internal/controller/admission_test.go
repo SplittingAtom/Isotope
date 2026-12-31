@@ -216,6 +216,33 @@ func TestAdmission(t *testing.T) {
 			Application: &v1alpha1.ApplicationTarget{Namespace: "shop", SecretName: "db"}}}), `has no database "gone"`)
 		refused(t, c.Create(t.Context(), &v1alpha1.Restore{ObjectMeta: in, Spec: v1alpha1.RestoreSpec{Source: v1alpha1.RestoreSource{Database: "gone"}, Target: v1alpha1.RestoreTarget{Name: "pair"}}}),
 			`already has a database "pair"`)
+		restore := func(from v1alpha1.RestoreSource, to v1alpha1.RestoreTarget) error {
+			return c.Create(t.Context(), &v1alpha1.Restore{ObjectMeta: in, Spec: v1alpha1.RestoreSpec{Source: from, Target: to}}, client.DryRunAll)
+		}
+		copied := v1alpha1.RestoreTarget{Name: "copied"}
+		refused(t, restore(v1alpha1.RestoreSource{Database: "gone"}, copied), `there is no database "gone", and no backups of a deleted one`)
+		refused(t, restore(v1alpha1.RestoreSource{Database: "pair"}, copied), `"pair" has no complete backup yet`)
+		refused(t, restore(v1alpha1.RestoreSource{Database: "pair", Backup: "none"}, copied), `there is no backup "none" of a database "pair"`)
+		now, early := metav1.Now(), metav1.NewTime(time.Now().Add(-time.Hour))
+		past := &v1alpha1.DeletedDatabase{ObjectMeta: metav1.ObjectMeta{Namespace: "iso-apps", Name: "past"}, Spec: v1alpha1.DeletedDatabaseSpec{UID: "12345678-0000", Database: database("past", nil).Spec,
+			Version: "18.4", Path: "apps/past-12345678", EarliestPoint: &early, LatestPoint: &now, DeletedAt: now, ExpiresAt: metav1.NewTime(time.Now().Add(time.Hour))}}
+		if err := c.Create(t.Context(), past); err != nil {
+			t.Fatal(err)
+		}
+		future := metav1.NewTime(time.Now().Add(time.Minute))
+		refused(t, restore(v1alpha1.RestoreSource{Database: "past", PointInTime: &future}, copied), `can be restored to a time from`, "latest state")
+		refused(t, restore(v1alpha1.RestoreSource{Database: "past", Backup: "b", PointInTime: &now}, copied), "not both")
+		refused(t, restore(v1alpha1.RestoreSource{Database: "past"}, v1alpha1.RestoreTarget{Name: "copied", Storage: amount("1Gi")}), "1Gi was requested, and the source has 20Gi")
+		refused(t, restore(v1alpha1.RestoreSource{Database: "past"}, copied), "CPU: 1 requested, 0 available of 1", "databases: 1 requested, 0 available of 3")
+		foreign := database("copied", func(db *v1alpha1.Database) {
+			db.Spec.Origin = &v1alpha1.Origin{From: "past", Database: "past", Path: "other/past-12345678"}
+		})
+		refused(t, c.Create(t.Context(), foreign), `not a folder with backups of project "apps"`)
+		foreign.Spec.Origin.Path = "apps/../other"
+		refused(t, c.Create(t.Context(), foreign), `not a folder with backups of project "apps"`)
+		if err := c.Delete(t.Context(), past); err != nil {
+			t.Fatal(err)
+		}
 		refused(t, c.Create(t.Context(), project("unknown-store", "nowhere")), `no object store "nowhere"`)
 		negative := project("negative", "")
 		negative.Spec.Quota.Storage = amount("-1Gi")

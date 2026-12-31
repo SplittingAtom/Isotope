@@ -627,6 +627,16 @@ components:
       required:
         - items
       type: object
+    ListRestore:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/Restore"
+          type: array
+      required:
+        - items
+      type: object
     ListToken:
       additionalProperties: false
       properties:
@@ -845,6 +855,47 @@ components:
           description: A limit left out is the installation's default.
       required:
         - name
+      type: object
+    NewRestore:
+      additionalProperties: false
+      properties:
+        backup:
+          description: A named backup of it.
+          type: string
+        database:
+          description: The database to restore from, which may have been deleted. It is not touched.
+          minLength: 1
+          type: string
+        name:
+          description: Name of the new database.
+          examples:
+            - notes-restored
+          maxLength: 40
+          minLength: 1
+          pattern: ^[a-z]([-a-z0-9]*[a-z0-9])?$
+          patternDescription: lowercase letters, digits and dashes, starting with a letter
+          type: string
+        pointInTime:
+          description: A time to restore to, to the second. Without it and without a backup, the new database is a copy of the latest state.
+          format: date-time
+          type: string
+        preset:
+          description: As in the source when left out.
+          type: string
+        shape:
+          description: As in the source when left out.
+          enum:
+            - single
+            - highly-available
+          type: string
+        storage:
+          description: As in the source when left out, and never less.
+          examples:
+            - 20Gi
+          type: string
+      required:
+        - name
+        - database
       type: object
     NewToken:
       additionalProperties: false
@@ -1369,6 +1420,41 @@ components:
       required:
         - kind
         - name
+      type: object
+    Restore:
+      additionalProperties: false
+      properties:
+        backup:
+          type: string
+        createdAt:
+          format: date-time
+          type: string
+        database:
+          description: The database it is made from.
+          type: string
+        id:
+          type: string
+        name:
+          description: The new database.
+          type: string
+        pointInTime:
+          format: date-time
+          type: string
+        project:
+          type: string
+        restoredTo:
+          description: The time the new database starts from.
+          format: date-time
+          type: string
+        status:
+          $ref: "#/components/schemas/Status"
+      required:
+        - project
+        - id
+        - name
+        - database
+        - createdAt
+        - status
       type: object
     Status:
       additionalProperties: false
@@ -4229,6 +4315,207 @@ paths:
       summary: One operation, to follow it until it has succeeded or failed
       tags:
         - operations
+  /api/v1/projects/{project}/restores:
+    get:
+      operationId: list-restores
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListRestore"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: The restores of a project
+      tags:
+        - restores
+    post:
+      operationId: restore-database
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewRestore"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Restore"
+          description: Created
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: Make a new database from a backup, a point in time or the latest state of another
+      tags:
+        - restores
+  /api/v1/projects/{project}/restores/{restore}:
+    get:
+      operationId: get-restore
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+        - description: The id of the restore.
+          in: path
+          name: restore
+          required: true
+          schema:
+            description: The id of the restore.
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Restore"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: How far a restore is
+      tags:
+        - restores
   /api/v1/tokens:
     get:
       operationId: list-tokens

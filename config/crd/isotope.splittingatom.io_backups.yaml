@@ -181,6 +181,207 @@ spec:
               phase:
                 description: Phase sums up the state in one word.
                 type: string
+              settings:
+                description: Settings the database had. A restore of the backup makes
+                  one with the same.
+                properties:
+                  backup:
+                    default:
+                      retentionDays: 7
+                    description: BackupPolicy is what can be chosen about the backups
+                      every database has.
+                    properties:
+                      retentionDays:
+                        default: 7
+                        description: RetentionDays is how far back the database can
+                          be restored to.
+                        format: int32
+                        minimum: 1
+                        type: integer
+                    type: object
+                  deletionProtection:
+                    description: |-
+                      DeletionProtection refuses a delete while it is on. Left out, it is on for a
+                      highly available database and off for a single one.
+                    type: boolean
+                  engine:
+                    default: postgres
+                    description: Engine that runs the database.
+                    enum:
+                    - postgres
+                    type: string
+                    x-kubernetes-validations:
+                    - message: the engine of a database cannot change
+                      rule: self == oldSelf
+                  exposure:
+                    description: Exposure is about access from outside the cluster.
+                    properties:
+                      allowedAddresses:
+                        description: AllowedAddresses are the address ranges that
+                          may connect, in CIDR form.
+                        items:
+                          maxLength: 43
+                          type: string
+                          x-kubernetes-validations:
+                          - message: an allowed address is a range such as 203.0.113.7/32
+                            rule: isCIDR(self)
+                        maxItems: 50
+                        type: array
+                        x-kubernetes-list-type: set
+                      external:
+                        type: boolean
+                    type: object
+                    x-kubernetes-validations:
+                    - message: external access needs at least one entry in allowedAddresses,
+                        such as 203.0.113.7/32
+                      rule: '!has(self.external) || !self.external || (has(self.allowedAddresses)
+                        && self.allowedAddresses.size() > 0)'
+                  flavor:
+                    default: standard
+                    description: 'Flavor is a preset: "vector" is "standard" with
+                      pgvector enabled and memory set for it.'
+                    enum:
+                    - standard
+                    - vector
+                    type: string
+                    x-kubernetes-validations:
+                    - message: the flavor of a database cannot change; enable the
+                        vector extension instead
+                      rule: self == oldSelf
+                  maintenanceWindow:
+                    description: MaintenanceWindow overrides the project's.
+                    properties:
+                      day:
+                        enum:
+                        - monday
+                        - tuesday
+                        - wednesday
+                        - thursday
+                        - friday
+                        - saturday
+                        - sunday
+                        type: string
+                      startUTC:
+                        description: StartUTC is a time of day in UTC, such as "02:00".
+                        pattern: ^([01][0-9]|2[0-3]):[0-5][0-9]$
+                        type: string
+                    required:
+                    - day
+                    - startUTC
+                    type: object
+                  origin:
+                    description: Origin is where a restored database came from. A
+                      Restore sets it.
+                    properties:
+                      backupID:
+                        description: BackupID is the engine's own name of one backup,
+                          to restore exactly that.
+                        type: string
+                      database:
+                        description: 'Database is the name that the data has inside:
+                          that of the first database it was in.'
+                        minLength: 1
+                        type: string
+                      from:
+                        description: From is the database they are of.
+                        type: string
+                      path:
+                        description: Path is their folder in the project's object
+                          store.
+                        minLength: 1
+                        type: string
+                      pointInTime:
+                        description: PointInTime to restore to. Without it and a backup,
+                          it is the latest state.
+                        format: date-time
+                        type: string
+                    required:
+                    - database
+                    - from
+                    - path
+                    type: object
+                  postgres:
+                    description: Postgres holds what only Postgres has.
+                    properties:
+                      extensions:
+                        description: Extensions to have enabled, by the name CREATE
+                          EXTENSION takes.
+                        items:
+                          maxLength: 63
+                          type: string
+                        maxItems: 50
+                        type: array
+                        x-kubernetes-list-type: set
+                      parameters:
+                        additionalProperties:
+                          type: string
+                        description: Parameters that differ from their default. The
+                          ParameterPolicy says which may be set.
+                        maxProperties: 100
+                        type: object
+                      version:
+                        description: Version is the major version, such as "18". The
+                          catalog says which are on offer.
+                        pattern: ^[1-9][0-9]$
+                        type: string
+                    required:
+                    - version
+                    type: object
+                  preset:
+                    description: Preset names the ComputePreset that gives the database
+                      its CPU and memory.
+                    minLength: 1
+                    type: string
+                  readReplicas:
+                    default: 0
+                    description: ReadReplicas on top of what the shape has.
+                    format: int32
+                    maximum: 5
+                    minimum: 0
+                    type: integer
+                  shape:
+                    default: single
+                    description: Shape is one instance, or a primary and a replica
+                      on different nodes.
+                    enum:
+                    - single
+                    - highly-available
+                    type: string
+                  state:
+                    default: running
+                    description: |-
+                      State the database should be in. A stopped one keeps its storage, backups, credentials
+                      and endpoints.
+                    enum:
+                    - running
+                    - stopped
+                    type: string
+                  storage:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: Storage of each instance. It can grow and never shrink.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  storageGrowthLimit:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: |-
+                      StorageGrowthLimit turns on automatic growth, up to this size. Left out, storage grows
+                      only when somebody asks.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                required:
+                - preset
+                - storage
+                type: object
+                x-kubernetes-validations:
+                - message: the origin of a database cannot change
+                  rule: has(self.origin) == has(oldSelf.origin) && (!has(self.origin)
+                    || self.origin == oldSelf.origin)
+                - message: a postgres database needs a postgres section with a version
+                  rule: self.engine != 'postgres' || has(self.postgres)
               size:
                 anyOf:
                 - type: integer

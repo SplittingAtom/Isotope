@@ -140,6 +140,37 @@ spec:
                     - day
                     - startUTC
                     type: object
+                  origin:
+                    description: Origin is where a restored database came from. A
+                      Restore sets it.
+                    properties:
+                      backupID:
+                        description: BackupID is the engine's own name of one backup,
+                          to restore exactly that.
+                        type: string
+                      database:
+                        description: 'Database is the name that the data has inside:
+                          that of the first database it was in.'
+                        minLength: 1
+                        type: string
+                      from:
+                        description: From is the database they are of.
+                        type: string
+                      path:
+                        description: Path is their folder in the project's object
+                          store.
+                        minLength: 1
+                        type: string
+                      pointInTime:
+                        description: PointInTime to restore to. Without it and a backup,
+                          it is the latest state.
+                        format: date-time
+                        type: string
+                    required:
+                    - database
+                    - from
+                    - path
+                    type: object
                   postgres:
                     description: Postgres holds what only Postgres has.
                     properties:
@@ -217,6 +248,9 @@ spec:
                 - storage
                 type: object
                 x-kubernetes-validations:
+                - message: the origin of a database cannot change
+                  rule: has(self.origin) == has(oldSelf.origin) && (!has(self.origin)
+                    || self.origin == oldSelf.origin)
                 - message: a postgres database needs a postgres section with a version
                   rule: self.engine != 'postgres' || has(self.postgres)
               deletedAt:

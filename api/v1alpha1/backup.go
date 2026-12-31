@@ -51,6 +51,9 @@ type BackupStatus struct {
 	Path string `json:"path,omitempty"`
 	// +optional
 	ID string `json:"id,omitempty"`
+	// Settings the database had. A restore of the backup makes one with the same.
+	// +optional
+	Settings *DatabaseSpec `json:"settings,omitempty"`
 	// CompletedAt is the time a restore of this backup returns to.
 	// +optional
 	CompletedAt *metav1.Time `json:"completedAt,omitempty"`

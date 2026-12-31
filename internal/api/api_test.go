@@ -335,6 +335,9 @@ func TestAPI(t *testing.T) {
 			{"DELETE", "/projects/shop/backups/by-admin", "", []int{0, 0, 0, 403, 403, 404}},
 			{"POST", "/projects/shop/databases", `{"name":"x-%s","preset":"none","storage":"1Gi","postgres":{"version":"18"}}`, []int{422, 422, 422, 422, 403, 404}},
 			{"DELETE", "/projects/shop/databases/mine", "", []int{0, 0, 0, 403, 403, 404}},
+			// It has no backup yet, which whoever may copy it is told.
+			{"POST", "/projects/shop/restores", `{"name":"copy-%s","database":"mine"}`, []int{422, 422, 422, 403, 403, 404}},
+			{"GET", "/projects/shop/restores", "", []int{200, 200, 200, 200, 200, 404}},
 			{"PATCH", "/projects/shop", `{"maintenanceWindow":{"day":"monday","startUTC":"03:00"}}`, []int{200, 200, 403, 403, 403, 404}},
 			{"PATCH", "/projects/shop", `{"quota":{"cpu":"5"}}`, []int{200, 403, 403, 403, 403, 404}},
 			{"PATCH", "/projects/shop", `{"objectStore":"main"}`, []int{200, 403, 403, 403, 403, 404}},
@@ -533,7 +536,8 @@ func TestAPI(t *testing.T) {
 		if a := w.must(t, "key-owner", "DELETE", "/projects/shop/databases/held", "", 409); !strings.Contains(a.text, "turn it off first") {
 			t.Error(a.text)
 		}
-		past := &v1alpha1.DeletedDatabase{ObjectMeta: metav1.ObjectMeta{Namespace: "iso-shop", Name: "past"}, Spec: v1alpha1.DeletedDatabaseSpec{UID: "12345678-0000",
+		now := metav1.Now()
+		past := &v1alpha1.DeletedDatabase{ObjectMeta: metav1.ObjectMeta{Namespace: "iso-shop", Name: "past", Annotations: map[string]string{api.AnnotationCreatedBy: "member"}}, Spec: v1alpha1.DeletedDatabaseSpec{UID: "12345678-0000", EarliestPoint: &now, LatestPoint: &now,
 			Database: v1alpha1.DatabaseSpec{Preset: "small", Storage: resource.MustParse("1Gi"), Postgres: &v1alpha1.PostgresSpec{Version: "18"}},
 			Version:  "18.4", Path: "shop/past-12345678", DeletedAt: metav1.Now(), ExpiresAt: metav1.NewTime(time.Now().Add(time.Hour))}}
 		if err := w.kube.Create(t.Context(), past); err != nil {
@@ -543,6 +547,19 @@ func TestAPI(t *testing.T) {
 			t.Error(a.text)
 		}
 		w.must(t, "key-outsider", "GET", "/projects/shop/deleted-databases", "", 404)
+		w.must(t, "key-member2", "POST", "/projects/shop/restores", `{"name":"stolen","database":"past"}`, 403)
+		w.must(t, "key-owner", "POST", "/projects/shop/restores", `{"name":"held","database":"past"}`, 422)
+		made := w.must(t, "key-member", "POST", "/projects/shop/restores", `{"name":"revived","database":"past"}`, 201)
+		eventually(t, "the restored database", func() string {
+			db := w.call(t, "key-viewer", "GET", "/projects/shop/databases/revived", "")
+			if db.status != 200 || db.at("createdBy.id") != "member" || db.at("operation.type") != "restore" {
+				return db.text
+			}
+			return ""
+		})
+		if r := w.must(t, "key-viewer", "GET", "/projects/shop/restores/"+made.at("id").(string), "", 200); r.at("name") != "revived" || r.at("database") != "past" || r.at("restoredTo") == nil {
+			t.Error(r.text)
+		}
 		if a := w.must(t, "key-owner", "POST", "/projects/shop/databases", `{"name":"past",`+small+`}`, 422); !strings.Contains(a.text, "can still be restored") {
 			t.Error(a.text)
 		}

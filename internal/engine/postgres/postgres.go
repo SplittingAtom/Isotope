@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	cnpgv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	"github.com/jackc/pgx/v5"
@@ -200,6 +201,12 @@ func (p postgres) Reconcile(ctx context.Context, c client.Client, db *v1alpha1.D
 	if err := own(ctx, c, db, db.Name, archive(db, store)); err != nil {
 		return engine.Observed{}, err
 	}
+	if running != nil && db.Spec.State == v1alpha1.StateStopped && running.Annotations[hibernationAnnotation] != "on" {
+		// One that does not answer is stopped all the same.
+		if at, err := p.Mark(ctx, c, db, false); err == nil {
+			cluster.Annotations[markedAnnotation] = at.UTC().Format(time.RFC3339)
+		}
+	}
 	if err := own(ctx, c, db, db.Name, cluster); err != nil {
 		return engine.Observed{}, err
 	}
@@ -210,7 +217,7 @@ func (p postgres) Reconcile(ctx context.Context, c client.Client, db *v1alpha1.D
 	}
 	before, attached := logical, extensionsOf(cluster)
 	logical = &cnpgv1.Database{ObjectMeta: metav1.ObjectMeta{Name: db.Name, Namespace: db.Namespace}, Spec: cnpgv1.DatabaseSpec{
-		ClusterRef: corev1.LocalObjectReference{Name: db.Name}, Name: db.Name, Owner: db.Name,
+		ClusterRef: corev1.LocalObjectReference{Name: db.Name}, Name: inside(db), Owner: inside(db),
 		// Deleting this object must never drop data.
 		ReclaimPolicy: cnpgv1.DatabaseReclaimRetain,
 	}}
@@ -235,11 +242,21 @@ func (p postgres) Reconcile(ctx context.Context, c client.Client, db *v1alpha1.D
 	}
 	o, err := observe(ctx, c, db, cluster, running)
 	o.Endpoints = endpoints(db)
+	if err == nil && o.Phase == v1alpha1.PhaseStopped {
+		o.Recovery, err = recovery(ctx, c, db, running, store)
+	}
+	if err == nil && o.Phase == v1alpha1.PhaseReady && db.Spec.Origin != nil && !cleaned(running) {
+		o.Phase, o.Reason, o.Message = v1alpha1.PhasePending, "RemovingCredentials", "The credentials of the source are being removed."
+		if err := p.clean(ctx, c, db, running); err != nil {
+			o.Message += " It is tried again: " + err.Error() + "."
+		}
+		return o, nil
+	}
 	if err == nil && o.Phase == v1alpha1.PhaseReady {
 		if err := first(ctx, c, db); err != nil {
 			return o, err
 		}
-		o.Recovery, err = recovery(ctx, c, db, store)
+		o.Recovery, err = recovery(ctx, c, db, running, store)
 	}
 	return o, err
 }
@@ -357,8 +374,16 @@ func describe(db *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, catalog 
 		hibernation = "on"
 	}
 	resources := corev1.ResourceList{corev1.ResourceCPU: preset.CPU, corev1.ResourceMemory: preset.Memory}
+	annotations := map[string]string{versionAnnotation: version, extensionsAnnotation: string(definitions), hibernationAnnotation: hibernation}
+	if cleaned(running) {
+		annotations[cleanedAnnotation] = "true"
+	}
+	if running != nil && hibernation == "on" && marked(running) != nil {
+		annotations[markedAnnotation] = running.Annotations[markedAnnotation]
+	}
+	start, sources := bootstrap(db)
 	return &cnpgv1.Cluster{
-		ObjectMeta: metav1.ObjectMeta{Name: db.Name, Namespace: db.Namespace, Annotations: map[string]string{versionAnnotation: version, extensionsAnnotation: string(definitions), hibernationAnnotation: hibernation}},
+		ObjectMeta: metav1.ObjectMeta{Name: db.Name, Namespace: db.Namespace, Annotations: annotations},
 		Spec: cnpgv1.ClusterSpec{
 			Instances:         instances,
 			ImageName:         image,
@@ -373,16 +398,15 @@ func describe(db *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, catalog 
 			Resources:               corev1.ResourceRequirements{Requests: resources, Limits: resources},
 			ResourcesUpdateStrategy: cnpgv1.ResourcesUpdateStrategyInPlace,
 			PrimaryUpdateMethod:     cnpgv1.PrimaryUpdateMethodSwitchover,
-			// One logical database, and an owner that is an ordinary role: no superuser, and no
-			// right to create databases or roles.
-			Bootstrap: &cnpgv1.BootstrapConfiguration{InitDB: &cnpgv1.BootstrapInitDB{Database: db.Name, Owner: db.Name, PostInitApplicationSQL: firstSQL(db.Name)}},
+			Bootstrap:               start,
+			ExternalClusters:        sources,
 			// The operator's certificate names its own services. The pooler presents the same one.
 			Certificates: &cnpgv1.CertificatesConfiguration{ServerAltDNSNames: hostNames(poolerName(db), db.Namespace)},
 			Plugins:      backupPlugins(db),
 			PostgresConfiguration: cnpgv1.PostgresConfiguration{
 				Parameters: parameters,
 				// The operator ends pg_hba with a rule that accepts connections without TLS too.
-				PgHBA:               []string{"hostnossl all all all reject"},
+				PgHBA:               access(db, running),
 				Extensions:          images,
 				AdditionalLibraries: preload,
 			},
@@ -437,6 +461,16 @@ func observe(ctx context.Context, c client.Client, db *v1alpha1.Database, wanted
 			o.Phase, o.Reason, o.Message = v1alpha1.PhaseFailed, "NoNode", why
 			return o, nil
 		}
+	}
+	if db.Spec.Origin != nil && o.ReadyInstances == 0 {
+		if failed, err := unrestorable(ctx, c, db); err != nil {
+			return o, err
+		} else if failed {
+			o.Phase, o.Reason, o.Message = v1alpha1.PhaseFailed, "RestoreFailed", "The database could not be restored. Its last change may be earlier than the time that was asked for; delete this one and restore to an earlier time, or to the latest state."
+			return o, nil
+		}
+		o.Reason, o.Message = "Restoring", "The database is being restored from its backups."
+		return o, nil
 	}
 	switch running.Status.Phase {
 	case cnpgv1.PhaseHealthy:

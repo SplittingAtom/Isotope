@@ -80,6 +80,11 @@ func (r *deletedReconciler) expire(ctx context.Context, d *v1alpha1.DeletedDatab
 	if e.BackupPath(was, store) != d.Spec.Path {
 		return fmt.Errorf("the folder %q is not that of the database %q", d.Spec.Path, d.Name)
 	}
+	if name, err := restoring(ctx, r.stores.live, d.Namespace, d.Spec.Path); err != nil {
+		return err
+	} else if name != "" {
+		return fmt.Errorf("the database %q is being restored from them", name)
+	}
 	var backups v1alpha1.BackupList
 	if err := r.stores.live.List(ctx, &backups, client.InNamespace(d.Namespace)); err != nil {
 		return err
@@ -112,6 +117,11 @@ func (r *databaseReconciler) remember(ctx context.Context, e engine.Engine, db *
 	d := &v1alpha1.DeletedDatabase{ObjectMeta: metav1.ObjectMeta{Name: db.Name, Namespace: db.Namespace, Finalizers: []string{deletedFinalizer}},
 		Spec: v1alpha1.DeletedDatabaseSpec{UID: db.UID, Database: db.Spec, Version: db.Status.Version, Path: e.BackupPath(db, store), EarliestPoint: points.EarliestPoint, LatestPoint: points.LatestPoint,
 			DeletedAt: now, ExpiresAt: metav1.NewTime(now.AddDate(0, 0, int(max(db.Spec.Backup.RetentionDays, 1))))}}
+	for _, name := range []string{v1alpha1.AnnotationCreatedBy, v1alpha1.AnnotationCreatedByName} {
+		if value := db.Annotations[name]; value != "" {
+			metav1.SetMetaDataAnnotation(&d.ObjectMeta, name, value)
+		}
+	}
 	err := r.Create(ctx, d)
 	if !apierrors.IsAlreadyExists(err) {
 		return err

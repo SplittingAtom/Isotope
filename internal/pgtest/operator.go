@@ -50,6 +50,9 @@ func login(ctx context.Context, server, database, user, password string) (*pgx.C
 	if user != "" {
 		config.User, config.Password = user, password
 	}
+	if user == "isotope" {
+		config.RuntimeParams["role"] = "isotope_admin" // As Isotope itself does.
+	}
 	return pgx.ConnectConfig(ctx, config)
 }
 
@@ -63,7 +66,10 @@ func (o *Operator) Open(ctx context.Context, c client.Client, db *v1alpha1.Datab
 	if err := o.make(ctx, c, db, password); err != nil {
 		return nil, err
 	}
-	return o.As(ctx, db.Name, "isotope", password)
+	o.mu.Lock()
+	server := o.servers[db.Name]
+	o.mu.Unlock()
+	return login(ctx, server, db.Name, "isotope", password)
 }
 
 func (o *Operator) make(ctx context.Context, c client.Client, db *v1alpha1.Database, password string) error {

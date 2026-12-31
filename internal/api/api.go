@@ -30,7 +30,7 @@ import (
 	"github.com/splittingatom/isotope/internal/version"
 )
 
-// +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=projects;databases;backups;objectstores;computepresets;postgrescatalogs;parameterpolicies;credentials,verbs=get;list;create;update;patch;delete
+// +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=projects;databases;backups;restores;objectstores;computepresets;postgrescatalogs;parameterpolicies;credentials,verbs=get;list;create;update;patch;delete
 // To admit a namespace is to set a label on it.
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;patch
 // +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=objectstores/finalizers,verbs=update
@@ -45,9 +45,9 @@ const (
 
 	// AnnotationCreatedBy is the id of the person who created a database, who may manage it as a
 	// member.
-	AnnotationCreatedBy = "isotope.splittingatom.io/created-by"
+	AnnotationCreatedBy = v1alpha1.AnnotationCreatedBy
 	// AnnotationCreatedByName is that person's name at the time, for showing.
-	AnnotationCreatedByName = "isotope.splittingatom.io/created-by-name"
+	AnnotationCreatedByName = v1alpha1.AnnotationCreatedByName
 )
 
 // DefaultCredentialLife is how long a person's credential lasts (R-CONN-4).
@@ -133,6 +133,7 @@ func describe(mux *http.ServeMux, options Options) huma.API {
 	s.databases(api)
 	s.credentials(api)
 	s.backups(api)
+	s.restores(api)
 	s.operations(api)
 	s.platform(api)
 	return api
