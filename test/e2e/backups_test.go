@@ -47,7 +47,7 @@ func backups(t *testing.T, c client.Client) {
 	}
 	waitReady(t, c, name)
 	contents := objectstore.Open(store(), storeKeys)
-	path := objectstore.Path(project, name+"-"+string(db.UID)[:8])
+	path := objectstore.Path(project, name+"-"+string(db.UID)[:8]+"-"+db.Spec.Postgres.Version)
 	inStore := func(t *testing.T) []string {
 		t.Helper()
 		ids, err := contents.Folders(t.Context(), path+"/base/")
