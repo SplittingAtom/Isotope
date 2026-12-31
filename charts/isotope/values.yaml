@@ -37,9 +37,11 @@ controller:
     limits: {memory: 512Mi}
   # The project that a new installation starts with. Empty for none.
   defaultProject: default
-  # Limits of a project that sets none.
+  # The limits of the installation, until a platform administrator sets others in the console.
   defaultQuota: {cpu: "8", memory: 16Gi, storage: 200Gi, databases: 10}
   maxRetentionDays: 35
+  # How long a person's credential lasts when they do not say, and at most.
+  credentialHours: 8
   maxCredentialHours: 168
   maxUpgradeDeferralDays: 28
   keepAuditDays: 730
@@ -52,8 +54,6 @@ api:
   resources:
     requests: {cpu: 50m, memory: 128Mi}
     limits: {memory: 512Mi}
-  # How long a person's credential lasts when they do not say.
-  credentialLife: 8h
   # Write audit entries to the log too, for a log system to collect.
   logAudit: false
 

@@ -19,6 +19,7 @@ import (
 	"github.com/splittingatom/isotope/internal/history"
 	"github.com/splittingatom/isotope/internal/operation"
 	"github.com/splittingatom/isotope/internal/project"
+	"github.com/splittingatom/isotope/internal/settings"
 )
 
 // +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=operations,verbs=get;list;watch;create;update;delete
@@ -247,9 +248,9 @@ func (r *keeper) Reconcile(ctx context.Context, request ctrl.Request) (ctrl.Resu
 
 // pruner removes records that are older than the administrator keeps them.
 type pruner struct {
-	history                   History
-	auditDays, operationsDays int32
-	log                       *slog.Logger
+	history  History
+	settings settings.Source
+	log      *slog.Logger
 }
 
 const pruneEvery = time.Hour
@@ -258,7 +259,12 @@ const pruneEvery = time.Hour
 func (p *pruner) Start(ctx context.Context) error {
 	for {
 		now := time.Now()
-		if err := p.history.Prune(ctx, now.AddDate(0, 0, -int(p.auditDays)), now.AddDate(0, 0, -int(p.operationsDays))); err != nil && ctx.Err() == nil {
+		// Nothing is removed while it is not known how long to keep it.
+		limits, err := p.settings.Get(ctx)
+		if err == nil {
+			err = p.history.Prune(ctx, now.AddDate(0, 0, -int(*limits.KeepAuditDays)), now.AddDate(0, 0, -int(*limits.KeepOperationsDays)))
+		}
+		if err != nil && ctx.Err() == nil {
 			p.log.WarnContext(ctx, "old records could not be removed; it is tried again in an hour", "error", err)
 		}
 		select {

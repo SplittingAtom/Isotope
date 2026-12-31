@@ -8,12 +8,15 @@ import (
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	"github.com/splittingatom/isotope/api/v1alpha1"
 	"github.com/splittingatom/isotope/internal/engine"
 	"github.com/splittingatom/isotope/internal/operation"
+	"github.com/splittingatom/isotope/internal/settings"
 )
 
 // +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=databases,verbs=get;list;watch;patch
@@ -33,20 +36,20 @@ type databaseReconciler struct {
 	engines    engine.Set
 	stores     stores
 	operations operations
-	// maxDeferral is how long a minor upgrade can be put off.
-	maxDeferral time.Duration
+	settings   settings.Source
 	// clock is for tests.
 	clock func() time.Time
 }
 
 func (r *databaseReconciler) setup(manager ctrl.Manager) error {
-	builder := ctrl.NewControllerManagedBy(manager).For(&v1alpha1.Database{})
+	b := ctrl.NewControllerManagedBy(manager).For(&v1alpha1.Database{}).
+		Watches(&v1alpha1.PlatformSettings{}, everyone(r, &v1alpha1.DatabaseList{}), builder.WithPredicates(predicate.GenerationChangedPredicate{}))
 	for _, e := range r.engines.All() {
 		for _, kind := range e.Owns() {
-			builder = builder.Owns(kind)
+			b = b.Owns(kind)
 		}
 	}
-	return builder.Complete(r)
+	return b.Complete(r)
 }
 
 // Reconcile makes one database what it asks to be.

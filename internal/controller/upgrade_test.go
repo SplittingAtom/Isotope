@@ -140,6 +140,24 @@ func TestMinorUpgrades(t *testing.T) {
 		if err := change(t, func(db *v1alpha1.Database) { db.Spec.UpgradeNotBefore = &until1 }); err == nil || !strings.Contains(err.Error(), "can be put off until 2027-01-30T04:") {
 			t.Errorf("got %v", err)
 		}
+		// The administrator allows less, and then as much as before.
+		var limits v1alpha1.PlatformSettings
+		if err := c.Get(t.Context(), client.ObjectKey{Name: v1alpha1.SettingsName}, &limits); err != nil {
+			t.Fatal(err)
+		}
+		for _, allowed := range []struct {
+			days *int32
+			last string
+		}{{number(14), "2027-01-16"}, {nil, "2027-01-30"}} {
+			before := limits.DeepCopy()
+			limits.Spec.MaxUpgradeDeferralDays = allowed.days
+			if err := c.Patch(t.Context(), &limits, client.MergeFrom(before)); err != nil {
+				t.Fatal(err)
+			}
+			until(t, "the limit "+allowed.last, func(db *v1alpha1.Database) bool {
+				return db.Status.Upgrade.DeferrableUntil.UTC().Format(time.DateOnly) == allowed.last
+			})
+		}
 		later := metav1.NewTime(wednesday.AddDate(0, 0, 10))
 		if err := change(t, func(db *v1alpha1.Database) { db.Spec.UpgradeNotBefore = &later }); err != nil {
 			t.Fatal(err)

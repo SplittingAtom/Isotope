@@ -35,7 +35,7 @@ func (*firstInstall) NeedLeaderElection() bool { return true }
 
 // Start tries until everything is there.
 func (f *firstInstall) Start(ctx context.Context) error {
-	var lists []client.ObjectList
+	lists := []client.ObjectList{&v1alpha1.PlatformSettingsList{Items: []v1alpha1.PlatformSettings{{ObjectMeta: metav1.ObjectMeta{Name: v1alpha1.SettingsName}}}}}
 	for _, e := range f.engines.All() {
 		lists = append(lists, e.Defaults()...)
 	}

@@ -13,14 +13,17 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	"github.com/splittingatom/isotope/api/v1alpha1"
 	"github.com/splittingatom/isotope/internal/apply"
 	"github.com/splittingatom/isotope/internal/objectstore"
 	"github.com/splittingatom/isotope/internal/project"
+	"github.com/splittingatom/isotope/internal/settings"
 )
 
 const (
@@ -61,7 +64,7 @@ type projectReconciler struct {
 	live client.Reader
 	// namespace of Isotope, where the keys of the object stores are.
 	namespace string
-	defaults  v1alpha1.Quota
+	settings  settings.Source
 }
 
 func (r *projectReconciler) setup(manager ctrl.Manager) error {
@@ -83,6 +86,7 @@ func (r *projectReconciler) setup(manager ctrl.Manager) error {
 			}
 			return requests
 		})).
+		Watches(&v1alpha1.PlatformSettings{}, everyone(r, &v1alpha1.ProjectList{}), builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		// What its databases use is in its status.
 		Watches(&v1alpha1.Database{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, db client.Object) []ctrl.Request {
 			name, ok := strings.CutPrefix(db.GetNamespace(), project.Namespace(""))
@@ -155,7 +159,11 @@ func (r *projectReconciler) provide(ctx context.Context, p *v1alpha1.Project) (s
 	}
 	p.Status.Namespace = namespace.Name
 
-	p.Status.Quota = project.Effective(p.Spec.Quota, r.defaults)
+	limits, err := r.settings.Get(ctx)
+	if err != nil {
+		return state{}, err
+	}
+	p.Status.Quota = project.Effective(p.Spec.Quota, limits.DefaultQuota)
 	used, err := project.Used(ctx, r.Client, p.Name, "")
 	if err != nil {
 		return state{}, err

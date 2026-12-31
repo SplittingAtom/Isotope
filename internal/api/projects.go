@@ -45,6 +45,7 @@ type Project struct {
 	Role              string    `json:"role" enum:"viewer,member,owner,administrator" doc:"Your role in the project."`
 	Groups            Groups    `json:"groups"`
 	Quota             Quota     `json:"quota" doc:"The limits in force."`
+	OwnQuota          Quota     `json:"ownQuota" doc:"The limits that were set for this project. The rest are the installation's defaults."`
 	Used              Quota     `json:"used" doc:"What the project's databases use of them."`
 	ObjectStore       string    `json:"objectStore,omitempty" doc:"Where the backups go. Without one, the project cannot have databases."`
 	MaintenanceWindow *Window   `json:"maintenanceWindow,omitempty" doc:"The default for the project's databases."`
@@ -98,14 +99,14 @@ func amount(field, value string) (*resource.Quantity, error) {
 	return &q, nil
 }
 
-func (q Quota) spec() (out v1alpha1.Quota, err error) {
-	if out.CPU, err = amount("quota.cpu", q.CPU); err != nil {
+func (q Quota) spec(field string) (out v1alpha1.Quota, err error) {
+	if out.CPU, err = amount(field+".cpu", q.CPU); err != nil {
 		return out, err
 	}
-	if out.Memory, err = amount("quota.memory", q.Memory); err != nil {
+	if out.Memory, err = amount(field+".memory", q.Memory); err != nil {
 		return out, err
 	}
-	out.Storage, err = amount("quota.storage", q.Storage)
+	out.Storage, err = amount(field+".storage", q.Storage)
 	out.Databases = q.Databases
 	return out, err
 }
@@ -126,7 +127,7 @@ func (w *Window) spec() *v1alpha1.MaintenanceWindow {
 
 func projectOf(who identity.Principal, p *v1alpha1.Project) Project {
 	g := p.Spec.Groups
-	return Project{Name: p.Name, Role: roleName(who.RoleIn(g)), Groups: Groups{g.Owners, g.Members, g.Viewers}, Quota: quotaOf(p.Status.Quota), Used: quotaOf(p.Status.Used),
+	return Project{Name: p.Name, Role: roleName(who.RoleIn(g)), Groups: Groups{g.Owners, g.Members, g.Viewers}, Quota: quotaOf(p.Status.Quota), OwnQuota: quotaOf(p.Spec.Quota), Used: quotaOf(p.Status.Used),
 		ObjectStore: p.Spec.ObjectStore, MaintenanceWindow: windowOf(p.Spec.MaintenanceWindow), CreatedAt: p.CreationTimestamp.UTC(), Status: statusOf(p, p.Status.Status)}
 }
 
@@ -169,7 +170,7 @@ func (s *server) projects(api huma.API) {
 				e.Project = in.Body.Name
 				e.Detail = projectDetail(&in.Body.Groups, in.Body.MaintenanceWindow, &in.Body.Quota, &in.Body.ObjectStore)
 			})
-			quota, err := in.Body.Quota.spec()
+			quota, err := in.Body.Quota.spec("quota")
 			if err != nil {
 				return nil, err
 			}
@@ -206,7 +207,7 @@ func (s *server) projects(api huma.API) {
 				p.Spec.MaintenanceWindow = in.Body.MaintenanceWindow.spec()
 			}
 			if in.Body.Quota != nil {
-				if p.Spec.Quota, err = in.Body.Quota.spec(); err != nil {
+				if p.Spec.Quota, err = in.Body.Quota.spec("quota"); err != nil {
 					return nil, err
 				}
 			}

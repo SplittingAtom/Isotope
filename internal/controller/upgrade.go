@@ -50,6 +50,10 @@ func (r *databaseReconciler) plan(ctx context.Context, db *v1alpha1.Database, av
 	if err != nil {
 		return err
 	}
+	limits, err := r.settings.Get(ctx)
+	if err != nil {
+		return err
+	}
 	now := r.now()
 	// A later version takes the place of one that is waiting, and not its turn: putting it off has
 	// a limit from the first one on.
@@ -58,7 +62,7 @@ func (r *databaseReconciler) plan(ctx context.Context, db *v1alpha1.Database, av
 		since = last.Since
 	}
 	// The last window within the limit, so that waiting for one does not go beyond it.
-	last := maintenance.Next(window, db, since.Add(r.maxDeferral-7*24*time.Hour))
+	last := maintenance.Next(window, db, since.AddDate(0, 0, int(*limits.MaxUpgradeDeferralDays)-7))
 	from := now
 	if later := db.Spec.UpgradeNotBefore; later != nil && later.After(from) {
 		from = later.Time

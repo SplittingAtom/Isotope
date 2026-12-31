@@ -68,6 +68,8 @@ func everyKind() map[client.Object]func(client.Object) {
 		&v1alpha1.ParameterPolicy{ObjectMeta: metav1.ObjectMeta{Name: "default"}, Spec: v1alpha1.ParameterPolicySpec{
 			Parameters: []v1alpha1.ParameterRule{{Name: "statement_timeout", Type: "duration", Min: "0", Max: "1h"},
 				{Name: "wal_level", Type: "enum", Values: []string{"replica", "logical"}, RestartRequired: true}}}}: func(o client.Object) { o.(*v1alpha1.ParameterPolicy).Status.Status = status() },
+		&v1alpha1.PlatformSettings{ObjectMeta: metav1.ObjectMeta{Name: "default"}, Spec: v1alpha1.PlatformSettingsSpec{
+			DefaultQuota: v1alpha1.Quota{Databases: one(int32(5))}, MaxRetentionDays: one(int32(14))}}: func(o client.Object) { o.(*v1alpha1.PlatformSettings).Status.Status = status() },
 	}
 }
 
@@ -112,8 +114,8 @@ func TestResources(t *testing.T) {
 				}
 			})
 		}
-		if len(kinds) != 10 {
-			t.Errorf("%d kinds were tested, want the 10 of the spec: %v", len(kinds), kinds)
+		if len(kinds) != 11 {
+			t.Errorf("%d kinds were tested, want the 10 of the spec and PlatformSettings: %v", len(kinds), kinds)
 		}
 	})
 

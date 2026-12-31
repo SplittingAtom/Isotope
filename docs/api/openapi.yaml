@@ -554,6 +554,49 @@ components:
         - createdAt
         - expiresAt
       type: object
+    Limits:
+      additionalProperties: false
+      properties:
+        credentialHours:
+          description: How long a person's credential lasts when they do not say.
+          format: int32
+          maximum: 8760
+          minimum: 1
+          type: integer
+        defaultQuota:
+          $ref: "#/components/schemas/Quota"
+          description: Limits of a project that has none of its own.
+        keepAuditDays:
+          description: How long audit entries are kept. Older ones are removed within the hour.
+          format: int32
+          maximum: 36500
+          minimum: 1
+          type: integer
+        keepOperationsDays:
+          description: How long finished operations are kept. Older ones are removed within the hour.
+          format: int32
+          maximum: 36500
+          minimum: 1
+          type: integer
+        maxCredentialHours:
+          description: The longest that a person's credential can last.
+          format: int32
+          maximum: 8760
+          minimum: 1
+          type: integer
+        maxRetentionDays:
+          description: The most days that a database's backups can be kept.
+          format: int32
+          maximum: 3650
+          minimum: 1
+          type: integer
+        maxUpgradeDeferralDays:
+          description: The most days that a minor upgrade can be put off.
+          format: int32
+          maximum: 365
+          minimum: 0
+          type: integer
+      type: object
     ListBackup:
       additionalProperties: false
       properties:
@@ -1330,6 +1373,9 @@ components:
         objectStore:
           description: Where the backups go. Without one, the project cannot have databases.
           type: string
+        ownQuota:
+          $ref: "#/components/schemas/Quota"
+          description: The limits that were set for this project. The rest are the installation's defaults.
         quota:
           $ref: "#/components/schemas/Quota"
           description: The limits in force.
@@ -1351,6 +1397,7 @@ components:
         - role
         - groups
         - quota
+        - ownQuota
         - used
         - createdAt
         - status
@@ -1471,6 +1518,22 @@ components:
         - name
         - database
         - createdAt
+        - status
+      type: object
+    Settings:
+      additionalProperties: false
+      properties:
+        inForce:
+          $ref: "#/components/schemas/Limits"
+          description: Every limit, with the rest filled in.
+        own:
+          $ref: "#/components/schemas/Limits"
+          description: What a platform administrator set. The rest is as Isotope was installed with.
+        status:
+          $ref: "#/components/schemas/Status"
+      required:
+        - own
+        - inForce
         - status
       type: object
     Status:
@@ -4705,6 +4768,121 @@ paths:
       summary: How far a restore is
       tags:
         - restores
+  /api/v1/settings:
+    get:
+      operationId: get-settings
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Settings"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: The limits of the installation
+      tags:
+        - platform
+    put:
+      operationId: put-settings
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Limits"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Settings"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: Set the limits of the installation, as a platform administrator. One left out is as Isotope was installed with
+      tags:
+        - platform
   /api/v1/tokens:
     get:
       operationId: list-tokens

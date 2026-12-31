@@ -13,11 +13,19 @@ import (
 	"github.com/splittingatom/isotope/internal/project"
 )
 
-func (c *Check) project(ctx context.Context, before, p *v1alpha1.Project) error {
-	for name, limit := range map[string]*resource.Quantity{"cpu": p.Spec.Quota.CPU, "memory": p.Spec.Quota.Memory, "storage": p.Spec.Quota.Storage} {
+// checkQuota checks the amounts of a quota.
+func checkQuota(field string, quota v1alpha1.Quota) error {
+	for name, limit := range map[string]*resource.Quantity{"cpu": quota.CPU, "memory": quota.Memory, "storage": quota.Storage} {
 		if limit != nil && limit.Sign() < 0 {
-			return invalid.At("spec.quota."+name, "the quota for %s is %s; it cannot be less than 0", name, limit.String())
+			return invalid.At(field+"."+name, "the quota for %s is %s; it cannot be less than 0", name, limit.String())
 		}
+	}
+	return nil
+}
+
+func (c *Check) project(ctx context.Context, before, p *v1alpha1.Project) error {
+	if err := checkQuota("spec.quota", p.Spec.Quota); err != nil {
+		return err
 	}
 	store := p.Spec.ObjectStore
 	if before != nil && before.Spec.ObjectStore == store || before == nil && store == "" {

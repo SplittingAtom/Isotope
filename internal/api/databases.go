@@ -237,7 +237,11 @@ func (s *server) databases(api huma.API) {
 			if _, err := s.in(ctx, in.Project, identity.CreateDatabase, nil); err != nil {
 				return nil, err
 			}
-			db, err := in.Body.database(caller(ctx).Person)
+			retention, err := s.usualRetention(ctx)
+			if err != nil {
+				return nil, err
+			}
+			db, err := in.Body.database(caller(ctx).Person, retention)
 			if err != nil {
 				return nil, err
 			}
@@ -448,7 +452,8 @@ func (s *server) answer(ctx context.Context, in string, db *v1alpha1.Database) (
 	return &body[Database]{databaseOf(caller(ctx), &p, db)}, nil
 }
 
-func (n NewDatabase) database(by identity.Person) (*v1alpha1.Database, error) {
+// database is what it asks for. Backups are kept for retention days when it does not say.
+func (n NewDatabase) database(by identity.Person, retention int32) (*v1alpha1.Database, error) {
 	storage, err := amount("storage", n.Storage)
 	if err != nil {
 		return nil, err
@@ -463,7 +468,7 @@ func (n NewDatabase) database(by identity.Person) (*v1alpha1.Database, error) {
 	db := &v1alpha1.Database{
 		ObjectMeta: metav1.ObjectMeta{Name: n.Name, Annotations: map[string]string{AnnotationCreatedBy: by.ID, AnnotationCreatedByName: by.Name}},
 		Spec: v1alpha1.DatabaseSpec{Engine: v1alpha1.EnginePostgres, Flavor: n.Flavor, Preset: n.Preset, Storage: *storage, StorageGrowthLimit: limit, Shape: n.Shape, ReadReplicas: n.ReadReplicas,
-			State: v1alpha1.StateRunning, DeletionProtection: n.DeletionProtection, Backup: v1alpha1.BackupPolicy{RetentionDays: defaultRetentionDays}, MaintenanceWindow: n.MaintenanceWindow.spec(),
+			State: v1alpha1.StateRunning, DeletionProtection: n.DeletionProtection, Backup: v1alpha1.BackupPolicy{RetentionDays: retention}, MaintenanceWindow: n.MaintenanceWindow.spec(),
 			Postgres: &v1alpha1.PostgresSpec{Version: n.Postgres.Version, Extensions: n.Postgres.Extensions, Parameters: n.Postgres.Parameters}},
 	}
 	if n.Backup != nil {
@@ -475,7 +480,15 @@ func (n NewDatabase) database(by identity.Person) (*v1alpha1.Database, error) {
 	return db, nil
 }
 
-const defaultRetentionDays = 7
+// usualRetention is how many days backups are kept when nobody says: 7, or fewer where the
+// administrator allows no more.
+func (s *server) usualRetention(ctx context.Context) (int32, error) {
+	limits, err := s.limits(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return min(7, *limits.Status.InForce.MaxRetentionDays), nil
+}
 
 func set[T any](to *T, value *T) {
 	if value != nil {

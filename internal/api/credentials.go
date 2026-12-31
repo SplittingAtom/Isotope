@@ -257,10 +257,11 @@ func (s *server) personal(ctx context.Context, in string, db *v1alpha1.Database,
 	if err != nil {
 		return nil, err
 	}
-	life := s.CredentialLife
-	if asked.Hours > 0 {
-		life = time.Duration(asked.Hours) * time.Hour
+	limits, err := s.limits(ctx)
+	if err != nil {
+		return nil, err
 	}
+	life := time.Duration(cmp.Or(asked.Hours, int(*limits.Status.InForce.CredentialHours))) * time.Hour
 	c := newCredential(ctx, db, name, asked.Access)
 	c.Spec.Person = &v1alpha1.PersonTarget{UserID: caller(ctx).Person.ID, ExpiresAt: metav1.NewTime(time.Now().Add(life)), Verifier: verifier}
 	if err := s.Client.Create(ctx, c); err != nil {

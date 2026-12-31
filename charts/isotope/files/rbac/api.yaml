@@ -21,6 +21,7 @@ rules:
   - databases
   - objectstores
   - parameterpolicies
+  - platformsettings
   - postgrescatalogs
   - projects
   - restores

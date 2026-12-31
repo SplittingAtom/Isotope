@@ -131,6 +131,26 @@ webhooks:
     service:
       name: webhook-service
       namespace: system
+      path: /validate-isotope-splittingatom-io-v1alpha1-platformsettings
+  failurePolicy: Fail
+  name: platformsettings.isotope.splittingatom.io
+  rules:
+  - apiGroups:
+    - isotope.splittingatom.io
+    apiVersions:
+    - v1alpha1
+    operations:
+    - CREATE
+    - UPDATE
+    resources:
+    - platformsettings
+  sideEffects: None
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: webhook-service
+      namespace: system
       path: /validate-isotope-splittingatom-io-v1alpha1-project
   failurePolicy: Fail
   name: project.isotope.splittingatom.io
