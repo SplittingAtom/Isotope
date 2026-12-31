@@ -11,9 +11,5 @@ real cluster.
 | RustFS 1.1.0 | 2026-12-31 |
 | SeaweedFS 4.59 | 2026-12-31 |
 
-Not on the list:
-
-- **AWS S3**: not tested yet.
-
 Another store that speaks S3 may work. Isotope tests writing, reading and deleting when you
 register it, which does not show that a restore works.

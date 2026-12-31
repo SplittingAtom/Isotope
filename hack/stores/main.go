@@ -29,7 +29,6 @@ type store struct {
 	Name     string `json:"name"`
 	Version  string `json:"version"`
 	Manifest string `json:"manifest"`
-	About    string `json:"about"`
 }
 
 // result is what the last run of the tests against a store found.

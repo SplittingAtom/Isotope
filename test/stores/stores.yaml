@@ -8,8 +8,6 @@
 # A store without a manifest is somebody else's service. It is tested when the environment has a
 # bucket of its own for that: ISOTOPE_TEST_BUCKET, _REGION, _ACCESS_KEY_ID and _SECRET_ACCESS_KEY
 # with that beginning, and _ENDPOINT for one that is not AWS.
-- name: AWS S3
-  about: The service itself, in any region.
 - name: RustFS
   version: 1.1.0
   manifest: test/e2e/rustfs.yaml
