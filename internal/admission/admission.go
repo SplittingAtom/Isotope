@@ -38,7 +38,7 @@ type Check struct {
 	Settings settings.Source
 }
 
-// +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=objectstores;parameterpolicies;platformsettings;projects;databases;backups,verbs=get;list
+// +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=objectstores;parameterpolicies;platformsettings;projects;databases;backups;operations,verbs=get;list
 // +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-project,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=projects,verbs=create;update;delete,versions=v1alpha1,name=project.isotope.splittingatom.io,admissionReviewVersions=v1
 // +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-database,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=databases,verbs=create;update;delete,versions=v1alpha1,name=database.isotope.splittingatom.io,admissionReviewVersions=v1
 // +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-credential,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=credentials,verbs=create;update,versions=v1alpha1,name=credential.isotope.splittingatom.io,admissionReviewVersions=v1
@@ -182,10 +182,29 @@ func (c *Check) database(ctx context.Context, before, db *v1alpha1.Database) err
 	return c.withinQuota(ctx, p, before, db)
 }
 
+// ended says whether the last operation of a database is over. Its own record says so a little
+// before the database does, and whoever waited for that may go on.
+func (c *Check) ended(ctx context.Context, db *v1alpha1.Database) (bool, error) {
+	last := db.Status.LastOperation
+	if last == nil || last.Name != operation.Change(db, db.Generation) || !db.DeletionTimestamp.IsZero() {
+		return false, nil
+	}
+	var op v1alpha1.Operation
+	err := c.Reader.Get(ctx, client.ObjectKey{Namespace: db.Namespace, Name: last.Name}, &op)
+	if apierrors.IsNotFound(err) {
+		return true, nil // It is in the history by now.
+	}
+	return err == nil && operation.Finished(op.Status.Phase), err
+}
+
 // free refuses a change while another operation runs on the database (R-OPS-2).
 func (c *Check) free(ctx context.Context, db *v1alpha1.Database) error {
 	if busy := operation.Busy(db, time.Now()); busy != "" {
-		return &invalid.Busy{Message: busy}
+		if ended, err := c.ended(ctx, db); err != nil {
+			return err
+		} else if !ended {
+			return &invalid.Busy{Message: busy}
+		}
 	}
 	var backups v1alpha1.BackupList
 	if err := c.Reader.List(ctx, &backups, client.InNamespace(db.Namespace)); err != nil {

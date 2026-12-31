@@ -17,9 +17,6 @@ import (
 // whose name begins with "slow" never does.
 func (w *world) operate(t *testing.T) {
 	t.Helper()
-	if err := cnpgv1.AddToScheme(w.kube.Scheme()); err != nil {
-		t.Fatal(err)
-	}
 	go w.keepRunning(t)
 }
 
