@@ -70,6 +70,10 @@ The owner's mandatory requirement, as decided on 2026-12-26.
 The 10-second figure is a target taken from what CloudNativePG reports. It is measured on the
 atom cluster in phase P0 and becomes a commitment only then.
 
+Measured there on 2026-12-30 (ISO-4), as the longest any of four writers went without a commit, over
+five rounds: 9.5 seconds for a minor upgrade and for a compute resize, 7.5 seconds after the
+primary's pod was deleted.
+
 ## 3. Architecture
 
 ```mermaid

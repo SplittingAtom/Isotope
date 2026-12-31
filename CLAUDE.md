@@ -79,6 +79,7 @@ decisions Chris took. Do not reopen them: if one is unworkable, stop and ask.
 | `hack/licencecheck` | The licence check. Add a licence to its accepted list only after reading its terms. |
 | `hack/smoke-image.sh` | Runs an image non-root with a read-only root filesystem. |
 | `test/stores/`, `hack/stores` | The object stores that are tested, and what was found. `make test-stores` runs them and makes `docs/object-stores.md`. |
+| `docs/gates/` | The evidence for each phase's gate, for the owner to approve. |
 | `docs/guides/` | The guides for people. Outside `install.md` none tells anybody to run a command; a test checks that, their links, and the list of tools. |
 | `docs/spec/` | The copy of the spec. |
 | `docs/external-access.md` | How a database is reached from outside the cluster, and why that way. |
