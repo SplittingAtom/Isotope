@@ -82,6 +82,7 @@ func TestConsole(t *testing.T) {
 	w.must(t, "key-member", "POST", "/projects/shop/databases", `{"name":"slow-search","flavor":"vector",`+small+`}`, 201)
 
 	w.live(t)
+	w.server.Roles(t.Context(), w.kube)
 	eventually(t, "the database till", func() string {
 		if a := w.call(t, "key-owner", "POST", "/projects/query/databases/till/sql", `{"allowChanges":true,"statement":"create table sales as select n as id, 'lamp ' || n as what, null as note from generate_series(1, 1500) n"}`); a.status != 200 {
 			return a.text

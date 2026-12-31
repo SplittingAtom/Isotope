@@ -75,7 +75,14 @@ func (p postgres) clean(ctx context.Context, c client.Client, db *v1alpha1.Datab
 		return err
 	}
 	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
-	if err := clean(ctx, conn, inside(db)); err != nil {
+	roles, err := credentialRoles(ctx, conn)
+	if err != nil {
+		return err
+	}
+	if err := p.lower(ctx, c, conn, db, roles...); err != nil {
+		return err
+	}
+	if err := clean(ctx, conn, inside(db), roles); err != nil {
 		return err
 	}
 	before := running.DeepCopy()
@@ -83,15 +90,15 @@ func (p postgres) clean(ctx context.Context, c client.Client, db *v1alpha1.Datab
 	return c.Patch(ctx, running, client.MergeFrom(before))
 }
 
-func clean(ctx context.Context, conn *pgx.Conn, database string) error {
+func credentialRoles(ctx context.Context, conn *pgx.Conn) ([]string, error) {
 	rows, err := conn.Query(ctx, "SELECT rolname FROM pg_roles WHERE starts_with(rolname, $1)", rolePrefix)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	roles, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return err
-	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+func clean(ctx context.Context, conn *pgx.Conn, database string, roles []string) error {
 	for _, role := range roles {
 		if err := revoke(ctx, conn, database, role); err != nil {
 			return err

@@ -14,6 +14,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/splittingatom/isotope/api/v1alpha1"
+	"github.com/splittingatom/isotope/internal/engine/postgres"
 )
 
 func restores(t *testing.T, c client.Client) {
@@ -80,6 +81,20 @@ func restores(t *testing.T, c client.Client) {
 	}
 
 	issue(t, "of-origin", source)
+	// A superuser of the source is none in what is restored from it.
+	verifier, err := postgres.New().Verifier("only-in-this-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := &v1alpha1.Credential{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "root-of-origin"}, Spec: v1alpha1.CredentialSpec{Database: source, Access: v1alpha1.AccessSuperuser,
+		Person: &v1alpha1.PersonTarget{UserID: "ada", ExpiresAt: metav1.NewTime(time.Now().Add(23 * time.Hour)), Verifier: verifier}}}
+	if err := c.Create(t.Context(), root); err != nil {
+		t.Fatal(err)
+	}
+	within(t, time.Minute, "a superuser of the source", func() string {
+		_ = c.Get(t.Context(), client.ObjectKeyFromObject(root), root)
+		return isReady(&root.Status.Status, root.Generation)
+	})
 	query(t, source, "create table seen (what text); insert into seen values ('first')")
 	named := &v1alpha1.Backup{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "of-first"}, Spec: v1alpha1.BackupSpec{Database: source}}
 	if err := c.Create(t.Context(), named); err != nil {
@@ -133,7 +148,7 @@ func restores(t *testing.T, c client.Client) {
 	if got := query(t, source, "select string_agg(what, ',') from seen"); got != "first,second,third" {
 		t.Errorf("the source now has %q", got)
 	}
-	if out := must(t, "exec", primary(t, source), "-c", "postgres", "--", "psql", "-qAt", "-c", "select count(*) from pg_roles where rolname like 'cred%'"); out != "1" {
+	if out := must(t, "exec", primary(t, source), "-c", "postgres", "--", "psql", "-qAt", "-c", "select count(*) from pg_roles where rolname like 'cred%'"); out != "2" {
 		t.Errorf("the source has %s credentials", out)
 	}
 

@@ -45,6 +45,9 @@ const (
 const (
 	Delete = "delete"
 	Backup = "backup"
+	// SuperuserEnd is when a superuser credential ends, and Superuser when it begins to work.
+	Superuser    = "superuser"
+	SuperuserEnd = "superuser-end"
 )
 
 // Request says who asked for a change.

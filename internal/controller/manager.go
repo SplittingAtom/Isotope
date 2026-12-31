@@ -135,7 +135,7 @@ func New(cluster *rest.Config, options Options) (ctrl.Manager, error) {
 	if err := (&backupReconciler{Client: manager.GetClient(), stores: stores, engines: options.Engines, operations: operations}).setup(manager); err != nil {
 		return nil, err
 	}
-	if err := (&credentialReconciler{Client: manager.GetClient(), engines: options.Engines}).setup(manager); err != nil {
+	if err := (&credentialReconciler{Client: manager.GetClient(), engines: options.Engines, operations: operations}).setup(manager); err != nil {
 		return nil, err
 	}
 	if err := (&networkReconciler{Client: manager.GetClient(), engines: options.Engines}).setup(manager); err != nil {

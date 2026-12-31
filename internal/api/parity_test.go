@@ -44,6 +44,7 @@ var people = map[string]string{
 	"update-project quota":       administrators,
 	"update-project objectStore": administrators,
 	"admit-namespace":            administrators,
+	"issue-superuser-credential": administrators,
 	"dismiss-namespace":          administrators,
 	"list-namespaces ?all":       administrators,
 

@@ -19,6 +19,7 @@ import (
 
 	"github.com/splittingatom/isotope/api/v1alpha1"
 	"github.com/splittingatom/isotope/internal/engine"
+	"github.com/splittingatom/isotope/internal/operation"
 	"github.com/splittingatom/isotope/internal/project"
 )
 
@@ -45,7 +46,33 @@ const (
 // Secret, and takes both away again.
 type credentialReconciler struct {
 	client.Client
-	engines engine.Set
+	engines    engine.Set
+	operations operations
+}
+
+// note puts the beginning or the end of a superuser credential in the history of its database. To
+// do it again changes nothing.
+func (r *credentialReconciler) note(ctx context.Context, cred *v1alpha1.Credential, what string, request operation.Request, message string) error {
+	_, err := r.operations.record(ctx, cred.Namespace, operation.Name(cred, what), cred.Spec.Database, request, func(s *v1alpha1.OperationStatus) {
+		finish(s, v1alpha1.OperationSucceeded, message)
+	})
+	return err
+}
+
+// ended is note for the end, by its time or by somebody.
+func (r *credentialReconciler) ended(ctx context.Context, cred *v1alpha1.Credential, db *v1alpha1.Database) error {
+	if cred.Spec.Access != v1alpha1.AccessSuperuser || cred.Status.Applied == "" {
+		return nil
+	}
+	request := operation.RequestOf(cred, operation.Name(cred, operation.SuperuserEnd), false, v1alpha1.OperationSuperuserEnd)
+	message := fmt.Sprintf("The superuser credential %s was revoked before its time.", cred.Name)
+	switch isotope := (v1alpha1.Requester{Kind: "system", Name: "Isotope"}); {
+	case !time.Now().Before(cred.Spec.Person.ExpiresAt.Time):
+		request.Requester, message = isotope, fmt.Sprintf("The time of the superuser credential %s was over.", cred.Name)
+	case db == nil || !db.DeletionTimestamp.IsZero():
+		request.Requester, message = isotope, fmt.Sprintf("The superuser credential %s ended with its database.", cred.Name)
+	}
+	return r.note(ctx, cred, operation.SuperuserEnd, request, message)
 }
 
 func (r *credentialReconciler) setup(manager ctrl.Manager) error {
@@ -166,6 +193,13 @@ func (r *credentialReconciler) issue(ctx context.Context, cred *v1alpha1.Credent
 		if err := e.Grant(ctx, r.Client, db, login); err != nil {
 			return state{}, err
 		}
+		if login.Access == v1alpha1.AccessSuperuser {
+			// Before the person hears that it works.
+			request := operation.RequestOf(cred, operation.Name(cred, operation.Superuser), true, v1alpha1.OperationSuperuser)
+			if err := r.note(ctx, cred, operation.Superuser, request, fmt.Sprintf("%s ends at %s at the latest.", cred.Name, login.ValidUntil.UTC().Format(time.RFC3339))); err != nil {
+				return state{}, err
+			}
+		}
 		cred.Status.Applied, cred.Status.ObservedRotation = applied, cred.Spec.Rotation
 	}
 	return state{v1alpha1.PhaseReady, "Ready", "The credential works."}, nil
@@ -251,6 +285,9 @@ func (r *credentialReconciler) revoke(ctx context.Context, cred *v1alpha1.Creden
 			}
 			return ctrl.Result{}, err
 		}
+	}
+	if err := r.ended(ctx, cred, db); err != nil {
+		return ctrl.Result{}, err
 	}
 	found := cred.DeepCopy()
 	controllerutil.RemoveFinalizer(cred, credentialFinalizer)

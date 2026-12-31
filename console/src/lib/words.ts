@@ -19,6 +19,8 @@ export const operations: Record<string, string> = {
   "minor-upgrade": "Minor upgrade",
   "major-upgrade": "Major upgrade",
   "upgrade-rehearsal": "Upgrade rehearsal",
+  superuser: "Superuser access",
+  "superuser-end": "End of superuser access",
 };
 
 export const access = {
@@ -26,3 +28,6 @@ export const access = {
   "read-write": { label: "Read and write", about: "Also change what is in the tables" },
   owner: { label: "Own", about: "Also make, change and remove tables" },
 };
+
+/** What a credential in the list may do. Superusers are not on offer with the others. */
+export const accessLabel = (a: keyof typeof access | "superuser") => (a === "superuser" ? "Everything, as a superuser" : access[a].label);

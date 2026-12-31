@@ -21,6 +21,8 @@ const (
 	OperationUpgradeRehearsal OperationType = "upgrade-rehearsal"
 	OperationIssueCredential  OperationType = "issue-credential"  //nolint:gosec // The name of an operation, not a credential.
 	OperationRotateCredential OperationType = "rotate-credential" //nolint:gosec // The name of an operation, not a credential.
+	OperationSuperuser        OperationType = "superuser"         // Somebody got a superuser credential.
+	OperationSuperuserEnd     OperationType = "superuser-end"     // It ended.
 	OperationRevokeCredential OperationType = "revoke-credential" //nolint:gosec // The name of an operation, not a credential.
 )
 

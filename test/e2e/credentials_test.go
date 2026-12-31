@@ -389,6 +389,52 @@ func credentials(t *testing.T, c client.Client) {
 				}
 			})
 
+			t.Run("a superuser's, until its time, with a session that is open", func(t *testing.T) {
+				const password = "only-in-this-test"
+				verifier, err := postgres.New().Verifier(password)
+				if err != nil {
+					t.Fatal(err)
+				}
+				until := time.Now().Add(40 * time.Second)
+				o := issue(t, "root", v1alpha1.AccessSuperuser, &v1alpha1.PersonTarget{UserID: "ada", ExpiresAt: metav1.NewTime(until), Verifier: verifier})
+				t.Logf("it worked after %s", time.Since(until.Add(-40*time.Second)).Round(100*time.Millisecond))
+				login := func(statement string) (string, error) {
+					return in(t, "exec", reader.Name, "--", "psql", fmt.Sprintf("postgresql://%s:%s@%s-pooled.%s.svc:5432/%s?sslmode=require&connect_timeout=5", o.Status.Role, password, name, namespace, name), "-qAt", "-c", statement)
+				}
+				if out, err := login("create table left_behind as select current_setting('is_superuser') as super; select super from left_behind"); err != nil || out != "on" {
+					t.Errorf("got %q, %v", out, err)
+				}
+				ended := make(chan error, 1)
+				go func() {
+					_, err := login("select pg_sleep(120)")
+					ended <- err
+				}()
+				select {
+				case err := <-ended:
+					if err == nil || time.Now().Before(until) {
+						t.Errorf("the session ended %s before its time: %v", time.Until(until), err)
+					}
+					t.Logf("the session ended %s after its time", time.Since(until).Round(100*time.Millisecond))
+				case <-time.After(90 * time.Second):
+					t.Error("the session goes on")
+				}
+				within(t, 30*time.Second, "it to be gone", func() string {
+					if err := c.Get(t.Context(), client.ObjectKeyFromObject(o), o); !apierrors.IsNotFound(err) {
+						return fmt.Sprintf("%+v, %v", o.Status, err)
+					}
+					return ""
+				})
+				if out, err := login("select 1"); err == nil {
+					t.Errorf("it still works: %q", out)
+				}
+				if out := must(t, "exec", primary(t, name), "-c", "postgres", "--", "psql", "-qAt", "-d", name, "-c", "select tableowner, (select string_agg(rolname, ',') from pg_roles where rolsuper) from pg_tables where tablename = 'left_behind'"); out != name+"|postgres" {
+					t.Errorf("the owner of what it made, and the superusers there are: %s", out)
+				}
+				if left := must(t, "get", "databaseroles.postgresql.cnpg.io", "-o", "name"); strings.Contains(left, "root-"+major) {
+					t.Errorf("a resource is left: %s", left)
+				}
+			})
+
 			secret, err := in(t, "get", "secret", reader.Name, "-o", "go-template={{.data.password | base64decode}}")
 			if err != nil || len(secret) < 20 {
 				t.Fatalf("no password to look for: %v", err)

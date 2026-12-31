@@ -343,10 +343,13 @@ func (c *Check) credential(ctx context.Context, before, o *v1alpha1.Credential) 
 		if err != nil {
 			return err
 		}
-		most := int(*limits.MaxCredentialHours)
+		most, what := int(*limits.MaxCredentialHours), "a person's"
+		if o.Spec.Access == v1alpha1.AccessSuperuser {
+			most, what = min(most, v1alpha1.MaxSuperuserHours), "a superuser"
+		}
 		// A minute for clocks that differ.
 		if left := time.Until(person.ExpiresAt.Time); left <= 0 || left > time.Duration(most)*time.Hour+time.Minute {
-			return invalid.At("spec.person.expiresAt", "a person's credential ends within %d hours from now; %s is not in that time", most, person.ExpiresAt.UTC().Format(time.RFC3339))
+			return invalid.At("spec.person.expiresAt", "%s credential ends within %d hours from now; %s is not in that time", what, most, person.ExpiresAt.UTC().Format(time.RFC3339))
 		}
 		return nil
 	}
