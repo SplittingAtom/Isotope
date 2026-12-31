@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -72,6 +73,88 @@ func forward(ctx context.Context, _, address string) (net.Conn, error) {
 		return nil, err
 	}
 	return forwarded{conn, end}, nil
+}
+
+// onlyWithCredential shows who gets to a database over the network, for which a password is not
+// needed: Postgres and PgBouncer answer that one is missing.
+func onlyWithCredential(t *testing.T, c client.Client, name, holder string) {
+	namespaces := map[string]bool{"e2e-apps": true, "e2e-later": false, "e2e-never": false, namespace: false}
+	addresses := []string{}
+	for _, pods := range []string{"cnpg.io/podRole=instance,cnpg.io/cluster=" + name, "cnpg.io/poolerName=" + name + "-pooled"} {
+		addresses = append(addresses, strings.Fields(must(t, "get", "pods", "-l", pods, "-o", "jsonpath={.items[*].status.podIP}"))...)
+	}
+	pod := func(in string) string {
+		if in == "e2e-apps" {
+			return holder
+		}
+		return "knocks-" + name
+	}
+	for in := range namespaces {
+		if in == "e2e-apps" {
+			continue
+		}
+		if in != namespace {
+			if err := c.Create(t.Context(), &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: in, Labels: map[string]string{"isotope.splittingatom.io/accept-credentials": "true"}}}); err != nil && !apierrors.IsAlreadyExists(err) {
+				t.Fatal(err)
+			}
+		}
+		_, _ = kubectl(t, "-n", in, "delete", "pod", pod(in), "--ignore-not-found")
+		must(t, "-n", in, "run", pod(in), "--image=ghcr.io/cloudnative-pg/postgresql:18.6-minimal-trixie", "--overrides", `{"spec":{"terminationGracePeriodSeconds":0}}`, "--command", "--", "sleep", "3600")
+		must(t, "-n", in, "wait", "--for=condition=Ready", "pod/"+pod(in), "--timeout=120s")
+		t.Cleanup(func() {
+			_ = exec.CommandContext(context.WithoutCancel(t.Context()), "kubectl", "-n", in, "delete", "pod", pod(in), "--wait=false").Run()
+		})
+	}
+	reaches := func(in, address, port string) bool {
+		_, err := kubectl(t, "-n", in, "exec", pod(in), "--", "timeout", "3", "bash", "-c", "exec 3<>/dev/tcp/"+address+"/"+port)
+		return err == nil
+	}
+	as := func(what string) {
+		t.Helper()
+		var all sync.WaitGroup // A refusal is a silence of three seconds.
+		for in, may := range namespaces {
+			for _, address := range addresses {
+				all.Go(func() {
+					for deadline := time.Now().Add(30 * time.Second); reaches(in, address, "5432") != may; {
+						if time.Now().After(deadline) {
+							t.Errorf("%s: that %s gets to %s is %t", what, in, address, !may)
+							return
+						}
+					}
+				})
+				for _, port := range []string{"8000", "9187", "9127"} {
+					all.Go(func() {
+						if reaches(in, address, port) {
+							t.Errorf("%s: %s gets to port %s of %s", what, in, port, address)
+						}
+					})
+				}
+			}
+		}
+		all.Wait()
+	}
+	as("before")
+	later := func(n string) *v1alpha1.Credential {
+		cred := &v1alpha1.Credential{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name + "-" + n}, Spec: v1alpha1.CredentialSpec{
+			Database: name, Access: v1alpha1.AccessReadOnly, Application: &v1alpha1.ApplicationTarget{Namespace: "e2e-later", SecretName: name + "-" + n}}}
+		if err := c.Create(t.Context(), cred); err != nil {
+			t.Fatal(err)
+		}
+		return cred
+	}
+	one, two := later("one"), later("two")
+	namespaces["e2e-later"] = true
+	as("with a credential")
+	if err := c.Delete(t.Context(), one); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(5 * time.Second)
+	as("with one of two left")
+	if err := c.Delete(t.Context(), two); err != nil {
+		t.Fatal(err)
+	}
+	namespaces["e2e-later"] = false
+	as("with none left")
 }
 
 // credentials are used here as an application does: by a pod in another namespace, that has
@@ -163,6 +246,13 @@ func credentials(t *testing.T, c client.Client) {
 			if out, err := in(t, "exec", reader.Name, "--", "sh", "-c", `PGPASSWORD=$(cat /db/password) psql "host=$(cat /db/host) port=$(cat /db/port) user=$(cat /db/user) dbname=$(cat /db/database) sslmode=verify-full sslrootcert=/db/ca.crt" -qAt -c "select 1"`); err != nil || out != "1" {
 				t.Errorf("with the certificate checked: %q, %v", out, err)
 			}
+
+			t.Run("only a namespace with a credential gets in", func(t *testing.T) {
+				if major != "18" {
+					return
+				}
+				onlyWithCredential(t, c, name, reader.Name)
+			})
 
 			t.Run("rotated", func(t *testing.T) {
 				old, err := in(t, "get", "secret", writer.Name, "-o", "jsonpath={.metadata.uid}")

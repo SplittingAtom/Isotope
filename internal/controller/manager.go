@@ -138,6 +138,9 @@ func New(cluster *rest.Config, options Options) (ctrl.Manager, error) {
 	if err := (&credentialReconciler{Client: manager.GetClient(), engines: options.Engines}).setup(manager); err != nil {
 		return nil, err
 	}
+	if err := (&networkReconciler{Client: manager.GetClient(), engines: options.Engines}).setup(manager); err != nil {
+		return nil, err
+	}
 	if err := (&deletedReconciler{Client: manager.GetClient(), engines: options.Engines, stores: stores}).setup(manager); err != nil {
 		return nil, err
 	}

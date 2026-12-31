@@ -68,6 +68,8 @@ type postgres struct {
 	monitored bool
 	// external is how databases are reached from outside, if at all.
 	external External
+	// namespaces that get to every database.
+	namespaces Namespaces
 }
 
 // Option changes how the engine and its databases are reached.
@@ -265,6 +267,11 @@ func (p postgres) run(ctx context.Context, c client.Client, db *v1alpha1.Databas
 	connections := pooler(db, preset)
 	hold(cluster, running, connections, renew, time.Now())
 	waiting := imageFirst(cluster, running)
+	if running == nil {
+		if err := p.closed(ctx, c, db); err != nil {
+			return engine.Observed{}, err
+		}
+	}
 	if err := own(ctx, c, db, db.Name, archive(db, store)); err != nil {
 		return engine.Observed{}, err
 	}
@@ -523,7 +530,11 @@ func kilobytes(q resource.Quantity) string { return strconv.FormatInt(q.Value()/
 
 // own writes an object that belongs to a resource of Isotope and is about a database.
 func own(ctx context.Context, c client.Client, owner client.Object, database string, object client.Object) error {
-	return apply.Object(ctx, c, owner, object, map[string]string{"isotope.splittingatom.io/database": database})
+	return apply.Object(ctx, c, owner, object, labels(database))
+}
+
+func labels(database string) map[string]string {
+	return map[string]string{"isotope.splittingatom.io/database": database}
 }
 
 // observe says how far the operator has got.

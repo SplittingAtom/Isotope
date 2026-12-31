@@ -43,6 +43,9 @@ external:
   # The port that clients connect to, and what Traefik calls it.
   port: 443
   entryPoint: websecure
+  # The namespace that Traefik runs in. A network policy lets it get to the databases that are open.
+  # It cannot recognise a Traefik that uses the network of its node.
+  namespace: kube-system
 
 # Metrics, dashboards and alerts, by the cluster's Prometheus. This chart brings none.
 monitoring:
@@ -53,6 +56,8 @@ monitoring:
   # http://prometheus.monitoring.svc:9090. Empty to show none. If a network policy guards
   # Prometheus, it has to let Isotope's namespace in.
   prometheusURL: ""
+  # The namespace of that Prometheus. A network policy on each database lets it scrape.
+  namespace: monitoring
   # Labels for the namespace of every project, for a Prometheus that looks only in namespaces with
   # a label. Isotope's own namespace needs the label too, and is yours to label.
   namespaceLabels:
@@ -118,6 +123,9 @@ history:
 # already; Isotope then uses that one.
 cloudnative-pg:
   enabled: true
+  # Where it runs, if not in this namespace. An installation finds one that is there already by
+  # itself; "helm template" cannot look, and needs to be told.
+  namespaceOverride: ""
   config:
     data:
       # A new version of the operator does not restart the databases.

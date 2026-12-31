@@ -86,7 +86,7 @@ func start(t *testing.T) (c client.Client, removeDatabases func(context.Context)
 	if err != nil {
 		t.Fatal(err)
 	}
-	manager, err := controller.New(config, controller.Options{Namespace: "isotope-system", MetricsAddress: ":" + metricsPort, NamespaceLabels: map[string]string{monitoringLabel: "true"}, Engines: engine.NewSet(postgres.New(postgres.WithMonitoring(), postgres.WithDialer(forward), postgres.WithLogs(postgres.PodLogs(pods)), postgres.WithExternal(postgres.External{Domain: externalDomain, Port: 30443, EntryPoint: "websecure"}))),
+	manager, err := controller.New(config, controller.Options{Namespace: "isotope-system", MetricsAddress: ":" + metricsPort, NamespaceLabels: map[string]string{monitoringLabel: "true"}, Engines: engine.NewSet(postgres.New(postgres.WithMonitoring(), postgres.WithNamespaces(postgres.Namespaces{Isotope: "isotope-system", Operator: "cnpg-system", Monitoring: "iso-monitoring"}), postgres.WithDialer(forward), postgres.WithLogs(postgres.PodLogs(pods)), postgres.WithExternal(postgres.External{Domain: externalDomain, Port: 30443, EntryPoint: "websecure", Namespace: "iso-traefik"}))),
 		Limits: v1alpha1.PlatformSettingsSpec{DefaultQuota: v1alpha1.Quota{CPU: q("50"), Memory: q("100Gi"), Storage: q("500Gi"), Databases: &databases}},
 		Log:    slog.New(slog.NewTextHandler(io.Writer(&logged), &slog.HandlerOptions{Level: slog.LevelDebug}))})
 	if err != nil {

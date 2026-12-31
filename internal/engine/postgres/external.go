@@ -33,6 +33,8 @@ type External struct {
 	Port int32
 	// EntryPoint is Traefik's name for that port.
 	EntryPoint string
+	// Namespace that Traefik runs in.
+	Namespace string
 }
 
 // Check says what is wrong with the settings.

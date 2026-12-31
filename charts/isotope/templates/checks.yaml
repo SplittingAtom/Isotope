@@ -7,20 +7,7 @@
 {{- $supported := ">=1.31.0-0 <1.32.0-0" }}
 {{- /* Without a cluster to ask, as in "helm template", there is nothing to look at. */}}
 {{- if lookup "v1" "Namespace" "" "kube-system" }}
-{{- $found := dict }}
-{{- range (lookup "apps/v1" "Deployment" "" "").items }}
-{{- $ours := eq (index (default dict .metadata.annotations) "meta.helm.sh/release-name" | default "") $.Release.Name }}
-{{- $ours = and $ours (eq (index .metadata.annotations "meta.helm.sh/release-namespace" | default "") $.Release.Namespace) }}
-{{- $deployment := . }}
-{{- if eq (index (default dict .metadata.labels) "app.kubernetes.io/name" | default "") "cloudnative-pg" }}
-{{- range .spec.template.spec.containers }}
-{{- if and (not $ours) (regexMatch "/cloudnative-pg(@|:|$)" .image) }}
-{{- $_ := set $found "namespace" $deployment.metadata.namespace }}
-{{- $_ := set $found "version" (regexFind "[0-9]+\\.[0-9]+\\.[0-9]+" (last (splitList "/" .image))) }}
-{{- end }}
-{{- end }}
-{{- end }}
-{{- end }}
+{{- $found := include "isotope.operator" . | fromYaml }}
 {{- if $found.namespace }}
 {{- if and $found.version (not (semverCompare $supported $found.version)) }}
 {{- fail (printf "CloudNativePG %s is installed in the namespace %s; Isotope supports 1.31. Upgrade it first" $found.version $found.namespace) }}
