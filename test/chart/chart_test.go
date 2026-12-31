@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	corev1 "k8s.io/api/core/v1"
 
 	"github.com/splittingatom/isotope/internal/identity"
@@ -123,25 +124,40 @@ func (s *site) ask(t *testing.T, credential, method, path, body string) (int, ma
 // forward opens a way to the API, as an ingress would.
 func (s *site) forward(t *testing.T) {
 	t.Helper()
-	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	address := listener.Addr().String()
-	_ = listener.Close()
-	command := exec.CommandContext(t.Context(), "kubectl", "-n", system, "port-forward", "service/isotope-api", strings.Split(address, ":")[1]+":80")
-	command.Env = append(os.Environ(), "KUBECONFIG="+s.kubeconfig)
-	if err := command.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = command.Process.Kill(); _ = command.Wait() })
-	s.api = "http://" + address + "/api/v1"
+	s.api = s.open(t, "isotope-api") + "/api/v1"
 	within(t, 30*time.Second, "the API", func() string {
 		if status, _, text := s.ask(t, "nobody", "GET", "/me", ""); status != http.StatusUnauthorized {
 			return fmt.Sprintf("%d %s", status, text)
 		}
 		return ""
 	})
+}
+
+// open forwards a port of this machine to a service, and returns its address.
+func (s *site) open(t *testing.T, service string) string {
+	t.Helper()
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := listener.Addr().String()
+	_ = listener.Close()
+	command := exec.CommandContext(t.Context(), "kubectl", "-n", system, "port-forward", "service/"+service, strings.Split(address, ":")[1]+":80")
+	command.Env = append(os.Environ(), "KUBECONFIG="+s.kubeconfig)
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = command.Process.Kill(); _ = command.Wait() })
+	return "http://" + address
+}
+
+// withKey sends the administrator's key with every request.
+type withKey struct{}
+
+func (withKey) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("Authorization", "Bearer "+key)
+	return http.DefaultTransport.RoundTrip(r)
 }
 
 // use does what a new installation is for: it registers a store and runs a database.
@@ -245,6 +261,24 @@ func TestInstall(t *testing.T) {
 				t.Errorf("%s is %.300s", path, page)
 			}
 		}
+	})
+	t.Run("an agent finds the database", func(t *testing.T) {
+		at := s.open(t, "isotope-mcp") + "/mcp"
+		within(t, 30*time.Second, "the MCP server", func() string {
+			session, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: at, HTTPClient: &http.Client{Transport: withKey{}}, DisableStandaloneSSE: true}, nil)
+			if err != nil {
+				return err.Error()
+			}
+			defer func() { _ = session.Close() }()
+			r, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "list_databases"})
+			if err != nil {
+				return err.Error()
+			}
+			if text, _ := json.Marshal(r.StructuredContent); r.IsError || !strings.Contains(string(text), `"name":"notes"`) {
+				t.Errorf("got %s", text)
+			}
+			return ""
+		})
 	})
 	t.Run("nothing runs as root or writes to its image", func(t *testing.T) {
 		replicas := map[string]int{}

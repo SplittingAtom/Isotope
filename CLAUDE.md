@@ -61,6 +61,7 @@ decisions Chris took. Do not reopen them: if one is unworkable, stop and ask.
 | `internal/identity` | Who a caller is and what they may do: the `Provider` seam with Catalyst behind it, access tokens, roles. Every check of rights goes through `Principal.May`. `catalysttest` stands in for Catalyst in tests only. |
 | `internal/operation` | What an operation is called, who asked for it, and when another may start. The rule for each type is in its package comment. |
 | `internal/signin` | Signs people in to the console through Catalyst. The tokens stay on the server; the browser has a cookie. |
+| `internal/mcp` | The tools for agents: a client of the API that passes on the caller's credential and has no rights or state of its own. No tool may ask for a personal credential. `TestAgent` in `internal/api` uses every tool. |
 | `internal/history` | The control plane's own Postgres: access tokens, audit entries, finished operations. Migrations are numbered files, applied in order at start; never edit one that is on `main`. |
 | `internal/kubetest`, `internal/pgtest` | Start a real Kubernetes API server, and a real Postgres in Docker, for a test. `pgtest.Operator` makes the databases of a test without pods in that Postgres. |
 | `test/e2e` | End-to-end tests, with the build tag `e2e`. They run the controller against `hack/e2e.sh`'s cluster. |
