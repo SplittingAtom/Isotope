@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestSQL(t *testing.T) {
@@ -151,18 +152,34 @@ func TestSQL(t *testing.T) {
 	})
 
 	t.Run("few at once", func(t *testing.T) {
+		// They try until they are in, as the question below may take the place of one.
 		var all sync.WaitGroup
-		for range 8 { // The question below may take the place of some.
-			all.Go(func() { w.call(t, "key-member", "POST", mine+"/sql", `{"statement":"select pg_sleep(4)"}`) })
+		full := make(chan struct{})
+		for range 4 {
+			all.Go(func() {
+				for {
+					w.call(t, "key-member", "POST", mine+"/sql", `{"statement":"select pg_sleep(1)"}`)
+					select {
+					case <-full:
+						return
+					case <-time.After(20 * time.Millisecond):
+					}
+				}
+			})
 		}
-		eventually(t, "a refusal", func() string {
+		busy := func() string {
 			a := w.call(t, "key-member2", "POST", mine+"/sql", `{"statement":"select 1"}`)
 			if a.status != http.StatusConflict || a.at("error.code") != "busy" {
+				time.Sleep(100 * time.Millisecond)
 				return a.text
 			}
 			return ""
-		})
-		all.Wait()
+		}
+		func() {
+			defer all.Wait()
+			defer close(full)
+			eventually(t, "a refusal", busy)
+		}()
 		run(t, "key-member2", "select 1", "", 200)
 	})
 

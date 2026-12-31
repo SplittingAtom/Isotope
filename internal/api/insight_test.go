@@ -106,6 +106,14 @@ func insight(t *testing.T, w *world) {
 	}
 	w.finish(t)
 	const mine = "/projects/shop/databases/mine"
+	eventually(t, "both to run", func() string {
+		for _, name := range []string{"mine", "broken"} {
+			if a := w.must(t, "key-member", "GET", "/projects/shop/databases/"+name, "", 200); a.at("runningVersion") == nil || a.at("status.phase") == "Pending" {
+				return a.text
+			}
+		}
+		return ""
+	})
 
 	a := w.must(t, "key-viewer", "GET", mine+"/metrics?range=6h&points=10", "", 200)
 	var metrics struct {

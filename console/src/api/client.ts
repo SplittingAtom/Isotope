@@ -95,7 +95,10 @@ api.use({
 
 /** The body of an answer. Anything but success has been thrown before. */
 export async function body<T>(answer: Promise<{ data?: T }>): Promise<T> {
-  const { data } = await answer;
+  const { data } = await answer.catch((error: unknown) => {
+    // The connection may also end while the answer arrives.
+    throw error instanceof Refusal ? error : new Refusal(0);
+  });
   if (data === undefined) throw new Refusal(0);
   return data;
 }
