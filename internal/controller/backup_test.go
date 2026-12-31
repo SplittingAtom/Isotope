@@ -202,16 +202,21 @@ func TestBackups(t *testing.T) {
 	t.Run("backups that fail are told, and those that wait for the log", func(t *testing.T) {
 		said := func(want string) {
 			t.Helper()
+			var last time.Time
 			eventually(t, "the condition "+want, func() string {
 				if err := c.Get(t.Context(), client.ObjectKeyFromObject(db), db); err != nil {
 					t.Fatal(err)
 				}
 				work := meta.FindStatusCondition(db.Status.Conditions, v1alpha1.ConditionBackups)
 				if work == nil || work.Reason != want || (work.Status == metav1.ConditionTrue) != (want == "Working") {
-					// Isotope looks once a minute, and whenever something of the database changes.
-					touched := db.DeepCopy()
-					metav1.SetMetaDataAnnotation(&touched.ObjectMeta, "example.com/touched", time.Now().String())
-					_ = c.Patch(t.Context(), touched, client.MergeFrom(db))
+					// Isotope looks once a minute, and whenever something of the database changes. Not at
+					// every look here: what a slow machine finds out would always be about an older one.
+					if time.Since(last) > 2*time.Second {
+						last = time.Now()
+						touched := db.DeepCopy()
+						metav1.SetMetaDataAnnotation(&touched.ObjectMeta, "example.com/touched", last.String())
+						_ = c.Patch(t.Context(), touched, client.MergeFrom(db))
+					}
 					return fmt.Sprintf("%+v", work)
 				}
 				if strings.Contains(work.Message, "s3cret") {
