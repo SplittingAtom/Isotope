@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router";
-import { Settings } from "lucide-react";
+import { Bot, Settings } from "lucide-react";
 import { useDatabases, useMe, useProjects } from "../api/queries";
 import { cn } from "../lib/cn";
 import { buttonStyle } from "../ui/button";
@@ -17,6 +17,8 @@ export function Brand() {
     </span>
   );
 }
+
+const link = ({ isActive }: { isActive: boolean }) => cn(buttonStyle({ intent: "quiet" }), isActive && "bg-secondary text-foreground");
 
 /** What is around every page for somebody who is signed in. */
 export function Shell() {
@@ -54,8 +56,12 @@ export function Shell() {
             <ProjectSwitcher projects={projects.data ?? []} />
           </nav>
           <div className="ml-auto flex items-center gap-1">
+            <NavLink to="/agents" aria-label="Agents" className={link}>
+              <Bot aria-hidden />
+              <span className="max-md:hidden">Agents</span>
+            </NavLink>
             {me.data.administrator && (
-              <NavLink to="/administration" aria-label="Administration" className={({ isActive }) => cn(buttonStyle({ intent: "quiet" }), isActive && "bg-secondary text-foreground")}>
+              <NavLink to="/administration" aria-label="Administration" className={link}>
                 <Settings aria-hidden />
                 <span className="max-md:hidden">Administration</span>
               </NavLink>

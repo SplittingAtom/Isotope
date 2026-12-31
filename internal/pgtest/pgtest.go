@@ -3,6 +3,8 @@ package pgtest
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os/exec"
 	"strings"
 	"testing"
@@ -15,24 +17,55 @@ const image = "docker.io/library/postgres:18-alpine"
 
 // Start returns the connection string of a new, empty Postgres that lasts as long as the
 // test. It fails, and does not skip, without Docker.
-func Start(t *testing.T) string { return start(t, "POSTGRES_HOST_AUTH_METHOD=trust", "") }
+func Start(t *testing.T) string {
+	t.Helper()
+	return must(t)(start(t, "POSTGRES_HOST_AUTH_METHOD=trust", ""))
+}
 
 // StartWithPasswords is Start with a server that asks everybody for one.
-func StartWithPasswords(t *testing.T) string { return start(t, "POSTGRES_PASSWORD=root", ":root") }
-
-func start(t *testing.T, access, password string) string {
+func StartWithPasswords(t *testing.T) string {
 	t.Helper()
-	docker := func(args ...string) string {
+	return must(t)(startWithPasswords(t))
+}
+
+func startWithPasswords(t *testing.T) (string, error) {
+	t.Helper()
+	return start(t, "POSTGRES_PASSWORD=root", ":root")
+}
+
+func must(t *testing.T) func(string, error) string {
+	t.Helper()
+	return func(connection string, err error) string {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return connection
+	}
+}
+
+// start may run beside the test, for a controller that needs a server while the test may already be
+// ending. So it returns its errors, and leaves it to the caller whether they fail the test.
+func start(t *testing.T, access, password string) (string, error) {
+	t.Helper()
+	docker := func(args ...string) (string, error) {
 		out, err := exec.Command("docker", args...).Output()
 		if err != nil {
-			t.Fatalf("docker %s: %v; these tests need Docker", args[0], err)
+			return "", fmt.Errorf("docker %s: %w; these tests need Docker", args[0], err)
 		}
-		return strings.TrimSpace(string(out))
+		return strings.TrimSpace(string(out)), nil
 	}
 	// Reachable from this machine only, and gone after the test, so its password is no secret.
-	id := docker("run", "-d", "--rm", "--tmpfs", "/var/lib/postgresql", "-e", access, "-p", "127.0.0.1::5432", image)
+	id, err := docker("run", "-d", "--rm", "--tmpfs", "/var/lib/postgresql", "-e", access, "-p", "127.0.0.1::5432", image)
+	if err != nil {
+		return "", err
+	}
 	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", id).Run() })
-	connection := "postgres://postgres" + password + "@" + docker("port", id, "5432/tcp") + "/postgres?sslmode=disable"
+	address, err := docker("port", id, "5432/tcp")
+	if err != nil {
+		return "", err
+	}
+	connection := "postgres://postgres" + password + "@" + address + "/postgres?sslmode=disable"
 
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -40,11 +73,14 @@ func start(t *testing.T, access, password string) string {
 		// The image starts a temporary server first, which does not listen on TCP.
 		if c, err := pgx.Connect(ctx, connection); err == nil {
 			_ = c.Close(ctx)
-			return connection
+			return connection, nil
 		}
 		select {
 		case <-ctx.Done():
-			t.Fatal("Postgres did not start within 30 seconds")
+			if t.Context().Err() != nil {
+				return "", errors.New("the test ended before Postgres had started")
+			}
+			return "", errors.New("Postgres did not start within 30 seconds") //nolint:staticcheck // It begins with a name.
 		case <-time.After(100 * time.Millisecond):
 		}
 	}

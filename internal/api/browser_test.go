@@ -3,6 +3,7 @@
 package api_test
 
 import (
+	"log/slog"
 	"net/http"
 	"os"
 	"os/exec"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/splittingatom/isotope/internal/history"
+	"github.com/splittingatom/isotope/internal/mcp"
 )
 
 const dist = "../../console/dist"
@@ -85,6 +87,11 @@ func consoleWorld(t *testing.T) *world {
 	}
 	w := newWorld(t)
 	w.mux.Handle("/", console(t))
+	agents, err := mcp.New(mcp.Options{API: w.url, Log: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.mux.Handle("/mcp", agents)
 	w.operate(t)
 	return w
 }
