@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { type Preset, type Project, said, saidOther } from "../api/client";
 import { useCatalog, useCreateDatabase, useMe, usePresets, useProjects } from "../api/queries";
 import { amount, bytes, cpus } from "../lib/quantity";
+import { missing } from "../lib/setup";
 import { capital } from "../lib/words";
 import { Button } from "../ui/button";
 import { Cards } from "../ui/cards";
@@ -40,18 +41,21 @@ export function CreatePage() {
       </Empty>
     );
   }
-  const missing = [
-    catalog.data.versions.length === 0 && "No Postgres version is published.",
-    presets.data.length === 0 && "There are no compute sizes.",
-    mine.every((p) => !p.objectStore) && "No project of yours has an object store for its backups.",
-  ].filter((line) => line !== false);
-  if (missing.length > 0) {
+  const lacking = missing({ versions: catalog.data.versions.length, presets: presets.data.length, projects: mine });
+  if (lacking.length > 0) {
     return (
       <Empty title="Isotope is not set up for databases yet">
         <title>Create a database · Isotope</title>
-        <ul className="mb-2">
-          {missing.map((line) => (
-            <li key={line}>{line}</li>
+        <ul className="mb-2 space-y-1">
+          {lacking.map(({ what, to, fix }) => (
+            <li key={what}>
+              {what}{" "}
+              {me?.administrator && (
+                <Link to={to} className="rounded-sm text-primary underline underline-offset-4">
+                  {fix}
+                </Link>
+              )}
+            </li>
           ))}
         </ul>
         {!me?.administrator && "A platform administrator can set this up."}

@@ -25,15 +25,7 @@ const dist = "../../console/dist"
 // TestConsole uses the built console in a real browser, with the API server and the controller
 // behind it. The tests themselves are in console/browser. HOLD=1 keeps the site up, to look at.
 func TestConsole(t *testing.T) {
-	if _, err := os.Stat(dist + "/index.html"); err != nil {
-		t.Fatal("the console is not built; run make test-browser")
-	}
-	w := newWorld(t)
-	w.mux.Handle("/", console(t))
-	if err := cnpgv1.AddToScheme(w.kube.Scheme()); err != nil {
-		t.Fatal(err)
-	}
-	go w.operate(t)
+	w := consoleWorld(t)
 
 	w.must(t, "key-admin", "POST", "/object-stores", goodStore, 201)
 	eventually(t, "the store", func() string {
@@ -70,11 +62,45 @@ func TestConsole(t *testing.T) {
 	}
 	w.must(t, "key-member", "POST", "/projects/shop/databases", `{"name":"slow-search","flavor":"vector",`+small+`}`, 201)
 
+	w.browse(t, "--grep-invert", "@fresh")
+}
+
+// TestSetup starts with what the Helm installation leaves, and nothing else.
+func TestSetup(t *testing.T) {
+	w := consoleWorld(t)
+	eventually(t, "the first project", func() string {
+		if a := w.call(t, "key-admin", "GET", "/projects/default", ""); a.at("status.phase") != "Ready" {
+			return a.text
+		}
+		return ""
+	})
+	w.browse(t, "--grep", "@fresh")
+}
+
+// consoleWorld is a site with the console, and databases that run.
+func consoleWorld(t *testing.T) *world {
+	t.Helper()
+	if _, err := os.Stat(dist + "/index.html"); err != nil {
+		t.Fatal("the console is not built; run make test-browser")
+	}
+	w := newWorld(t)
+	w.mux.Handle("/", console(t))
+	if err := cnpgv1.AddToScheme(w.kube.Scheme()); err != nil {
+		t.Fatal(err)
+	}
+	go w.operate(t)
+	return w
+}
+
+// browse runs the browser tests that the arguments choose.
+func (w *world) browse(t *testing.T, which ...string) {
+	t.Helper()
 	t.Logf("the console is at %s; accounts: admin, owner, member, viewer, outsider", w.url)
 	if os.Getenv("HOLD") != "" {
 		<-t.Context().Done()
 	}
-	run := exec.CommandContext(t.Context(), "npx", append([]string{"playwright", "test"}, strings.Fields(os.Getenv("ARGS"))...)...)
+	args := append([]string{"playwright", "test", "--pass-with-no-tests", "--output", "test-results/" + t.Name()}, which...)
+	run := exec.CommandContext(t.Context(), "npx", append(args, strings.Fields(os.Getenv("ARGS"))...)...)
 	run.Dir, run.Stdout, run.Stderr = "../../console", os.Stdout, os.Stderr
 	run.Env = append(os.Environ(), "CONSOLE_URL="+w.url)
 	if err := run.Run(); err != nil {
