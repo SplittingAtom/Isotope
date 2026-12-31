@@ -35,6 +35,8 @@ import (
 const (
 	project   = "e2e"
 	namespace = "iso-e2e"
+	// As in traefik.yaml.
+	externalDomain, externalPort = "db.example.com", "30443"
 )
 
 // storeKeys are those that hack/e2e.sh made up.
@@ -78,7 +80,7 @@ func start(t *testing.T) (c client.Client, removeDatabases func(context.Context)
 	}
 	q := func(s string) *resource.Quantity { v := resource.MustParse(s); return &v }
 	databases := int32(50)
-	manager, err := controller.New(config, controller.Options{Namespace: "isotope-system", Engines: engine.NewSet(postgres.New(postgres.WithDialer(forward))),
+	manager, err := controller.New(config, controller.Options{Namespace: "isotope-system", Engines: engine.NewSet(postgres.New(postgres.WithDialer(forward), postgres.WithExternal(postgres.External{Domain: externalDomain, Port: 30443, EntryPoint: "websecure"}))),
 		Limits: v1alpha1.PlatformSettingsSpec{DefaultQuota: v1alpha1.Quota{CPU: q("50"), Memory: q("100Gi"), Storage: q("500Gi"), Databases: &databases}},
 		Log:    slog.New(slog.NewTextHandler(io.Writer(&logged), &slog.HandlerOptions{Level: slog.LevelDebug}))})
 	if err != nil {
@@ -289,6 +291,7 @@ func TestIsotope(t *testing.T) {
 	t.Run("parts", func(t *testing.T) {
 		t.Run("databases", func(t *testing.T) { t.Parallel(); databases(t, c) })
 		t.Run("endpoints", func(t *testing.T) { t.Parallel(); endpoints(t, c) })
+		t.Run("external", func(t *testing.T) { t.Parallel(); external(t, c) })
 		t.Run("credentials", func(t *testing.T) { t.Parallel(); credentials(t, c) })
 		t.Run("deletion", func(t *testing.T) { t.Parallel(); deletion(t, c) })
 		t.Run("restores", func(t *testing.T) { t.Parallel(); restores(t, c) })

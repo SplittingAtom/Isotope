@@ -31,7 +31,7 @@ type Observed struct {
 	Instances, ReadyInstances int32
 	// StorageFull is set when the database does not run because its storage is full.
 	StorageFull bool
-	// Endpoints of the database, which never change (S4).
+	// Endpoints of the database. Those inside the cluster never change (S4).
 	Endpoints *v1alpha1.Endpoints
 	// Recovery says how well it is backed up, or is nil when that could not be found out now.
 	Recovery *v1alpha1.RecoveryStatus
@@ -62,6 +62,8 @@ type Connection struct {
 	Host, Port, Database, User, Password, URI string
 	// Where to read only, when there are read replicas.
 	ReadOnlyHost, ReadOnlyURI string
+	// Where to connect from outside the cluster, when that is on.
+	ExternalHost, ExternalPort, ExternalURI string
 }
 
 // Login is a role of a credential as it has to be. It holds no password.

@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -163,14 +162,16 @@ func (postgres) Role(credential string) string { return rolePrefix + credential 
 // Connection is how to reach the primary through the pooler.
 func (postgres) Connection(db *v1alpha1.Database, role, password string) engine.Connection {
 	at := endpoints(db)
-	address := func(host string) string {
-		u := url.URL{Scheme: "postgresql", User: url.UserPassword(role, password), Host: net.JoinHostPort(host, port), Path: "/" + inside(db), RawQuery: "sslmode=require"}
-		return u.String()
-	}
-	c := engine.Connection{Host: at.Pooled, Port: port, Database: inside(db), User: role, Password: password, URI: address(at.Pooled)}
+	address := func(host, port string) string { return uri(host, port, inside(db), role, password) }
+	c := engine.Connection{Host: at.Pooled, Port: port, Database: inside(db), User: role, Password: password, URI: address(at.Pooled, port)}
 	// The replica that makes a database highly available is not what this is for (R-CONN-4).
 	if db.Spec.ReadReplicas > 0 {
-		c.ReadOnlyHost, c.ReadOnlyURI = at.ReadOnly, address(at.ReadOnly)
+		c.ReadOnlyHost, c.ReadOnlyURI = at.ReadOnly, address(at.ReadOnly, port)
+	}
+	if s := db.Status.Endpoints; s != nil && s.External != "" && db.Spec.Exposure.External {
+		if host, port, err := net.SplitHostPort(s.External); err == nil {
+			c.ExternalHost, c.ExternalPort, c.ExternalURI = host, port, address(host, port)
+		}
 	}
 	return c
 }

@@ -222,13 +222,16 @@ type UpgradeStatus struct {
 	DeferrableUntil metav1.Time `json:"deferrableUntil"`
 }
 
-// Endpoints are host names inside the cluster.
+// Endpoints are host names inside the cluster, and the address from outside.
 type Endpoints struct {
 	Pooled string `json:"pooled"`
 	Direct string `json:"direct"`
 	// ReadOnly exists when there are replicas.
 	// +optional
 	ReadOnly string `json:"readOnly,omitempty"`
+	// External is a host name and port, while access from outside is on.
+	// +optional
+	External string `json:"external,omitempty"`
 }
 
 // RecoveryStatus says how well the database is backed up.

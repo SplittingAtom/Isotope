@@ -44,11 +44,12 @@ type Owner struct {
 	Name string `json:"name"`
 }
 
-// Endpoints are the addresses inside the cluster. They never change.
+// Endpoints are the addresses inside the cluster, which never change, and the one from outside.
 type Endpoints struct {
 	Pooled   string `json:"pooled" doc:"For applications."`
 	Direct   string `json:"direct" doc:"For tools that need a session of their own."`
 	ReadOnly string `json:"readOnly,omitempty" doc:"The replicas, when there are any."`
+	External string `json:"external,omitempty" doc:"Host and port from outside the cluster, for the allowed addresses only, while external access is on."`
 }
 
 // Recovery says how well a database is backed up.
@@ -162,7 +163,7 @@ func databaseOf(who identity.Principal, p *v1alpha1.Project, db *v1alpha1.Databa
 		out.CreatedBy = &Owner{id, db.Annotations[AnnotationCreatedByName]}
 	}
 	if e := db.Status.Endpoints; e != nil {
-		out.Endpoints = &Endpoints{e.Pooled, e.Direct, e.ReadOnly}
+		out.Endpoints = &Endpoints{e.Pooled, e.Direct, e.ReadOnly, e.External}
 	}
 	if r := db.Status.Recovery; r != nil {
 		out.Recovery = &Recovery{timeOf(r.EarliestPoint), timeOf(r.LatestPoint), timeOf(r.LastBackupAt), r.LastArchivedPosition}

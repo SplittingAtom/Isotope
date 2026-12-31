@@ -57,12 +57,14 @@ const (
 type postgres struct {
 	dial func(ctx context.Context, network, address string) (net.Conn, error)
 	open func(ctx context.Context, c client.Client, db *v1alpha1.Database, address string) (*pgx.Conn, error)
+	// external is how databases are reached from outside, if at all.
+	external External
 }
 
-// Option changes how the engine reaches a database, for tests that run outside the cluster.
+// Option changes how the engine and its databases are reached.
 type Option func(*postgres)
 
-// WithDialer reaches the addresses inside the cluster in another way.
+// WithDialer reaches the addresses inside the cluster in another way, for tests outside it.
 func WithDialer(dial func(ctx context.Context, network, address string) (net.Conn, error)) Option {
 	return func(p *postgres) { p.dial = dial }
 }
@@ -97,9 +99,12 @@ func failed(reason, format string, args ...any) engine.Observed {
 }
 
 // Validate checks a database against the catalog and the parameter policy.
-func (postgres) Validate(ctx context.Context, reader client.Reader, before, after *v1alpha1.Database) error {
+func (p postgres) Validate(ctx context.Context, reader client.Reader, before, after *v1alpha1.Database) error {
 	if reserved(after.Name) {
 		return invalid.At("metadata.name", "%s", reservedMessage(after.Name))
+	}
+	if err := p.checkExposure(before, after); err != nil {
+		return err
 	}
 	var catalog v1alpha1.PostgresCatalog
 	if err := reader.Get(ctx, client.ObjectKey{Name: catalogName}, &catalog); client.IgnoreNotFound(err) != nil {
@@ -201,6 +206,11 @@ func (p postgres) Reconcile(ctx context.Context, c client.Client, db *v1alpha1.D
 		}
 		return *problem, nil
 	}
+	if p.external.Domain != "" {
+		// In every database, so that opening one does not change its certificate.
+		names := &cluster.Spec.Certificates.ServerAltDNSNames
+		*names = append(*names, p.external.host(db))
+	}
 	connections := pooler(db, preset)
 	hold(cluster, running, connections, renew, time.Now())
 	waiting := imageFirst(cluster, running)
@@ -246,8 +256,17 @@ func (p postgres) Reconcile(ctx context.Context, c client.Client, db *v1alpha1.D
 	if err := own(ctx, c, db, db.Name, connections); err != nil {
 		return engine.Observed{}, err
 	}
+	outside, exposeErr := p.expose(ctx, c, db)
+	if exposeErr != nil && !meta.IsNoMatchError(exposeErr) {
+		return engine.Observed{}, exposeErr
+	}
 	o, err := observe(ctx, c, db, cluster, running)
 	o.Endpoints = endpoints(db)
+	o.Endpoints.External = outside
+	if err == nil && o.Phase == v1alpha1.PhaseReady && exposeErr != nil {
+		o.Phase, o.Reason = v1alpha1.PhaseFailed, "NoTraefik"
+		o.Message = "The database runs and cannot be reached from outside the cluster, because Traefik's resource definitions (traefik.io) are not installed."
+	}
 	o.Upgrade = available(&catalog, db, cluster)
 	if err == nil && o.Phase == v1alpha1.PhaseReady && waiting {
 		o.Phase, o.Reason, o.Message = v1alpha1.PhasePending, "Upgrading", "The settings of the new version follow."

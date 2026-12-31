@@ -26,6 +26,9 @@ const StoreSecret = "isotope-object-store" //nolint:gosec // A name, and no secr
 // claiming a namespace such as kube-system.
 func Namespace(project string) string { return "iso-" + project }
 
+// Of is the name of the project that a namespace is made for.
+func Of(namespace string) string { return strings.TrimPrefix(namespace, Namespace("")) }
+
 // Owns says whether the namespace is this project's, and not one that was there before or an
 // earlier project's of the same name.
 func Owns(p *v1alpha1.Project, namespace *corev1.Namespace) bool {

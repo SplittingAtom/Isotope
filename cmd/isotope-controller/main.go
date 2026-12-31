@@ -27,7 +27,8 @@ import (
 )
 
 func main() {
-	options := controller.Options{Engines: engine.NewSet(postgres.New())}
+	var options controller.Options
+	external := postgres.External{Port: 443}
 	var certificates string
 	var port int
 	own := postgres.History{Instances: 2, Storage: resource.MustParse("5Gi")}
@@ -45,6 +46,9 @@ func main() {
 				own.Storage, err = resource.ParseQuantity(value)
 				return err
 			})
+			flags.StringVar(&external.Domain, "external-domain", "", "domain below which databases have a name outside the cluster, all of it leading to Traefik; empty to offer no access from outside")
+			number(flags, "external-port", 1, &external.Port, "port that clients outside the cluster connect to")
+			flags.StringVar(&external.EntryPoint, "external-entry-point", "websecure", "what Traefik calls that port")
 			options.Limits = settings.Installed()
 			limits := &options.Limits
 			number(flags, "max-retention-days", 1, limits.MaxRetentionDays, "most days a database's backups can be kept, until an administrator sets it")
@@ -79,6 +83,10 @@ func main() {
 		},
 		Setup: func(ctx context.Context, log *slog.Logger, _ *http.ServeMux) (process.Work, error) {
 			options.Log = log
+			if err := external.Check(); err != nil {
+				return process.Work{}, err
+			}
+			options.Engines = engine.NewSet(postgres.New(postgres.WithExternal(external)))
 			cluster, err := ctrl.GetConfig()
 			if err != nil {
 				return process.Work{}, fmt.Errorf("no access to a Kubernetes cluster: %w", err)

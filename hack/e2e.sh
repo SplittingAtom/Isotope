@@ -10,6 +10,8 @@ operator=https://github.com/cloudnative-pg/cloudnative-pg/releases/download/v1.3
 operator_sha256=8c21ba315125dc9b32f7c7e91dd25afd417b13865d5d4b1fd924b3387a404520
 plugin=https://github.com/cloudnative-pg/plugin-barman-cloud/releases/download/v0.16.0/manifest.yaml
 plugin_sha256=aee614683892dd4b44ff9f7afaca55254f1c28de17abbaa0552bf2e1228f7155
+traefik=https://raw.githubusercontent.com/traefik/traefik/v3.8.1/docs/content/reference/dynamic-configuration/kubernetes-crd-definition-v1.yml
+traefik_sha256=bd5d1fe7fd51d2c16c03fb102b13c83f6e0286d76ab5d0d6d097445c4133a483
 export KUBECONFIG=$bin/e2e.kubeconfig
 
 ready=''
@@ -50,14 +52,15 @@ for side in client:barman-cloud-client server:barman-cloud; do
   rm -r "$files"
 done
 install "$plugin" $plugin_sha256
+install "$traefik" $traefik_sha256
 kubectl apply --server-side --force-conflicts -f config/crd >/dev/null
 kubectl create priorityclass isotope-database --value=0 --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl create namespace isotope-system --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl create namespace iso-store --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl -n iso-store get secret object-store >/dev/null 2>&1 || kubectl -n iso-store create secret generic object-store \
   --from-literal=ACCESS_KEY_ID="e2e$(openssl rand -hex 8)" --from-literal=SECRET_ACCESS_KEY="$(openssl rand -hex 20)" >/dev/null
-kubectl apply -f test/e2e/rustfs.yaml >/dev/null
-for deployment in cnpg-system/cnpg-controller-manager cnpg-system/barman-cloud iso-store/rustfs; do
+kubectl apply -f test/e2e/rustfs.yaml -f test/e2e/traefik.yaml >/dev/null
+for deployment in cnpg-system/cnpg-controller-manager cnpg-system/barman-cloud iso-store/rustfs iso-traefik/traefik; do
   kubectl -n "${deployment%/*}" rollout status "deploy/${deployment#*/}" --timeout=180s
 done
 kubectl -n iso-store wait --for=condition=complete job/create-bucket --timeout=120s >/dev/null

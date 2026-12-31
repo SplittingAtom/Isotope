@@ -848,6 +848,8 @@ export interface components {
         Endpoints: {
             /** @description For tools that need a session of their own. */
             direct: string;
+            /** @description Host and port from outside the cluster, for the allowed addresses only, while external access is on. */
+            external?: string;
             /** @description For applications. */
             pooled: string;
             /** @description The replicas, when there are any. */
