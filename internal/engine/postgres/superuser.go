@@ -66,8 +66,8 @@ func (p postgres) raise(ctx context.Context, c client.Client, db *v1alpha1.Datab
 	return errRaising
 }
 
-// lower has the operator take the rights of superusers from roles, and lets go of those that have
-// none. It fails with errLowering until all of them are ordinary roles.
+// lower has the operator take the rights of superusers from roles, and then let go of them. It
+// fails with errLowering until all of them are ordinary roles that the operator does not know.
 func (p postgres) lower(ctx context.Context, c client.Client, conn *pgx.Conn, db *v1alpha1.Database, roles ...string) error {
 	waits := false
 	for _, role := range roles {
@@ -77,7 +77,12 @@ func (p postgres) lower(ctx context.Context, c client.Client, conn *pgx.Conn, db
 		}
 		wanted := raised(db, role)
 		if !super {
-			if err := client.IgnoreNotFound(c.Delete(ctx, wanted)); err != nil {
+			// The operator may still be at work on its resource, and makes a role that it does not
+			// find. So the role stays until the operator has let go of the resource.
+			switch err := c.Delete(ctx, wanted); {
+			case err == nil:
+				waits = true
+			case !apierrors.IsNotFound(err):
 				return err
 			}
 			continue

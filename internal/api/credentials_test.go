@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	cnpgv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	"github.com/jackc/pgx/v5"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -218,6 +219,30 @@ func (w *world) credentials(t *testing.T) (secrets []string) {
 		eventually(t, "it to end", func() string {
 			if conn.Ping(t.Context()) == nil || works("cred_superuser-short", "by the clock") {
 				return "it goes on"
+			}
+			return ""
+		})
+		eventually(t, "the roles of both to be gone, and to stay away", func() string {
+			var left, known int
+			database, err := w.server.Open(t.Context(), w.kube, &v1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Namespace: "iso-shop", Name: "guarded"}}, "")
+			if err != nil {
+				return err.Error()
+			}
+			defer func() { _ = database.Close(t.Context()) }()
+			if err := database.QueryRow(t.Context(), "select count(*) from pg_roles where starts_with(rolname, 'cred_superuser-')").Scan(&left); err != nil {
+				return err.Error()
+			}
+			var resources cnpgv1.DatabaseRoleList
+			if err := w.kube.List(t.Context(), &resources, client.InNamespace("iso-shop")); err != nil {
+				return err.Error()
+			}
+			for _, r := range resources.Items {
+				if strings.HasPrefix(r.Spec.Name, "cred_superuser-") {
+					known++
+				}
+			}
+			if left+known > 0 {
+				return fmt.Sprintf("%d roles, and %d resources of the operator", left, known)
 			}
 			return ""
 		})
