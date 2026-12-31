@@ -600,10 +600,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What is under management now and in each month, as a platform administrator */
+        get: operations["get-usage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        Amounts: {
+            /**
+             * Format: int64
+             * @description Thousandths of a processor.
+             */
+            cpuMillis: number;
+            /** Format: int64 */
+            databases: number;
+            /** Format: int64 */
+            memoryBytes: number;
+            /** Format: int64 */
+            storageBytes: number;
+        };
         Application: {
             /** @description One of the namespaces that accept credentials. */
             namespace: string;
@@ -949,6 +979,24 @@ export interface components {
             /** @description What the access token is limited to, when one was used. */
             token?: components["schemas"]["TokenLimits"];
         };
+        MonthPeak: {
+            /**
+             * Format: int64
+             * @description Thousandths of a processor.
+             */
+            cpuMillis: number;
+            /** Format: int64 */
+            databases: number;
+            /** Format: int64 */
+            memoryBytes: number;
+            /**
+             * @description Calendar month in UTC.
+             * @example 2027-01
+             */
+            month: string;
+            /** Format: int64 */
+            storageBytes: number;
+        };
         Namespace: {
             /** @description Whether credentials can be written into it. */
             accepts: boolean;
@@ -1268,6 +1316,16 @@ export interface components {
             /** @description What the project's databases use of them. */
             used: components["schemas"]["Quota"];
         };
+        ProjectBackups: {
+            /**
+             * Format: int64
+             * @description Those of deleted databases count too.
+             */
+            bytes: number;
+            /** Format: date-time */
+            measuredAt: string;
+            project: string;
+        };
         ProjectChange: {
             /** @description Replaces all three lists. For owners. */
             groups?: components["schemas"]["Groups"];
@@ -1391,6 +1449,13 @@ export interface components {
              * @example 18.8
              */
             version: string;
+        };
+        Usage: {
+            /** @description Added up once an hour. */
+            backups: components["schemas"]["ProjectBackups"][];
+            current: components["schemas"]["Amounts"];
+            /** @description The most of each amount in each month, the latest month first. They need not have been at the same time. It is looked at once a minute. */
+            peaks: components["schemas"]["MonthPeak"][];
         };
         Window: {
             /** @enum {string} */
@@ -5867,6 +5932,89 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "get-usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Usage"];
+                };
             };
             /** @description Unauthorized */
             401: {

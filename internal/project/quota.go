@@ -9,6 +9,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/splittingatom/isotope/api/v1alpha1"
+	"github.com/splittingatom/isotope/internal/history"
 )
 
 // BackupCPU and BackupMemory are what the backup helper in each database pod asks Kubernetes
@@ -79,9 +80,23 @@ func Use(db *v1alpha1.Database, preset *v1alpha1.ComputePreset) Amounts {
 
 // Used adds up what a project's databases take, leaving out the one named except.
 func Used(ctx context.Context, reader client.Reader, project, except string) (Amounts, error) {
+	return used(ctx, reader, except, client.InNamespace(Namespace(project)))
+}
+
+// UsedByAll adds up what the databases of every project take.
+func UsedByAll(ctx context.Context, reader client.Reader) (Amounts, error) {
+	return used(ctx, reader, "")
+}
+
+// Usage returns the amounts in the form the history has.
+func (a Amounts) Usage() history.Usage {
+	return history.Usage{Databases: a.Databases, CPUMillis: a.CPU.MilliValue(), MemoryBytes: a.Memory.Value(), StorageBytes: a.Storage.Value()}
+}
+
+func used(ctx context.Context, reader client.Reader, except string, in ...client.ListOption) (Amounts, error) {
 	var total Amounts
 	var databases v1alpha1.DatabaseList
-	if err := reader.List(ctx, &databases, client.InNamespace(Namespace(project))); err != nil {
+	if err := reader.List(ctx, &databases, in...); err != nil {
 		return total, err
 	}
 	var presets v1alpha1.ComputePresetList

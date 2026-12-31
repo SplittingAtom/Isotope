@@ -106,6 +106,9 @@ func New(cluster *rest.Config, options Options) (ctrl.Manager, error) {
 		if err := keeper.setup(manager); err != nil {
 			return nil, err
 		}
+		if err := manager.Add(&meter{client: manager.GetClient(), history: options.History, stores: stores, log: options.Log}); err != nil {
+			return nil, err
+		}
 		if err := manager.Add(&pruner{options.History, limits, options.Log}); err != nil {
 			return nil, err
 		}

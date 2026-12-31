@@ -10,6 +10,7 @@ import { PostgresPage } from "./pages/admin/postgres";
 import { ProjectsPage } from "./pages/admin/projects";
 import { SizesPage } from "./pages/admin/sizes";
 import { StoresPage } from "./pages/admin/stores";
+import { UsagePage } from "./pages/admin/usage";
 import { CreatePage } from "./pages/create";
 import { DatabasePage } from "./pages/database/database";
 import { OverviewPage } from "./pages/database/overview";
@@ -41,6 +42,7 @@ export const routes: RouteObject[] = [
           { path: "projects", element: <ProjectsPage /> },
           { path: "namespaces", element: <NamespacesPage /> },
           { path: "limits", element: <LimitsPage /> },
+          { path: "usage", element: <UsagePage /> },
         ],
       },
       { path: "/setup", element: <SetupPage /> },
