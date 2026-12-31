@@ -52,6 +52,10 @@ func TestTypeOf(t *testing.T) {
 		return s
 	}
 	before := spec(func(*v1alpha1.DatabaseSpec) {})
+	older, newer := spec(func(s *v1alpha1.DatabaseSpec) { s.Postgres = &v1alpha1.PostgresSpec{Version: "18"} }), spec(func(s *v1alpha1.DatabaseSpec) { s.Postgres = &v1alpha1.PostgresSpec{Version: "19"} })
+	if got := operation.TypeOf(older, newer); got != v1alpha1.OperationMajorUpgrade {
+		t.Errorf("another major version is %q", got)
+	}
 	for want, change := range map[v1alpha1.OperationType]func(*v1alpha1.DatabaseSpec){
 		"":                       func(s *v1alpha1.DatabaseSpec) { s.Storage = resource.MustParse("1024Mi") },
 		v1alpha1.OperationStop:   func(s *v1alpha1.DatabaseSpec) { s.State, s.Preset = v1alpha1.StateStopped, "large" },

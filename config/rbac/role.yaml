@@ -29,6 +29,12 @@ rules:
 - apiGroups:
   - ""
   resources:
+  - pods/log
+  verbs:
+  - get
+- apiGroups:
+  - ""
+  resources:
   - secrets
   verbs:
   - create
@@ -83,6 +89,7 @@ rules:
   - databases/finalizers
   - operations/finalizers
   - projects/finalizers
+  - upgradechecks/finalizers
   verbs:
   - update
 - apiGroups:
@@ -97,6 +104,7 @@ rules:
   - platformsettings/status
   - projects/status
   - restores/status
+  - upgradechecks/status
   verbs:
   - patch
   - update
@@ -126,15 +134,6 @@ rules:
   - isotope.splittingatom.io
   resources:
   - databases
-  verbs:
-  - create
-  - get
-  - list
-  - patch
-  - watch
-- apiGroups:
-  - isotope.splittingatom.io
-  resources:
   - deleteddatabases
   verbs:
   - create
@@ -147,7 +146,6 @@ rules:
   - isotope.splittingatom.io
   resources:
   - objectstores
-  - restores
   verbs:
   - get
   - list
@@ -172,6 +170,26 @@ rules:
   - get
   - list
   - patch
+  - update
+  - watch
+- apiGroups:
+  - isotope.splittingatom.io
+  resources:
+  - restores
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - watch
+- apiGroups:
+  - isotope.splittingatom.io
+  resources:
+  - upgradechecks
+  verbs:
+  - delete
+  - get
+  - list
   - update
   - watch
 - apiGroups:

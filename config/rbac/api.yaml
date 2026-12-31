@@ -25,6 +25,7 @@ rules:
   - postgrescatalogs
   - projects
   - restores
+  - upgradechecks
   verbs:
   - create
   - delete

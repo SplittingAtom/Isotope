@@ -1,9 +1,11 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -58,7 +60,11 @@ func (r *deletedReconciler) Reconcile(ctx context.Context, request ctrl.Request)
 	case left <= 0:
 		return ctrl.Result{}, client.IgnoreNotFound(r.Delete(ctx, &d, client.Preconditions{UID: &d.UID}))
 	}
-	return ctrl.Result{RequeueAfter: left + time.Second}, r.report(ctx, &d, state{v1alpha1.PhaseReady, "Kept", "The database is deleted. It can be restored under another name until its backups expire."})
+	kept := "The database is deleted. It can be restored under another name until its backups expire."
+	if d.Spec.UpgradedTo != "" {
+		kept = "This is the database " + d.Spec.Name + " as it was before the upgrade to Postgres " + d.Spec.UpgradedTo + ". It can be restored under another name until its backups expire."
+	}
+	return ctrl.Result{RequeueAfter: left + time.Second}, r.report(ctx, &d, state{v1alpha1.PhaseReady, "Kept", kept})
 }
 
 // expire removes the backups, except the named ones that are still there. Those are kept until
@@ -76,7 +82,8 @@ func (r *deletedReconciler) expire(ctx context.Context, d *v1alpha1.DeletedDatab
 		return errors.New(problem)
 	}
 	// Whatever is written there is removed, so it has to be the folder of this very database.
-	was := &v1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: d.Name, Namespace: d.Namespace, UID: d.Spec.UID}, Spec: d.Spec.Database}
+	was := &v1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: cmp.Or(d.Spec.Name, d.Name), Namespace: d.Namespace, UID: d.Spec.UID}, Spec: d.Spec.Database}
+	was.Status.Version = d.Spec.Version
 	if e.BackupPath(was, store) != d.Spec.Path {
 		return fmt.Errorf("the folder %q is not that of the database %q", d.Spec.Path, d.Name)
 	}
@@ -114,9 +121,21 @@ func (r *databaseReconciler) remember(ctx context.Context, e engine.Engine, db *
 		return nil // It never had anything to keep.
 	}
 	now := metav1.Now()
-	d := &v1alpha1.DeletedDatabase{ObjectMeta: metav1.ObjectMeta{Name: db.Name, Namespace: db.Namespace, Finalizers: []string{deletedFinalizer}},
-		Spec: v1alpha1.DeletedDatabaseSpec{UID: db.UID, Database: db.Spec, Version: db.Status.Version, Path: e.BackupPath(db, store), EarliestPoint: points.EarliestPoint, LatestPoint: points.LatestPoint,
-			DeletedAt: now, ExpiresAt: metav1.NewTime(now.AddDate(0, 0, int(max(db.Spec.Backup.RetentionDays, 1))))}}
+	return r.note(ctx, db, &v1alpha1.DeletedDatabase{ObjectMeta: metav1.ObjectMeta{Name: db.Name, Namespace: db.Namespace, Finalizers: []string{deletedFinalizer}},
+		Spec: v1alpha1.DeletedDatabaseSpec{UID: db.UID, Database: asItRan(db), Version: db.Status.Version, Path: e.BackupPath(db, store), EarliestPoint: points.EarliestPoint, LatestPoint: points.LatestPoint,
+			DeletedAt: now, ExpiresAt: metav1.NewTime(now.AddDate(0, 0, int(max(db.Spec.Backup.RetentionDays, 1))))}})
+}
+
+// asItRan is the settings of a database with the major version that its files and backups are of.
+func asItRan(db *v1alpha1.Database) v1alpha1.DatabaseSpec {
+	spec := *db.Spec.DeepCopy()
+	if major, _, _ := strings.Cut(db.Status.Version, "."); major != "" && spec.Postgres != nil {
+		spec.Postgres.Version = major
+	}
+	return spec
+}
+
+func (r *databaseReconciler) note(ctx context.Context, db *v1alpha1.Database, d *v1alpha1.DeletedDatabase) error {
 	for _, name := range []string{v1alpha1.AnnotationCreatedBy, v1alpha1.AnnotationCreatedByName} {
 		if value := db.Annotations[name]; value != "" {
 			metav1.SetMetaDataAnnotation(&d.ObjectMeta, name, value)

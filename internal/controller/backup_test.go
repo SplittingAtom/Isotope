@@ -78,7 +78,7 @@ func TestBackups(t *testing.T) {
 	if err := c.Create(t.Context(), db); err != nil {
 		t.Fatal(err)
 	}
-	server := "notes-" + string(db.UID)[:8]
+	server := "notes-" + string(db.UID)[:8] + "-18" // Each major version has a folder of its own.
 	path := "apps/" + server
 
 	t.Run("every database archives its logs and is backed up daily", func(t *testing.T) {
@@ -225,7 +225,7 @@ func TestBackups(t *testing.T) {
 		if err := c.Create(t.Context(), db); err != nil {
 			t.Fatal(err)
 		}
-		folder := "apps/" + name + "-" + string(db.UID)[:8]
+		folder := "apps/" + name + "-" + string(db.UID)[:8] + "-18"
 		var running cnpgv1.Cluster
 		get(t, name, &running)
 		running.Status.CurrentPrimary = name + "-1"
@@ -301,7 +301,7 @@ func TestBackups(t *testing.T) {
 			return &v1alpha1.DeletedDatabase{ObjectMeta: metav1.ObjectMeta{Namespace: "iso-apps", Name: name, Finalizers: []string{"isotope.splittingatom.io/backups"}},
 				Spec: v1alpha1.DeletedDatabaseSpec{UID: "12345678-0000", Database: db.Spec, Version: "18.4", Path: folder, DeletedAt: metav1.NewTime(time.Now().Add(-time.Hour)), ExpiresAt: metav1.Now()}}
 		}
-		folder := "apps/older-12345678"
+		folder := "apps/older-12345678-18"
 		for _, key := range []string{"/base/1/data.tar.gz", "/base/2/data.tar.gz", "/base/2/annotations/keep", "/wals/0000000100000000/000000010000000000000001.gz"} {
 			put(t, folder+key)
 		}

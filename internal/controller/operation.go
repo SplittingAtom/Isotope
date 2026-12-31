@@ -158,6 +158,8 @@ func (r operations) follow(ctx context.Context, db *v1alpha1.Database, seen *eng
 	kind := v1alpha1.OperationUpdate
 	if db.Generation == 1 {
 		kind = v1alpha1.OperationCreate
+	} else if operation.Between(db) {
+		kind = v1alpha1.OperationMajorUpgrade
 	}
 	last, err := r.record(ctx, db.Namespace, name, db.Name, operation.RequestOf(db, name, db.Generation == 1, kind), func(s *v1alpha1.OperationStatus) {
 		looksRight, failing := seen.Phase == v1alpha1.PhaseReady, seen.Phase == v1alpha1.PhaseFailed

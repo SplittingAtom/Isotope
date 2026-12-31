@@ -1,0 +1,220 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: upgradechecks.isotope.splittingatom.io
+spec:
+  group: isotope.splittingatom.io
+  names:
+    categories:
+    - isotope
+    kind: UpgradeCheck
+    listKind: UpgradeCheckList
+    plural: upgradechecks
+    shortNames:
+    - isocheck
+    singular: upgradecheck
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .spec.database
+      name: Database
+      type: string
+    - jsonPath: .spec.version
+      name: To
+      type: string
+    - jsonPath: .spec.rehearse
+      name: Rehearse
+      type: boolean
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          UpgradeCheck says whether a database could be upgraded to another major version. It changes
+          nothing in the database. With rehearse, the upgrade is also made on a copy, which is removed
+          afterwards. The latest of each kind is kept.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: UpgradeCheckSpec says what to look at.
+            properties:
+              database:
+                description: Database in the same project.
+                minLength: 1
+                type: string
+              rehearse:
+                description: |-
+                  Rehearse makes the upgrade on a copy of the database, which counts against the project's quota
+                  while it is there.
+                type: boolean
+              version:
+                description: Version is the major version to upgrade to, such as "19".
+                pattern: ^[1-9][0-9]$
+                type: string
+            required:
+            - database
+            - version
+            type: object
+            x-kubernetes-validations:
+            - message: a check cannot change; make another
+              rule: self == oldSelf
+          status:
+            description: |-
+              UpgradeCheckStatus is what was found. It is Ready when nothing stands in the way, and Failed
+              when something does.
+            properties:
+              blockers:
+                description: Blockers are what has to be put right before the upgrade.
+                items:
+                  type: string
+                type: array
+                x-kubernetes-list-type: atomic
+              checkedAt:
+                description: CheckedAt is when that was looked at.
+                format: date-time
+                type: string
+              conditions:
+                description: Conditions give the state in detail. Every kind has Ready.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              from:
+                description: From is the version the database ran, such as "18.7".
+                type: string
+              lastOperation:
+                description: LastOperation is the latest operation on this resource.
+                properties:
+                  finishedAt:
+                    format: date-time
+                    type: string
+                  message:
+                    description: Message says what happened, for a person.
+                    type: string
+                  name:
+                    description: Name of the Operation.
+                    type: string
+                  phase:
+                    description: Phase the operation is in.
+                    type: string
+                  startedAt:
+                    format: date-time
+                    type: string
+                  type:
+                    description: Type of the operation.
+                    type: string
+                required:
+                - name
+                - phase
+                - type
+                type: object
+              observedGeneration:
+                description: ObservedGeneration is the generation of the spec this
+                  status describes.
+                format: int64
+                type: integer
+              phase:
+                description: Phase sums up the state in one word.
+                type: string
+              rehearsal:
+                description: RehearsalStatus is how the upgrade of the copy went.
+                properties:
+                  message:
+                    description: Message says why it failed.
+                    type: string
+                  outageSeconds:
+                    description: OutageSeconds is how long the copy did not serve.
+                      The database itself will take about as long.
+                    format: int64
+                    type: integer
+                  outcome:
+                    description: Outcome is Succeeded or Failed, once it is known.
+                      The copy can still be there.
+                    type: string
+                type: object
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

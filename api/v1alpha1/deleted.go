@@ -5,8 +5,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
-// DeletedDatabase is what stays of a database that was deleted: its settings, and where its
-// backups are. The controller makes it, under the name of the database, which nothing else can
+// DeletedDatabase is what stays of a database that was deleted, or of how it was before a major
+// upgrade: its settings, and where its backups are. The controller makes it, under the name of the database, which nothing else can
 // have meanwhile. When it goes, at its time or before, the backups go too, except named ones.
 //
 // +kubebuilder:object:root=true
@@ -27,6 +27,13 @@ type DeletedDatabase struct {
 //
 // +kubebuilder:validation:XValidation:rule="self == oldSelf",message="what is known of a deleted database cannot change"
 type DeletedDatabaseSpec struct {
+	// Name the database has, when this is not a deleted one, but one as it was before an upgrade to
+	// another major version. The database itself is still there.
+	// +optional
+	Name string `json:"name,omitempty"`
+	// UpgradedTo is that version, such as "19".
+	// +optional
+	UpgradedTo string `json:"upgradedTo,omitempty"`
 	// UID the database had.
 	UID types.UID `json:"uid"`
 	// Database has the settings it had.

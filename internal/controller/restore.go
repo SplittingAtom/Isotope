@@ -19,7 +19,7 @@ import (
 	"github.com/splittingatom/isotope/internal/restore"
 )
 
-// +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=restores,verbs=get;list;watch
+// +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=restores,verbs=get;list;watch;create
 // +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=restores/status,verbs=update;patch
 // +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=databases,verbs=create
 
@@ -125,6 +125,12 @@ func (r *restoreReconciler) restore(ctx context.Context, asked *v1alpha1.Restore
 		}
 	}
 	metav1.SetMetaDataAnnotation(&plan.Target.ObjectMeta, annotationRestore, string(asked.UID))
+	if check := asked.Annotations[v1alpha1.AnnotationRehearsal]; check != "" {
+		// It is there for an hour at most, and nobody restores it.
+		off := false
+		metav1.SetMetaDataAnnotation(&plan.Target.ObjectMeta, v1alpha1.AnnotationRehearsal, check)
+		plan.Target.Spec.DeletionProtection, plan.Target.Spec.Backup.RetentionDays, plan.Target.Spec.ReadReplicas = &off, 1, 0
+	}
 	if to != nil {
 		metav1.SetMetaDataAnnotation(&plan.Target.ObjectMeta, annotationRestoredTo, to.UTC().Format(time.RFC3339))
 	}

@@ -38,9 +38,10 @@ const (
 // +kubebuilder:rbac:groups=barmancloud.cnpg.io,resources=objectstores,verbs=create;patch
 
 // serverName is the folder of one database in the store. It holds part of the database's UID,
-// so that a later database of the same name never writes into the backups of an earlier one.
+// so that a later database of the same name never writes into the backups of an earlier one, and
+// the major version, because the logs of one lead nowhere in the backups of another.
 func serverName(db *v1alpha1.Database) string {
-	return db.Name + "-" + string(db.UID)[:min(8, len(db.UID))]
+	return db.Name + "-" + string(db.UID)[:min(8, len(db.UID))] + "-" + majorOf(db)
 }
 
 // backupPath is that folder with everything above it, as a path in the bucket.
@@ -103,16 +104,17 @@ func daily(db *v1alpha1.Database) *cnpgv1.ScheduledBackup {
 
 // first sees that a running database gets a base backup to restore from. The schedule takes one at
 // once, and after a failure, such as a stop in the middle of it, only the next night.
-func first(ctx context.Context, c client.Client, db *v1alpha1.Database) error {
+func first(ctx context.Context, c client.Client, db *v1alpha1.Database, cluster *cnpgv1.Cluster) error {
 	var backups cnpgv1.BackupList
 	if err := c.List(ctx, &backups, client.InNamespace(db.Namespace)); err != nil {
 		return err
 	}
+	since := folderSince(cluster)
 	var failed int
 	var last time.Time
 	for i := range backups.Items {
 		b := &backups.Items[i]
-		if !ordinary(db, b) {
+		if !ordinary(db, b) || b.CreationTimestamp.Time.Before(since) {
 			continue
 		}
 		if b.Status.Phase != cnpgv1.BackupPhaseFailed {
@@ -123,11 +125,14 @@ func first(ctx context.Context, c client.Client, db *v1alpha1.Database) error {
 			last = b.CreationTimestamp.Time
 		}
 	}
-	now := time.Now()
+	now, named := time.Now(), db.Name
+	if !since.IsZero() {
+		named += "-" + majorOf(db)
+	}
 	if now.Before(last.Add(patience(failed))) {
 		return nil
 	}
-	return own(ctx, c, db, db.Name, &cnpgv1.Backup{ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("%s-first-%d", db.Name, failed+1), Namespace: db.Namespace}, Spec: cnpgv1.BackupSpec{
+	return own(ctx, c, db, db.Name, &cnpgv1.Backup{ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("%s-first-%d", named, failed+1), Namespace: db.Namespace}, Spec: cnpgv1.BackupSpec{
 		Cluster: cnpgv1.LocalObjectReference{Name: db.Name}, Method: cnpgv1.BackupMethodPlugin,
 		PluginConfiguration: &cnpgv1.BackupPluginConfiguration{Name: backupPlugin},
 	}})
@@ -156,12 +161,12 @@ func recovery(ctx context.Context, c client.Client, db *v1alpha1.Database, clust
 	if err := c.List(ctx, &backups, client.InNamespace(db.Namespace)); err != nil {
 		return nil, err
 	}
-	r := &v1alpha1.RecoveryStatus{}
+	r, since := &v1alpha1.RecoveryStatus{}, folderSince(cluster)
 	for i := range backups.Items {
 		b := &backups.Items[i]
 		done := b.Status.StoppedAt
 		// An earlier database may have had this name, and its named backups are still there.
-		if b.Spec.Cluster.Name != db.Name || b.Status.Phase != cnpgv1.BackupPhaseCompleted || done == nil || b.CreationTimestamp.Before(&db.CreationTimestamp) {
+		if b.Spec.Cluster.Name != db.Name || b.Status.Phase != cnpgv1.BackupPhaseCompleted || done == nil || b.CreationTimestamp.Before(&db.CreationTimestamp) || b.CreationTimestamp.Time.Before(since) {
 			continue
 		}
 		if r.LastBackupAt == nil || r.LastBackupAt.Before(done) {

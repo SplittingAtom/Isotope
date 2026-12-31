@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -203,9 +204,9 @@ func (r *backupReconciler) inUse(ctx context.Context, e engine.Engine, b *v1alph
 	} else if client.IgnoreNotFound(err) != nil {
 		return false, err
 	}
-	var deleted v1alpha1.DeletedDatabase
-	err := r.Get(ctx, key, &deleted)
-	return err == nil && deleted.Spec.Path == b.Status.Path, client.IgnoreNotFound(err)
+	var deleted v1alpha1.DeletedDatabaseList
+	err := r.List(ctx, &deleted, client.InNamespace(b.Namespace))
+	return slices.ContainsFunc(deleted.Items, func(d v1alpha1.DeletedDatabase) bool { return d.Spec.Path == b.Status.Path }), err
 }
 
 func (r *backupReconciler) report(ctx context.Context, b *v1alpha1.Backup, found state) error {

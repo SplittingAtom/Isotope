@@ -37,6 +37,10 @@ type Observed struct {
 	Recovery *v1alpha1.RecoveryStatus
 	// Upgrade is the minor upgrade that a running database could have, or nil.
 	Upgrade *Upgrade
+	// MajorUpgrade is the last upgrade to another major version, or the one that is running. While
+	// Version is not of the major version in the spec, the database does not run that yet. If the
+	// operation fails then, the spec has to go back.
+	MajorUpgrade *v1alpha1.MajorUpgradeStatus
 }
 
 // Store is where a project's backups go. In the project's namespace, its keys are in the
@@ -101,6 +105,9 @@ type Engine interface {
 	// Restarts says why a change that Validate accepts restarts the database, a reason each, or
 	// nothing when it does not. A stopped database does not restart.
 	Restarts(ctx context.Context, reader client.Reader, before, after *v1alpha1.Database) ([]string, error)
+	// CheckUpgrade says what stands in the way of an upgrade to another major version. It changes
+	// nothing.
+	CheckUpgrade(ctx context.Context, c client.Client, database *v1alpha1.Database, version string) ([]string, error)
 	// Reconcile makes the database what its spec says, as far as is possible now, and says how
 	// far that is. Something wrong that a person has to put right is a Failed phase and not an
 	// error. Pods that only a new version of Isotope or of what it runs on would make otherwise are
@@ -120,7 +127,8 @@ type Engine interface {
 	Grant(ctx context.Context, c client.Client, database *v1alpha1.Database, login Login) error
 	// Revoke ends the sessions of a role and removes it, and leaves what it made to the owner.
 	Revoke(ctx context.Context, c client.Client, database *v1alpha1.Database, role string) error
-	// BackupPath is the folder in the store that the backups of a database are in.
+	// BackupPath is the folder in the store that the backups of a database are in. Each major version
+	// that a database runs has a folder of its own.
 	BackupPath(database *v1alpha1.Database, store Store) string
 	// Preserve sees that a database that is to be deleted can be restored as it last was, and
 	// stops it for that. It says what it waits for, or nothing when that is done, and what the

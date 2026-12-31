@@ -29,8 +29,8 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          DeletedDatabase is what stays of a database that was deleted: its settings, and where its
-          backups are. The controller makes it, under the name of the database, which nothing else can
+          DeletedDatabase is what stays of a database that was deleted, or of how it was before a major
+          upgrade: its settings, and where its backups are. The controller makes it, under the name of the database, which nothing else can
           have meanwhile. When it goes, at its time or before, the backups go too, except named ones.
         properties:
           apiVersion:
@@ -197,8 +197,10 @@ spec:
                         maxLength: 30
                         type: string
                       version:
-                        description: Version is the major version, such as "18". The
-                          catalog says which are on offer.
+                        description: |-
+                          Version is the major version, such as "18". The catalog says which are on offer. A higher one
+                          upgrades the database, which does not serve meanwhile. When that fails, it runs the version it
+                          had, and this says so again.
                         pattern: ^[1-9][0-9]$
                         type: string
                     required:
@@ -281,12 +283,20 @@ spec:
               latestPoint:
                 format: date-time
                 type: string
+              name:
+                description: |-
+                  Name the database has, when this is not a deleted one, but one as it was before an upgrade to
+                  another major version. The database itself is still there.
+                type: string
               path:
                 description: Path is the folder in the project's object store that
                   holds the backups.
                 type: string
               uid:
                 description: UID the database had.
+                type: string
+              upgradedTo:
+                description: UpgradedTo is that version, such as "19".
                 type: string
               version:
                 description: Version it ran, such as "18.4".

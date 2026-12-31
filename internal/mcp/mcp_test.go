@@ -121,7 +121,7 @@ func TestReadingOnly(t *testing.T) {
 				}
 				refused++
 			}
-			if refused != 17 {
+			if refused != 20 {
 				t.Errorf("%d changing tools", refused)
 			}
 		})

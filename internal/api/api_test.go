@@ -601,6 +601,46 @@ func TestAPI(t *testing.T) {
 		publish(func(v *v1alpha1.PostgresVersion) { *v = was })
 	})
 
+	t.Run("a major upgrade is checked, rehearsed and asked for", func(t *testing.T) {
+		const mine = "/projects/shop/databases/mine"
+		w.must(t, "key-viewer", "POST", mine+"/upgrade-checks", `{"version":"19"}`, 403)
+		w.must(t, "key-member", "POST", mine+"/upgrade-checks", `{"version":"19.1"}`, 422)
+		// Nothing runs here, and that stands in the way.
+		checked := w.must(t, "key-member", "POST", mine+"/upgrade-checks", `{"version":"19"}`, 201)
+		if checked.at("to") != "19" || checked.at("status.phase") != "Failed" || !strings.Contains(checked.text, "is not running as it should") || checked.body["operation"] != nil {
+			t.Error(checked.text)
+		}
+		path := mine + "/upgrade-checks/" + checked.at("id").(string)
+		if a := w.must(t, "key-viewer", "GET", path, "", 200); a.text != checked.text {
+			t.Error(a.text)
+		}
+		w.must(t, "key-outsider", "GET", path, "", 404)
+		w.must(t, "key-viewer", "GET", mine+"/upgrade-checks/nowhere", "", 404)
+		rehearsed := w.must(t, "key-member", "POST", mine+"/upgrade-checks", `{"version":"19","rehearse":true}`, 201)
+		if rehearsed.at("operation.type") != "upgrade-rehearsal" || rehearsed.at("rehearse") != true {
+			t.Error(rehearsed.text)
+		}
+		eventually(t, "the operation of the rehearsal", func() string {
+			a := w.call(t, "key-viewer", "GET", "/projects/shop/operations/"+rehearsed.at("operation.name").(string), "")
+			if a.status != 200 || a.at("phase") != "Failed" || a.at("requester.id") != "member" {
+				return a.text
+			}
+			return ""
+		})
+		if a := w.must(t, "key-viewer", "GET", mine+"/upgrade-checks", "", 200); len(a.body["items"].([]any)) != 2 {
+			t.Error(a.text)
+		}
+		for version, want := range map[string]string{"17": "an upgrade goes to a later version", "19": "is not running as it should", "20": "Postgres 20 is not published"} {
+			if a := w.must(t, "key-member", "POST", mine+"/major-upgrade", `{"version":"`+version+`"}`, 422); !strings.Contains(a.text, want) {
+				t.Error(a.text)
+			}
+		}
+		if a := w.must(t, "key-member", "POST", mine+"/major-upgrade", `{"version":"18"}`, 409); !strings.Contains(a.text, "runs Postgres 18 already") {
+			t.Error(a.text)
+		}
+		w.must(t, "key-member2", "POST", mine+"/major-upgrade", `{"version":"19"}`, 403)
+	})
+
 	t.Run("a database is changed, stopped and deleted", func(t *testing.T) {
 		a := w.must(t, "key-member", "PATCH", "/projects/shop/databases/mine", `{"storage":"2Gi","state":"stopped","storageGrowthLimit":"5Gi"}`, 200)
 		if a.at("operation.type") != "stop" || a.at("operation.phase") != "Pending" {

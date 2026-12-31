@@ -18,6 +18,7 @@ export const operations: Record<string, string> = {
   restore: "Restore",
   "minor-upgrade": "Minor upgrade",
   "major-upgrade": "Major upgrade",
+  "upgrade-rehearsal": "Upgrade rehearsal",
 };
 
 export const access = {

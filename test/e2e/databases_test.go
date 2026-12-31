@@ -21,6 +21,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kruntime "k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -80,7 +81,11 @@ func start(t *testing.T) (c client.Client, removeDatabases func(context.Context)
 	}
 	q := func(s string) *resource.Quantity { v := resource.MustParse(s); return &v }
 	databases := int32(50)
-	manager, err := controller.New(config, controller.Options{Namespace: "isotope-system", Engines: engine.NewSet(postgres.New(postgres.WithDialer(forward), postgres.WithExternal(postgres.External{Domain: externalDomain, Port: 30443, EntryPoint: "websecure"}))),
+	pods, err := kubernetes.NewForConfig(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager, err := controller.New(config, controller.Options{Namespace: "isotope-system", Engines: engine.NewSet(postgres.New(postgres.WithDialer(forward), postgres.WithLogs(postgres.PodLogs(pods)), postgres.WithExternal(postgres.External{Domain: externalDomain, Port: 30443, EntryPoint: "websecure"}))),
 		Limits: v1alpha1.PlatformSettingsSpec{DefaultQuota: v1alpha1.Quota{CPU: q("50"), Memory: q("100Gi"), Storage: q("500Gi"), Databases: &databases}},
 		Log:    slog.New(slog.NewTextHandler(io.Writer(&logged), &slog.HandlerOptions{Level: slog.LevelDebug}))})
 	if err != nil {
@@ -133,6 +138,7 @@ func start(t *testing.T) (c client.Client, removeDatabases func(context.Context)
 		})
 	}
 	remove := func(ctx context.Context) {
+		_ = c.DeleteAllOf(ctx, &v1alpha1.UpgradeCheck{}, client.InNamespace(namespace))
 		_ = c.DeleteAllOf(ctx, &v1alpha1.Backup{}, client.InNamespace(namespace))
 		removeDatabases(ctx)
 		_ = c.DeleteAllOf(ctx, &v1alpha1.DeletedDatabase{}, client.InNamespace(namespace))
@@ -298,6 +304,7 @@ func TestIsotope(t *testing.T) {
 		t.Run("backups", func(t *testing.T) { t.Parallel(); backups(t, c) })
 		t.Run("parameters", func(t *testing.T) { t.Parallel(); parameters(t, c) })
 		t.Run("extensions", func(t *testing.T) { t.Parallel(); extensions(t, c) })
+		t.Run("majors", func(t *testing.T) { t.Parallel(); majors(t, c) })
 	})
 	// The next parts measure how long a database is away. What the others left would share the
 	// machine with it, and is kept only to look at after a failure.

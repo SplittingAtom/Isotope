@@ -39,6 +39,9 @@ func (p postgres) Preserve(ctx context.Context, c client.Client, db *v1alpha1.Da
 	if !cluster.DeletionTimestamp.IsZero() {
 		return db.Status.Recovery, "", nil
 	}
+	if j := journeyOf(&cluster); j != nil && j.upgrading(&cluster) && db.Status.Recovery != nil {
+		return db.Status.Recovery, "", nil // It was stopped for the upgrade, with everything in its backups.
+	}
 	if cluster.Status.CurrentPrimary == "" {
 		return nil, "", nil // It never ran, so there is nothing in it.
 	}
@@ -54,7 +57,7 @@ func (p postgres) Preserve(ctx context.Context, c client.Client, db *v1alpha1.Da
 			return nil, "", err
 		}
 		if cluster.Status.ReadyInstances > 0 && meta.FindStatusCondition(cluster.Status.Conditions, hibernationAnnotation) == nil {
-			if err := first(ctx, c, db); err != nil {
+			if err := first(ctx, c, db, &cluster); err != nil {
 				return nil, "", err
 			}
 		}

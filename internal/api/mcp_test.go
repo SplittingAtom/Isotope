@@ -215,6 +215,8 @@ func TestAgent(t *testing.T) {
 		{"set_parameters", on(map[string]any{"parameters": map[string]string{"fsync": "off"}}), "fsync"},
 		{"restore_database", on(map[string]any{"name": "copy"}), "either pointInTime or backup"},
 		{"apply_upgrade", on(nil), "upgrade"},
+		{"upgrade_database", on(map[string]any{"version": "18"}), "runs Postgres 18 already"},
+		{"check_upgrade", on(map[string]any{"version": "next"}), "a major version, such as 19"},
 		{"defer_upgrade", on(map[string]any{"until": "2020-01-01T00:00:00Z"}), "upgrade"},
 	} {
 		if _, refused := member.try(t, bad.tool, bad.in); !strings.Contains(refused, bad.want) {
@@ -254,6 +256,15 @@ func TestAgent(t *testing.T) {
 	// There is no backup in the store here, so neither gets far.
 	member.try(t, "clone_database", on(map[string]any{"name": "copy"}))
 	member.try(t, "delete_backup", map[string]any{"project": "shop", "backup": "before"})
+	if got := text(member.do(t, "check_upgrade", on(map[string]any{"version": "19"}))); !strings.Contains(got, `"blockers":[]`) || !strings.Contains(got, `"phase":"Ready"`) {
+		t.Error(got)
+	}
+	if got := text(member.do(t, "rehearse_upgrade", on(map[string]any{"version": "19"}))); !strings.Contains(got, `"type":"upgrade-rehearsal"`) {
+		t.Error(got)
+	}
+	if got := text(member.do(t, "upgrade_database", on(map[string]any{"version": "19"}))); !strings.Contains(got, `"type":"major-upgrade"`) {
+		t.Error(got)
+	}
 	member.do(t, "revoke_credential", on(map[string]any{"credential": "app"}))
 	if out := member.do(t, "delete_database", on(nil)); out["operation"].(map[string]any)["name"] == nil {
 		t.Error(out)

@@ -14,7 +14,8 @@
 //   - A delete is always accepted, and ends what is running.
 //
 // A database that has failed, or whose change takes longer than Stalled, can be changed again,
-// because a change may be what puts it right.
+// because a change may be what puts it right. One that is being upgraded to another major version
+// cannot.
 package operation
 
 import (
@@ -22,6 +23,7 @@ import (
 	"fmt"
 	"maps"
 	"strconv"
+	"strings"
 	"time"
 
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -102,6 +104,8 @@ func TypeOf(before, after *v1alpha1.DatabaseSpec) v1alpha1.OperationType {
 		return v1alpha1.OperationStop
 	case before.State != after.State:
 		return v1alpha1.OperationStart
+	case before.Postgres != nil && after.Postgres != nil && before.Postgres.Version != after.Postgres.Version:
+		return v1alpha1.OperationMajorUpgrade
 	case before.Postgres != nil && after.Postgres != nil && before.Postgres.Release != after.Postgres.Release:
 		return v1alpha1.OperationMinorUpgrade
 	case before.Preset != after.Preset || before.Shape != after.Shape || before.ReadReplicas != after.ReadReplicas || before.Storage.Cmp(after.Storage) != 0:
@@ -115,6 +119,12 @@ func Finished(phase v1alpha1.OperationPhase) bool {
 	return phase == v1alpha1.OperationSucceeded || phase == v1alpha1.OperationFailed
 }
 
+// Between says whether a database does not run the major version yet that its spec asks for.
+func Between(db *v1alpha1.Database) bool {
+	major, _, _ := strings.Cut(db.Status.Version, ".")
+	return db.Spec.Postgres != nil && major != "" && major != db.Spec.Postgres.Version
+}
+
 // Busy says why a database cannot be changed now, or nothing when it can.
 func Busy(db *v1alpha1.Database, now time.Time) string {
 	last := db.Status.LastOperation
@@ -123,7 +133,12 @@ func Busy(db *v1alpha1.Database, now time.Time) string {
 		return fmt.Sprintf("the database %q is being deleted", db.Name)
 	case last == nil || last.Name != Change(db, db.Generation):
 		return fmt.Sprintf("the database %q was changed a moment ago, and only one operation runs at a time; try again when that one has finished", db.Name)
-	case Finished(last.Phase) || db.Status.Phase == v1alpha1.PhaseFailed:
+	case Finished(last.Phase):
+		return ""
+	case Between(db):
+		// Its files are of one version and its spec asks for another. It gets there or back by itself.
+		return fmt.Sprintf("the database %q is being upgraded to Postgres %s, and only one operation runs at a time; try again when that has finished", db.Name, db.Spec.Postgres.Version)
+	case db.Status.Phase == v1alpha1.PhaseFailed:
 		return ""
 	case last.StartedAt != nil && now.Sub(last.StartedAt.Time) > Stalled:
 		return ""
