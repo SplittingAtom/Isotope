@@ -64,7 +64,7 @@ decisions Chris took. Do not reopen them: if one is unworkable, stop and ask.
 | `internal/identity` | Who a caller is and what they may do: the `Provider` seam with Catalyst behind it, access tokens, roles. Every check of rights goes through `Principal.May`. `catalysttest` stands in for Catalyst in tests only. |
 | `internal/operation` | What an operation is called, who asked for it, and when another may start. The rule for each type is in its package comment. |
 | `internal/signin` | Signs people in to the console through Catalyst. The tokens stay on the server; the browser has a cookie. |
-| `internal/mcp` | The tools for agents: a client of the API that passes on the caller's credential and has no rights or state of its own. No tool may ask for a personal credential. `TestAgent` in `internal/api` uses every tool. |
+| `internal/mcp` | The tools for agents: a client of the API that passes on the caller's credential and has no rights or state of its own. No tool may ask for a personal credential. `TestAgent` in `internal/api` uses every tool, and `TestToolsCanDoWhatTheAPICan` fails when the API can do something for a person that no tool can. |
 | `internal/history` | The control plane's own Postgres: access tokens, audit entries, finished operations, SQL statements. Migrations are numbered files, applied in order at start; never edit one that is on `main`. |
 | `internal/kubetest`, `internal/pgtest` | Start a real Kubernetes API server, and a real Postgres in Docker, for a test. `pgtest.Operator` makes the databases of a test without pods in that Postgres. |
 | `charts/isotope/monitoring`, `test/alerts` | The alert rules and dashboards, by hand, and tests of every rule that `make chart` runs with Prometheus' own tool. `docs/monitoring.md` explains them. |
@@ -73,7 +73,7 @@ decisions Chris took. Do not reopen them: if one is unworkable, stop and ask.
 | `internal/version` | Version and commit, set by CI at link time. |
 | `console/` | Web console: TypeScript, React, Vite, Tailwind, Base UI, TanStack Query. `src/api/schema.ts` is generated from `docs/api/openapi.yaml`. `browser/` has the browser tests, started by `internal/api/browser_test.go`; every new screen gets one, by keyboard and with the accessibility check. Follow the vault's `LLM-notes/ui-library-choices.md` for libraries. |
 | `charts/isotope/` | The Helm chart, with CloudNativePG and its backup plugin as pinned dependencies kept in `charts/`. `make generate` copies `config/` into its `files/`. |
-| `test/chart`, `hack/chart.sh` | Install and upgrade the chart on throwaway clusters, with the build tag `chart`. |
+| `test/chart`, `hack/chart.sh` | Install and upgrade the chart on throwaway clusters, with the build tag `chart`. `TestJourneys` does there what people and agents do, with nothing but the product and a stand-in for Catalyst. |
 | `build/` | `Dockerfile` for the Go binaries (`--build-arg BINARY=`), `console.Dockerfile`, `nginx.conf`. |
 | `hack/licencecheck` | The licence check. Add a licence to its accepted list only after reading its terms. |
 | `hack/smoke-image.sh` | Runs an image non-root with a read-only root filesystem. |
@@ -91,6 +91,7 @@ make -j lint    # go vet, golangci-lint, console lint and build, chart lint, lic
 make e2e        # the real CloudNativePG, backup plugin, Prometheus and an object store on a throwaway cluster, about seven minutes; KEEP=1 keeps it
 make test-browser # the built console in a real browser, with the API behind it; HOLD=1 keeps it up to look at
 make test-chart # the chart, installed and upgraded on two throwaway clusters, about ten minutes
+make test-journeys # the whole product on a throwaway cluster, used as people and agents use it
 make build      # binaries into bin/
 make generate   # config/, docs/api and generated Go, from the types and markers in api/ and internal/
 ```

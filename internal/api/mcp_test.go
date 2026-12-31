@@ -203,6 +203,21 @@ func TestAgent(t *testing.T) {
 		t.Error(got)
 	}
 
+	if got := text(member.do(t, "preview_change", on(map[string]any{"preset": "small", "storage": "3Gi", "extensions": []string{"hstore"}, "parameters": map[string]string{"statement_timeout": "30s"}}))); !strings.Contains(got, `"restarts":true`) || !strings.Contains(got, "3Gi") {
+		t.Error(got)
+	}
+	owner := connect("key-owner")
+	owner.do(t, "set_project_window", map[string]any{"project": "shop", "day": "monday", "startUTC": "04:00"})
+	if got := text(owner.do(t, "list_projects", nil)); !strings.Contains(got, `"day":"monday"`) {
+		t.Error(got)
+	}
+	if got := text(owner.do(t, "list_audit", map[string]any{"project": "shop", "database": "notes"})); !strings.Contains(got, "small → medium") || !strings.Contains(got, `"agent":"coding agent"`) {
+		t.Error(got)
+	}
+	if _, refused := member.try(t, "set_project_window", map[string]any{"project": "shop", "day": "monday", "startUTC": "04:00"}); refused == "" {
+		t.Error("a member set the window of the project")
+	}
+
 	// What it does and says, in short.
 	if got := text(member.do(t, "get_metrics", on(map[string]any{"range": "24h"}))); !strings.Contains(got, `"recoverable-window"`) || !strings.Contains(got, `"stepSeconds":4547`) {
 		t.Error(got)
@@ -280,7 +295,7 @@ func TestAgent(t *testing.T) {
 
 	// Backups, and the end.
 	member.do(t, "create_backup", on(map[string]any{"name": "before"}))
-	if got := text(member.do(t, "list_backups", inShop)); !strings.Contains(got, `"before"`) {
+	if got := text(member.do(t, "list_backups", on(nil))); !strings.Contains(got, `"before"`) {
 		t.Error(got)
 	}
 	// There is no backup in the store here, so neither gets far.
@@ -295,6 +310,10 @@ func TestAgent(t *testing.T) {
 	if got := text(member.do(t, "upgrade_database", on(map[string]any{"version": "19"}))); !strings.Contains(got, `"type":"major-upgrade"`) {
 		t.Error(got)
 	}
+	if got := text(member.do(t, "list_upgrade_checks", on(nil))); !strings.Contains(got, `"rehearse":true`) {
+		t.Error(got)
+	}
+	member.do(t, "list_restores", inShop)
 	member.do(t, "revoke_credential", on(map[string]any{"credential": "app"}))
 	if out := member.do(t, "delete_database", on(nil)); out["operation"].(map[string]any)["name"] == nil {
 		t.Error(out)

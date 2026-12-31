@@ -68,6 +68,11 @@ type update struct {
 	SQLWriters         *[]string `json:"sqlWriters,omitempty" jsonschema:"email addresses of the members who may change data with run_sql_write without managing the database; the list replaces the present one"`
 }
 
+func (u update) body() object {
+	return without(object{"shape": u.Shape, "readReplicas": u.ReadReplicas, "storage": u.Storage, "storageGrowthLimit": u.StorageGrowthLimit, "backup": retention(u.RetentionDays),
+		"maintenanceWindow": u.MaintenanceWindow, "deletionProtection": u.DeletionProtection, "exposure": u.Exposure, "sqlWriters": u.SQLWriters})
+}
+
 type onCredential struct {
 	onDatabase
 	Credential string `json:"credential" jsonschema:"name of the credential"`
@@ -155,6 +160,18 @@ var tools = []tool{
 		}),
 	define("describe_database", reads, "Everything about one database: version, size, shape, storage and how full it is, extensions, parameters, endpoints, how far back it can be restored, a waiting upgrade and the last operation. canManage says whether you may change it.",
 		func(ctx context.Context, c *call, in onDatabase) (any, error) { return c.get(ctx, in.path()) }),
+	define("preview_change", reads, "See what changing a database would do, without doing it: which operation it would be, and whether the database restarts and why. Give the values as you would to resize_database, set_extensions, set_parameters or update_database.",
+		func(ctx context.Context, c *call, in struct {
+			update
+			Preset     *string            `json:"preset,omitempty" jsonschema:"compute size, as for resize_database"`
+			Extensions *[]string          `json:"extensions,omitempty" jsonschema:"all extensions to have enabled, as for set_extensions"`
+			Parameters *map[string]string `json:"parameters,omitempty" jsonschema:"all parameters that are to differ from the default, as for set_parameters"`
+			State      string             `json:"state,omitempty" jsonschema:"running or stopped, as for start_database and stop_database"`
+		}) (any, error) {
+			body := in.body()
+			maps.Copy(body, without(object{"preset": in.Preset, "state": in.State, "postgres": without(object{"extensions": in.Extensions, "parameters": in.Parameters})}))
+			return c.send(ctx, http.MethodPost, in.path("preview"), body)
+		}),
 	define("get_metrics", reads, "CPU, memory, storage, connections, transactions, replication lag and the recoverable window of a database over time, a line for each instance, each with its limit where it has one. available is false where the cluster's Prometheus is not connected.",
 		func(ctx context.Context, c *call, in struct {
 			onDatabase
@@ -197,7 +214,7 @@ var tools = []tool{
 		func(ctx context.Context, c *call, in listOperations) (any, error) {
 			return c.get(ctx, to("projects", in.Project, "statements")+asked("database", in.Database, "limit", number(in.Limit), "before", in.Before))
 		}),
-	define("list_catalog", reads, "What a database can be made of: flavors, Postgres versions with their extensions, compute presets, and the parameters that can be set with what each takes.", catalog),
+	define("list_catalog", reads, "What a database can be made of: flavors, Postgres versions with their extensions, compute presets, the parameters that can be set with what each takes, whether databases can be reached from outside the cluster, and the limits of the installation.", catalog),
 
 	define("create_database", adds, "Create a Postgres database in a project. It counts against the project's quota; a refusal says what was asked for and what is left."+follow,
 		func(ctx context.Context, c *call, in create) (any, error) {
@@ -238,8 +255,7 @@ var tools = []tool{
 		}),
 	define("update_database", changes, "Change the shape, read replicas, storage, automatic growth, backup retention, maintenance window, deletion protection, external access or SQL writers of a database. What is left out stays as it is."+follow,
 		func(ctx context.Context, c *call, in update) (any, error) {
-			body := without(object{"shape": in.Shape, "readReplicas": in.ReadReplicas, "storage": in.Storage, "storageGrowthLimit": in.StorageGrowthLimit, "backup": retention(in.RetentionDays),
-				"maintenanceWindow": in.MaintenanceWindow, "deletionProtection": in.DeletionProtection, "exposure": in.Exposure, "sqlWriters": in.SQLWriters})
+			body := in.body()
 			if len(body) == 0 {
 				return nil, &refusal{Message: "nothing to change was given; give at least one of shape, readReplicas, storage, storageGrowthLimit, retentionDays, maintenanceWindow, deletionProtection, exposure and sqlWriters"}
 			}
@@ -290,8 +306,11 @@ var tools = []tool{
 			return c.send(ctx, http.MethodPost, to("projects", in.Project, "backups"), object{"name": in.Name, "database": in.Database})
 		}),
 	define("list_backups", reads, "The named backups of a project. How far back a database can be restored without one is in describe_database, as recovery.",
-		func(ctx context.Context, c *call, in inProject) (any, error) {
-			return c.get(ctx, to("projects", in.Project, "backups"))
+		func(ctx context.Context, c *call, in struct {
+			inProject
+			Database string `json:"database,omitempty" jsonschema:"only those of this database"`
+		}) (any, error) {
+			return c.get(ctx, to("projects", in.Project, "backups")+asked("database", in.Database))
 		}),
 	define("delete_backup", destroys, "Delete a named backup. It cannot be had back.",
 		func(ctx context.Context, c *call, in onBackup) (any, error) {
@@ -304,6 +323,10 @@ var tools = []tool{
 				return nil, &refusal{Message: "give either pointInTime or backup; for a copy of the latest state use clone_database"}
 			}
 			return c.copy(ctx, in.clone, object{"pointInTime": in.PointInTime, "backup": in.Backup})
+		}),
+	define("list_restores", reads, "The restores and clones of a project: what each was made from, the time it starts from, and why one failed.",
+		func(ctx context.Context, c *call, in inProject) (any, error) {
+			return c.get(ctx, to("projects", in.Project, "restores"))
 		}),
 	define("clone_database", adds, "Make a new database with the latest state of another, for example to try something out. The source is not touched."+follow,
 		func(ctx context.Context, c *call, in clone) (any, error) { return c.copy(ctx, in, object{}) }),
@@ -347,6 +370,22 @@ var tools = []tool{
 			return c.send(ctx, http.MethodPost, in.path("major-upgrade"), object{"version": in.Version})
 		}),
 
+	define("list_upgrade_checks", reads, "The last check and the last rehearsal of a major upgrade of a database: what stands in the way, whether the rehearsal worked, and how long the database would not serve.",
+		func(ctx context.Context, c *call, in onDatabase) (any, error) {
+			return c.get(ctx, in.path("upgrade-checks"))
+		}),
+
+	define("set_project_window", changes, "Set the weekly maintenance window of a project, for its databases that have none of their own. For owners of the project.",
+		func(ctx context.Context, c *call, in struct {
+			inProject
+			window
+		}) (any, error) {
+			return c.send(ctx, http.MethodPatch, to("projects", in.Project), object{"maintenanceWindow": in.window})
+		}),
+	define("list_audit", reads, "Who did what in a project, through which agent, and what was refused, latest first.",
+		func(ctx context.Context, c *call, in listOperations) (any, error) {
+			return c.get(ctx, to("projects", in.Project, "audit")+asked("database", in.Database, "limit", number(in.Limit), "before", in.Before))
+		}),
 	define("get_operation", reads, "How far an operation is, step by step. Its phase ends as Succeeded or Failed, and message says why it failed.",
 		func(ctx context.Context, c *call, in onOperation) (any, error) {
 			return c.get(ctx, to("projects", in.Project, "operations", in.Operation))
@@ -421,7 +460,9 @@ func catalog(ctx context.Context, c *call, _ nothing) (any, error) {
 		}
 	}
 	var presets, parameters struct{ Items []object }
-	for path, out := range map[string]any{"/catalog": &versions, "/presets": &presets, "/parameters": &parameters} {
+	var limits struct{ InForce object }
+	var outside struct{ ExternalAccess bool }
+	for path, out := range map[string]any{"/catalog": &versions, "/presets": &presets, "/parameters": &parameters, "/settings": &limits, "/connection-options": &outside} {
 		if err := c.server.ask(ctx, c.who, http.MethodGet, path, nil, out); err != nil {
 			return nil, err
 		}
@@ -444,7 +485,7 @@ func catalog(ctx context.Context, c *call, _ nothing) (any, error) {
 		sizes = append(sizes, object{"name": p["name"], "cpu": p["cpu"], "memory": p["memory"]})
 	}
 	return object{"flavors": []object{{"name": "standard"}, {"name": "vector", "about": "has the vector extension, and memory settings for it"}},
-		"versions": offered, "presets": sizes, "parameters": parameters.Items}, nil
+		"versions": offered, "presets": sizes, "parameters": parameters.Items, "limits": limits.InForce, "externalAccess": outside.ExternalAccess}, nil
 }
 
 func retention(days *int32) object {
