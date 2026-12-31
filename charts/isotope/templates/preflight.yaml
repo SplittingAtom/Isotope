@@ -1,0 +1,49 @@
+{{- /* What only a pod in the cluster can find out: whether Catalyst and Prometheus answer. It runs
+before anything else is made, until Isotope is there. An upgrade does not wait for either of them. */}}
+{{- if or .Release.IsInstall (not (lookup "apps/v1" "Deployment" .Release.Namespace "isotope-api")) }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: isotope-preflight
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "isotope.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+    # Helm then says what is missing.
+    helm.sh/hook-output-log-policy: hook-failed
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 180
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: isotope-preflight}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: preflight
+          image: {{ .Values.image.registry }}/isotope-api:{{ .Values.image.tag | default .Chart.AppVersion }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [check, {{ printf "--prometheus-url=%s" .Values.monitoring.prometheusURL | quote }}]
+          env:
+            - {name: ISOTOPE_PUBLIC_URL, value: {{ .Values.publicURL | quote }}}
+            - {name: ISOTOPE_CATALYST_URL, value: {{ .Values.catalyst.url | quote }}}
+            - {name: ISOTOPE_CATALYST_PUBLIC_URL, value: {{ .Values.catalyst.publicURL | default .Values.catalyst.url | quote }}}
+            - {name: ISOTOPE_CONSOLE_CLIENT_ID, value: {{ .Values.catalyst.consoleClientID | quote }}}
+            - name: ISOTOPE_CATALYST_DIRECTORY_KEY
+              valueFrom:
+                secretKeyRef: {{- toYaml .Values.catalyst.directoryKeySecret | nindent 18 }}
+          resources: {{- toYaml .Values.api.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+{{- end }}

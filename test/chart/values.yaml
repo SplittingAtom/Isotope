@@ -4,4 +4,5 @@ catalyst:
   url: https://catalyst.example.com
   consoleClientID: isotope-console
   directoryKeySecret: {name: catalyst}
+monitoring: {prometheusURL: "http://prometheus.example.com:9090"}
 ingress: {enabled: true, tlsSecret: isotope-tls}

@@ -27,6 +27,9 @@ type Binary struct {
 	Flags func(*flag.FlagSet)
 	// Setup runs after the flags are read and before anything is served. It may add routes.
 	Setup func(context.Context, *slog.Logger, *http.ServeMux) (Work, error)
+	// Check is what the command "check" does after the flags are read, instead of serving. It
+	// returns what is missing.
+	Check func(context.Context) []string
 }
 
 // Work is what a binary does besides answering requests.
@@ -50,6 +53,10 @@ func run(ctx context.Context, name string, args []string, stdout, stderr io.Writ
 		return 0
 	}
 
+	check := binary.Check != nil && len(args) > 0 && args[0] == "check"
+	if check {
+		args = args[1:]
+	}
 	flags := flag.NewFlagSet(name, flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	listen := flags.String("listen", ":8080", "address to serve on")
@@ -65,6 +72,19 @@ func run(ctx context.Context, name string, args []string, stdout, stderr io.Writ
 	if flags.NArg() > 0 {
 		_, _ = fmt.Fprintf(stderr, "%s: unknown command %q; the only command is \"version\", and with none the server starts\n", name, flags.Arg(0))
 		return 2
+	}
+
+	if check {
+		// Plain text, because Helm shows it to the person who installs.
+		missing := binary.Check(ctx)
+		for _, what := range missing {
+			_, _ = fmt.Fprintln(stdout, "- "+what)
+		}
+		if len(missing) > 0 {
+			return 1
+		}
+		_, _ = fmt.Fprintln(stdout, "everything is there")
+		return 0
 	}
 
 	log := slog.New(slog.NewJSONHandler(stderr, nil)).With("component", name)

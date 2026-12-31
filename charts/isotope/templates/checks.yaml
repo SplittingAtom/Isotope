@@ -1,24 +1,113 @@
-{{- /* What would go wrong later is refused here, before anything is made. */}}
-{{- range $what, $value := dict "publicURL" .Values.publicURL "catalyst.url" .Values.catalyst.url "catalyst.consoleClientID" .Values.catalyst.consoleClientID "catalyst.directoryKeySecret.name" .Values.catalyst.directoryKeySecret.name }}
-{{- if not $value }}{{ fail (printf "%s is needed; see the comment on it in the chart's values.yaml" $what) }}{{ end }}
+{{- /* What would go wrong later is refused here, before anything is made: all of it at once, and
+each with what would do. What only a pod can find out, preflight.yaml does. */}}
+{{- $missing := list }}
+{{- range $what, $value := dict "publicURL" .Values.publicURL "catalyst.url" .Values.catalyst.url "catalyst.consoleClientID" .Values.catalyst.consoleClientID "catalyst.directoryKeySecret.name" .Values.catalyst.directoryKeySecret.name "monitoring.prometheusURL" .Values.monitoring.prometheusURL }}
+{{- if not $value }}{{ $missing = append $missing (printf "%s is needed; see the comment on it in the chart's values.yaml" $what) }}{{ end }}
+{{- end }}
+{{- if .Values.publicURL }}
+{{- $public := urlParse .Values.publicURL }}
+{{- if not (or (eq $public.scheme "https") (and (eq $public.scheme "http") (has $public.hostname (list "localhost" "127.0.0.1")))) }}
+{{- $missing = append $missing (printf "publicURL has to begin with https://, because people's sessions and passwords go over it; it is %q" .Values.publicURL) }}
+{{- end }}
 {{- end }}
 {{- $operator := index .Values "cloudnative-pg" }}
 {{- $plugin := index .Values "plugin-barman-cloud" }}
 {{- $supported := ">=1.31.0-0 <1.32.0-0" }}
+{{- $system := .Release.Namespace }}
 {{- /* Without a cluster to ask, as in "helm template", there is nothing to look at. */}}
 {{- if lookup "v1" "Namespace" "" "kube-system" }}
+
 {{- $found := include "isotope.operator" . | fromYaml }}
 {{- if $found.namespace }}
 {{- if and $found.version (not (semverCompare $supported $found.version)) }}
-{{- fail (printf "CloudNativePG %s is installed in the namespace %s; Isotope supports 1.31. Upgrade it first" $found.version $found.namespace) }}
-{{- end }}
-{{- if $operator.enabled }}
-{{- fail (printf "CloudNativePG %s is installed in the namespace %s already, and a cluster can have only one. To use it, set cloudnative-pg.enabled to false" $found.version $found.namespace) }}
-{{- end }}
-{{- if and $plugin.enabled (ne ($plugin.namespaceOverride | default $.Release.Namespace) $found.namespace) }}
-{{- fail (printf "the backup plugin has to be in the operator's namespace. Set plugin-barman-cloud.namespaceOverride to %s, or plugin-barman-cloud.enabled to false if the plugin is installed there" $found.namespace) }}
+{{- $missing = append $missing (printf "CloudNativePG %s is installed in the namespace %s; Isotope supports 1.31. Upgrade it first" $found.version $found.namespace) }}
+{{- else if $operator.enabled }}
+{{- $missing = append $missing (printf "CloudNativePG %s is installed in the namespace %s already, and a cluster can have only one. To use it, set cloudnative-pg.enabled to false" $found.version $found.namespace) }}
+{{- else if and $plugin.enabled (ne ($plugin.namespaceOverride | default $system) $found.namespace) }}
+{{- $missing = append $missing (printf "the backup plugin has to be in the operator's namespace. Set plugin-barman-cloud.namespaceOverride to %s, or plugin-barman-cloud.enabled to false if the plugin is installed there" $found.namespace) }}
 {{- end }}
 {{- else if not $operator.enabled }}
-{{- fail "CloudNativePG is not installed in this cluster; leave cloudnative-pg.enabled at true to have it installed" }}
+{{- $missing = append $missing "CloudNativePG is not installed in this cluster; leave cloudnative-pg.enabled at true to have it installed" }}
 {{- end }}
+
+{{- /* Of several default storage classes, Kubernetes takes the newest. */}}
+{{- $default := dict }}
+{{- range (lookup "storage.k8s.io/v1" "StorageClass" "" "").items }}
+{{- if eq (index (default dict .metadata.annotations) "storageclass.kubernetes.io/is-default-class" | default "") "true" }}
+{{- if gt .metadata.creationTimestamp (dig "metadata" "creationTimestamp" "" $default) }}{{ $default = . }}{{ end }}
+{{- end }}
+{{- end }}
+{{- if not $default }}
+{{- $missing = append $missing "the cluster has no default storage class, and databases use that one. Make a class with allowVolumeExpansion: true the default" }}
+{{- else if not $default.allowVolumeExpansion }}
+{{- $missing = append $missing (printf "the default storage class, %s, does not let a volume grow, and the storage of a database has to. Make a class with allowVolumeExpansion: true the default" $default.metadata.name) }}
+{{- end }}
+{{- with .Values.history.storageClass }}
+{{- $class := lookup "storage.k8s.io/v1" "StorageClass" "" . }}
+{{- if not $class }}
+{{- $missing = append $missing (printf "there is no storage class %q, which history.storageClass names" .) }}
+{{- else if not $class.allowVolumeExpansion }}
+{{- $missing = append $missing (printf "the storage class %q, which history.storageClass names, does not let a volume grow. Name one with allowVolumeExpansion: true" .) }}
+{{- end }}
+{{- end }}
+
+{{- $classes := (lookup "networking.k8s.io/v1" "IngressClass" "" "").items }}
+{{- if not $classes }}
+{{- $missing = append $missing "the cluster has no ingress controller: there is no IngressClass. Isotope is reached through one, with TLS" }}
+{{- else if .Values.ingress.enabled }}
+{{- $names := list }}
+{{- $defaultClass := "" }}
+{{- range $classes }}
+{{- $names = append $names .metadata.name }}
+{{- if eq (index (default dict .metadata.annotations) "ingressclass.kubernetes.io/is-default-class" | default "") "true" }}{{ $defaultClass = .metadata.name }}{{ end }}
+{{- end }}
+{{- with .Values.ingress.className }}
+{{- if not (has . $names) }}
+{{- $missing = append $missing (printf "there is no ingress class %q, which ingress.className names. There is: %s" . (join ", " $names)) }}
+{{- end }}
+{{- else }}
+{{- if not $defaultClass }}
+{{- $missing = append $missing (printf "the cluster has no default ingress class. Set ingress.className to one of: %s" (join ", " $names)) }}
+{{- end }}
+{{- end }}
+{{- $made := false }}
+{{- range $name, $_ := .Values.ingress.annotations }}{{ if hasPrefix "cert-manager.io/" $name }}{{ $made = true }}{{ end }}{{ end }}
+{{- with .Values.ingress.tlsSecret }}
+{{- $secret := lookup "v1" "Secret" $system . }}
+{{- if and $secret (ne $secret.type "kubernetes.io/tls") }}
+{{- $missing = append $missing (printf "the Secret %q, which ingress.tlsSecret names, has the type %s and needs the type kubernetes.io/tls" . $secret.type) }}
+{{- else if not (or $secret $made) }}
+{{- $missing = append $missing (printf "there is no Secret %q in the namespace %s, which ingress.tlsSecret names. Make it with the certificate for the host in publicURL" . $system) }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- with .Values.catalyst.directoryKeySecret }}
+{{- if .name }}
+{{- $secret := lookup "v1" "Secret" $system .name }}
+{{- if not (index (default dict $secret.data) .key) }}
+{{- $missing = append $missing (printf "there is no Secret %q with the key %q in the namespace %s, which catalyst.directoryKeySecret names" .name .key $system) }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- if .Values.monitoring.enabled }}
+{{- if not (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1/PodMonitor") }}
+{{- $missing = append $missing "monitoring.enabled needs the resource types of the Prometheus Operator (monitoring.coreos.com), which this cluster does not have" }}
+{{- end }}
+{{- if not (lookup "v1" "Namespace" "" .Values.monitoring.namespace) }}
+{{- $missing = append $missing (printf "there is no namespace %q, which monitoring.namespace names; it is the one that Prometheus runs in" .Values.monitoring.namespace) }}
+{{- end }}
+{{- end }}
+{{- if .Values.external.domain }}
+{{- if not (.Capabilities.APIVersions.Has "traefik.io/v1alpha1/IngressRouteTCP") }}
+{{- $missing = append $missing "external.domain needs Traefik with its resource types (traefik.io), which this cluster does not have" }}
+{{- end }}
+{{- if not (lookup "v1" "Namespace" "" .Values.external.namespace) }}
+{{- $missing = append $missing (printf "there is no namespace %q, which external.namespace names; it is the one that Traefik runs in" .Values.external.namespace) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if $missing }}
+{{- fail (printf "Isotope cannot be installed yet, and nothing was changed:\n- %s\n" (join "\n- " $missing)) }}
 {{- end }}

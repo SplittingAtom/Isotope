@@ -86,7 +86,6 @@ func (j *journeys) serve(t *testing.T) {
 // size nobody enforces.
 func (s *site) enlarge(t *testing.T) {
 	t.Helper()
-	s.kubectl(t, "", "patch", "storageclass", "standard", "-p", `{"allowVolumeExpansion":true}`)
 	go func() {
 		for t.Context().Err() == nil {
 			time.Sleep(2 * time.Second)
@@ -176,6 +175,7 @@ func (a agent) follow(t *testing.T, tool string, in map[string]any) {
 // part, apart from Catalyst, which a stand-in plays.
 func TestJourneys(t *testing.T) {
 	j := &journeys{site: open(t, "isotope-chart-journeys"), evidence: &evidence{secrets: map[string]string{}, said: map[string]*bytes.Buffer{}}}
+	j.ready(t)
 	j.front(t)
 	j.catalyst.Set(func(c *catalysttest.Catalyst) {
 		c.Resource = j.address

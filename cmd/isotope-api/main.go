@@ -43,6 +43,29 @@ func main() {
 			flags.StringVar(&catalyst.Resource, "public-url", os.Getenv("ISOTOPE_PUBLIC_URL"), "Isotope's own address, as registered with Catalyst")
 			flags.StringVar(&catalyst.ConsoleClientID, "console-client-id", os.Getenv("ISOTOPE_CONSOLE_CLIENT_ID"), "OAuth client the console signs people in with")
 		},
+		// What the chart asks before it installs anything (R-PKG-3). The rest of the requirements the
+		// chart sees by itself.
+		Check: func(ctx context.Context) (missing []string) {
+			catalyst.DirectoryKey = os.Getenv("ISOTOPE_CATALYST_DIRECTORY_KEY")
+			provider, err := identity.NewCatalyst(catalyst)
+			if err == nil {
+				err = patiently(ctx, provider.Check)
+			}
+			if err != nil {
+				missing = append(missing, fmt.Sprintf("Catalyst at %s, as catalyst.url and catalyst.directoryKeySecret say: %v", catalyst.URL, err))
+			}
+			metrics, err := prometheus.New(monitor)
+			if err == nil {
+				err = patiently(ctx, func(ctx context.Context) error {
+					_, err := metrics.Now(ctx, "vector(1)")
+					return err
+				})
+			}
+			if err != nil {
+				missing = append(missing, fmt.Sprintf("Prometheus at %s, as monitoring.prometheusURL says: %v", monitor, err))
+			}
+			return missing
+		},
 		Setup: func(ctx context.Context, log *slog.Logger, mux *http.ServeMux) (process.Work, error) {
 			// Secrets come from the environment only, where a list of processes does not show them.
 			catalyst.DirectoryKey = os.Getenv("ISOTOPE_CATALYST_DIRECTORY_KEY")
@@ -101,4 +124,18 @@ func main() {
 			}}, nil
 		},
 	}))
+}
+
+// patiently tries a few times. The network of a pod that has just started may not be complete.
+func patiently(ctx context.Context, try func(context.Context) error) (err error) {
+	for range 5 {
+		attempt, cancel := context.WithTimeout(ctx, 5*time.Second)
+		err = try(attempt)
+		cancel()
+		if err == nil || ctx.Err() != nil {
+			break
+		}
+		time.Sleep(2 * time.Second)
+	}
+	return err
 }
