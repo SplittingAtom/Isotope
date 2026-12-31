@@ -45,9 +45,27 @@ func must(t *testing.T) func(string, error) string {
 	}
 }
 
-// start may run beside the test, for a controller that needs a server while the test may already be
+// errTaken says that something else took the port of a server before it did.
+var errTaken = errors.New("Postgres ended before it answered, as it does when its port is taken") //nolint:staticcheck // It begins with a name.
+
+// start tries another port when one is taken: tests of other packages look for one at the same time.
+func start(t *testing.T, access, password string) (connection string, err error) {
+	t.Helper()
+	for range 3 {
+		var address string
+		if address, err = free(t.Context()); err != nil {
+			return "", err
+		}
+		if connection, err = startAt(t, address, access, password); !errors.Is(err, errTaken) {
+			break
+		}
+	}
+	return connection, err
+}
+
+// startAt may run beside the test, for a controller that needs a server while the test may already be
 // ending. So it returns its errors, and leaves it to the caller whether they fail the test.
-func start(t *testing.T, access, password string) (string, error) {
+func startAt(t *testing.T, address, access, password string) (string, error) {
 	t.Helper()
 	docker := func(args ...string) (string, error) {
 		out, err := exec.Command("docker", args...).Output()
@@ -59,10 +77,6 @@ func start(t *testing.T, access, password string) (string, error) {
 	method := "trust"
 	if password != "" {
 		method = "scram-sha-256" // The image trusts this machine otherwise.
-	}
-	address, err := free(t.Context())
-	if err != nil {
-		return "", err
 	}
 	_, port, err := net.SplitHostPort(address)
 	if err != nil {
@@ -83,9 +97,15 @@ func start(t *testing.T, access, password string) (string, error) {
 	defer cancel()
 	for {
 		// The image starts a temporary server first, which does not listen on TCP.
-		if c, err := pgx.Connect(ctx, connection); err == nil {
+		try, stop := context.WithTimeout(ctx, 2*time.Second) // Another program at the port may say nothing.
+		c, err := pgx.Connect(try, connection)
+		stop()
+		if err == nil {
 			_ = c.Close(ctx)
 			return connection, nil
+		}
+		if _, err := docker("inspect", id); err != nil && ctx.Err() == nil {
+			return "", errTaken // It is removed when it ends.
 		}
 		select {
 		case <-ctx.Done():

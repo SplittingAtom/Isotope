@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -22,6 +23,9 @@ var migrations embed.FS
 
 // migrationLock is the advisory lock that lets one replica migrate at a time.
 const migrationLock = 7_304_511
+
+// connectWithin is how long one attempt to connect may take. Another one follows.
+const connectWithin = 5 * time.Second
 
 // Store is a connection to the history database.
 type Store struct{ pool *pgxpool.Pool }
@@ -49,6 +53,9 @@ func New(ctx context.Context, connection string) (*Store, error) {
 		// The cause may quote the connection string, which holds a password.
 		return nil, errors.New("the history database's connection string is not valid")
 	}
+	// While the database starts, or its standby takes over, the network may swallow an attempt. The
+	// default would wait two minutes for it, and nothing can be changed meanwhile.
+	config.ConnConfig.ConnectTimeout = connectWithin
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		return nil, err

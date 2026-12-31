@@ -70,6 +70,7 @@ decisions Chris took. Do not reopen them: if one is unworkable, stop and ask.
 | `internal/kubetest`, `internal/pgtest` | Start a real Kubernetes API server, and a real Postgres in Docker, for a test. `pgtest.Operator` makes the databases of a test without pods in that Postgres. |
 | `charts/isotope/monitoring`, `test/alerts` | The alert rules and dashboards, by hand, and tests of every rule that `make chart` runs with Prometheus' own tool. `docs/monitoring.md` explains them. |
 | `test/e2e` | End-to-end tests, with the build tag `e2e`. They run the controller against `hack/e2e.sh`'s cluster. |
+| `test/gate` | The steps of the P1 gate, through the API of an installation that is there. `hack/gate.sh` says what it needs. |
 | `internal/process` | What every binary shares: `version` command, JSON logs, `/healthz`, `/readyz`, clean shutdown. |
 | `internal/version` | Version and commit, set by CI at link time. |
 | `console/` | Web console: TypeScript, React, Vite, Tailwind, Base UI, TanStack Query. `src/api/schema.ts` is generated from `docs/api/openapi.yaml`. `browser/` has the browser tests, started by `internal/api/browser_test.go`; every new screen gets one, by keyboard and with the accessibility check. `journey.spec.ts` runs against a real installation, from `TestJourneys`. Follow the vault's `LLM-notes/ui-library-choices.md` for libraries. |
