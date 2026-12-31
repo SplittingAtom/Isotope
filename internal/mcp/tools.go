@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
@@ -139,6 +140,32 @@ var tools = []tool{
 		}),
 	define("describe_database", reads, "Everything about one database: version, size, shape, storage and how full it is, extensions, parameters, endpoints, how far back it can be restored, a waiting upgrade and the last operation. canManage says whether you may change it.",
 		func(ctx context.Context, c *call, in onDatabase) (any, error) { return c.get(ctx, in.path()) }),
+	define("get_metrics", reads, "CPU, memory, storage, connections, transactions, replication lag and the recoverable window of a database over time, a line for each instance, each with its limit where it has one. available is false where the cluster's Prometheus is not connected.",
+		func(ctx context.Context, c *call, in struct {
+			onDatabase
+			Range  string `json:"range,omitempty" jsonschema:"how far back: 1h, 6h, 24h or 7d; left out, 1h"`
+			Points int    `json:"points,omitempty" jsonschema:"most points of each line, 2 to 500; left out, 20"`
+		}) (any, error) {
+			return c.get(ctx, in.path("metrics")+asked("range", in.Range, "points", number(cmp.Or(in.Points, 20))))
+		}),
+	define("get_top_queries", reads, "The statements a database spent the most time on, from pg_stat_statements, with how often they ran, how long they took and how much came from memory. Values are replaced by placeholders.",
+		func(ctx context.Context, c *call, in struct {
+			onDatabase
+			Order string `json:"order,omitempty" jsonschema:"total-time, mean-time, calls or rows; left out, total-time"`
+			Limit int    `json:"limit,omitempty" jsonschema:"how many, 1 to 100; left out, 20"`
+		}) (any, error) {
+			return c.get(ctx, in.path("top-queries")+asked("order", in.Order, "limit", number(in.Limit)))
+		}),
+	define("get_logs", reads, "What a database logged recently, the oldest line first.",
+		func(ctx context.Context, c *call, in struct {
+			onDatabase
+			Severity string `json:"severity,omitempty" jsonschema:"the least serious lines to have: all, warning or error; left out, all"`
+			Instance string `json:"instance,omitempty" jsonschema:"only this server, such as orders-1"`
+			Since    string `json:"since,omitempty" jsonschema:"only lines after this time, with its zone, such as 2027-02-01T00:00:00Z"`
+			Limit    int    `json:"limit,omitempty" jsonschema:"how many lines, the latest, 1 to 1000; left out, 100"`
+		}) (any, error) {
+			return c.get(ctx, in.path("logs")+asked("severity", in.Severity, "instance", in.Instance, "since", in.Since, "limit", number(cmp.Or(in.Limit, 100))))
+		}),
 	define("list_catalog", reads, "What a database can be made of: flavors, Postgres versions with their extensions, compute presets, and the parameters that can be set with what each takes.", catalog),
 
 	define("create_database", adds, "Create a Postgres database in a project. It counts against the project's quota; a refusal says what was asked for and what is left."+follow,
@@ -407,4 +434,22 @@ func orNone(list []string) []string {
 func without(o object) object {
 	maps.DeleteFunc(o, func(_ string, v any) bool { return v == nil || reflect.ValueOf(v).IsZero() })
 	return o
+}
+
+// asked makes a query of names and values, without those that are empty.
+func asked(pairs ...string) string {
+	q := url.Values{}
+	for i := 0; i < len(pairs); i += 2 {
+		if pairs[i+1] != "" {
+			q.Set(pairs[i], pairs[i+1])
+		}
+	}
+	return "?" + q.Encode()
+}
+
+func number(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return strconv.Itoa(n)
 }

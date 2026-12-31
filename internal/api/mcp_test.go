@@ -203,6 +203,15 @@ func TestAgent(t *testing.T) {
 		t.Error(got)
 	}
 
+	// What it does and says, in short.
+	if got := text(member.do(t, "get_metrics", on(map[string]any{"range": "24h"}))); !strings.Contains(got, `"recoverable-window"`) || !strings.Contains(got, `"stepSeconds":4547`) {
+		t.Error(got)
+	}
+	member.do(t, "get_top_queries", on(map[string]any{"order": "calls", "limit": 5}))
+	if got := text(member.do(t, "get_logs", on(map[string]any{"severity": "error"}))); !strings.Contains(got, "42P01") || strings.Contains(got, "checkpoint") || strings.Contains(got, "Hunter2") {
+		t.Error(got)
+	}
+
 	// The API's refusals reach the agent in its words.
 	for _, bad := range []struct {
 		tool string

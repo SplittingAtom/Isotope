@@ -11,6 +11,7 @@ import (
 	"os"
 	"time"
 
+	typed "k8s.io/client-go/kubernetes"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/splittingatom/isotope/internal/history"
 	"github.com/splittingatom/isotope/internal/identity"
 	"github.com/splittingatom/isotope/internal/process"
+	"github.com/splittingatom/isotope/internal/prometheus"
 	"github.com/splittingatom/isotope/internal/signin"
 )
 
@@ -27,7 +29,7 @@ import (
 const migrateAgain = 5 * time.Second
 
 func main() {
-	var namespace string
+	var namespace, monitor string
 	var logAudit, external bool
 	catalyst := identity.CatalystConfig{}
 	os.Exit(process.Main("isotope-api", process.Binary{
@@ -35,6 +37,7 @@ func main() {
 			flags.StringVar(&namespace, "namespace", cmp.Or(os.Getenv("POD_NAMESPACE"), "isotope-system"), "namespace Isotope runs in")
 			flags.BoolVar(&logAudit, "log-audit", false, "write audit entries to the log too, for a log system to collect")
 			flags.BoolVar(&external, "external-access", false, "databases can be opened to addresses outside the cluster, because the controller has a domain for that")
+			flags.StringVar(&monitor, "prometheus-url", "", "address of the cluster's Prometheus, such as http://prometheus.monitoring.svc:9090; empty for no metrics")
 			flags.StringVar(&catalyst.URL, "catalyst-url", os.Getenv("ISOTOPE_CATALYST_URL"), "address of Catalyst's API")
 			flags.StringVar(&catalyst.PublicURL, "catalyst-public-url", os.Getenv("ISOTOPE_CATALYST_PUBLIC_URL"), "address at which a browser reaches Catalyst's API; left out, the same")
 			flags.StringVar(&catalyst.Resource, "public-url", os.Getenv("ISOTOPE_PUBLIC_URL"), "Isotope's own address, as registered with Catalyst")
@@ -63,12 +66,22 @@ func main() {
 			if err != nil {
 				return process.Work{}, err
 			}
+			pods, err := typed.NewForConfig(cluster)
+			if err != nil {
+				return process.Work{}, err
+			}
+			var metrics *prometheus.Client
+			if monitor != "" {
+				if metrics, err = prometheus.New(monitor); err != nil {
+					return process.Work{}, err
+				}
+			}
 			authenticator := identity.NewAuthenticator(provider, store)
 			signIn, err := signin.New(catalyst.Resource, provider, authenticator, store, log)
 			if err != nil {
 				return process.Work{}, err
 			}
-			api.Register(mux, api.Options{Client: kubernetes, Engines: engine.NewSet(postgres.New()), Namespace: namespace, Authenticator: authenticator, SignIn: signIn, Tokens: store, History: store, LogAudit: logAudit, ExternalAccess: external, Log: log}) //nolint:contextcheck // Handlers get the context of their request.
+			api.Register(mux, api.Options{Client: kubernetes, Engines: engine.NewSet(postgres.New(postgres.WithLogs(postgres.PodLogs(pods)))), Namespace: namespace, Authenticator: authenticator, SignIn: signIn, Tokens: store, History: store, Prometheus: metrics, LogAudit: logAudit, ExternalAccess: external, Log: log}) //nolint:contextcheck // Handlers get the context of their request.
 			return process.Work{Run: func(ctx context.Context) error {
 				defer store.Close()
 				// Without the history database nothing can be changed, and access tokens do not work.

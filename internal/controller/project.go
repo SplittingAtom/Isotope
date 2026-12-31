@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -64,7 +65,9 @@ type projectReconciler struct {
 	live client.Reader
 	// namespace of Isotope, where the keys of the object stores are.
 	namespace string
-	settings  settings.Source
+	// labels go on every namespace.
+	labels   map[string]string
+	settings settings.Source
 }
 
 func (r *projectReconciler) setup(manager ctrl.Manager) error {
@@ -154,7 +157,13 @@ func (r *projectReconciler) provide(ctx context.Context, p *v1alpha1.Project) (s
 		return state{v1alpha1.PhaseFailed, "NamespaceTaken",
 			fmt.Sprintf("The namespace %q already exists and is not this project's. Isotope leaves it alone; use another project name.", namespace.Name)}, nil
 	}
-	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, namespace, func() error { return r.own(p, namespace) }); err != nil {
+	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, namespace, func() error {
+		if err := r.own(p, namespace); err != nil {
+			return err
+		}
+		maps.Copy(namespace.Labels, r.labels)
+		return nil
+	}); err != nil {
 		return state{}, err
 	}
 	p.Status.Namespace = namespace.Name

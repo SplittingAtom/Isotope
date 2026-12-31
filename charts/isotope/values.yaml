@@ -44,6 +44,23 @@ external:
   port: 443
   entryPoint: websecure
 
+# Metrics, dashboards and alerts, by the cluster's Prometheus. This chart brings none.
+monitoring:
+  # Have that Prometheus scrape Isotope and every database, and add the alert rules and dashboards.
+  # The cluster needs the resource types of the Prometheus Operator (monitoring.coreos.com).
+  enabled: false
+  # Where Isotope reads the metrics that its console and agents show, such as
+  # http://prometheus.monitoring.svc:9090. Empty to show none. If a network policy guards
+  # Prometheus, it has to let Isotope's namespace in.
+  prometheusURL: ""
+  # Labels for the namespace of every project, for a Prometheus that looks only in namespaces with
+  # a label. Isotope's own namespace needs the label too, and is yours to label.
+  namespaceLabels:
+    splittingatom.io/monitoring: "true"
+  # What Grafana's sidecar finds dashboards by.
+  dashboardLabels:
+    grafana_dashboard: "1"
+
 controller:
   replicas: 2
   resources:

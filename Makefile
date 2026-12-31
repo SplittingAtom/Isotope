@@ -1,5 +1,6 @@
 # Pinned tools are built into bin/, which git ignores. CI uses the same targets.
 GOLANGCI_VERSION := v2.16.0
+PROMETHEUS_IMAGE := docker.io/prom/prometheus:v3.16.0
 HELM_VERSION     := v4.3.3
 KIND_VERSION     := v0.33.0
 CONTROLLER_GEN_VERSION := v0.23.0
@@ -56,6 +57,9 @@ test-chart: $(BIN)/helm $(BIN)/kind
 chart: $(BIN)/helm
 	$(BIN)/helm lint --strict charts/isotope -f test/chart/values.yaml
 	$(BIN)/helm template isotope charts/isotope --kube-version 1.35.0 -f test/chart/values.yaml >/dev/null
+	$(BIN)/helm template isotope charts/isotope --kube-version 1.35.0 -f test/chart/values.yaml --set monitoring.enabled=true >/dev/null
+	(echo "groups:"; sed "s/^/  /" charts/isotope/monitoring/alerts.yaml) | docker run --rm -i -v $(CURDIR)/test/alerts:/tests:ro --tmpfs /rules:mode=1777 --entrypoint sh $(PROMETHEUS_IMAGE) \
+	  -c 'cat >/rules/alerts.yaml && promtool check rules --lint=all --lint-fatal /rules/alerts.yaml && promtool test rules /tests/alerts_test.yaml'
 
 build:
 	go build -o $(BIN)/ ./cmd/...

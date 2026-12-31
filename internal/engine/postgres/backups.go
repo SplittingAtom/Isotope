@@ -9,6 +9,7 @@ import (
 	"time"
 
 	cnpgv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -207,6 +208,48 @@ func recovery(ctx context.Context, c client.Client, db *v1alpha1.Database, clust
 	return r, nil
 }
 
+// unarchived is how long the log may fail to reach the store before it is worth a word. Postgres
+// tries again by itself.
+const unarchived = time.Minute
+
+// archiveFails says whether the log has not reached the store for a while. A backup that is taken
+// meanwhile does not fail: it waits for its log, for as long as that takes.
+func archiveFails(cluster *cnpgv1.Cluster, now time.Time) bool {
+	archiving := meta.FindStatusCondition(cluster.Status.Conditions, string(cnpgv1.ConditionContinuousArchiving))
+	return archiving != nil && archiving.Status == metav1.ConditionFalse && now.Sub(archiving.LastTransitionTime.Time) > unarchived
+}
+
+// backupsOf says whether the backups of a database work. What the operator says of a failure can
+// hold output of the tools it ran, and is not repeated.
+func backupsOf(ctx context.Context, c client.Client, db *v1alpha1.Database, cluster *cnpgv1.Cluster, now time.Time) (*engine.Backups, error) {
+	if archiveFails(cluster, now) {
+		return &engine.Backups{Reason: "ArchiveFailing", Message: "The object store does not take the log of this database. What is written now cannot be restored, no backup completes, and the storage fills. Check the object store and its keys; the rest follows by itself."}, nil
+	}
+	var backups cnpgv1.BackupList
+	if err := c.List(ctx, &backups, client.InNamespace(db.Namespace)); err != nil {
+		return nil, err
+	}
+	// Of two in the same second, the one that failed counts.
+	later := func(b, than *cnpgv1.Backup) bool {
+		if b.CreationTimestamp.Equal(&than.CreationTimestamp) {
+			return b.Status.Phase == cnpgv1.BackupPhaseFailed
+		}
+		return than.CreationTimestamp.Before(&b.CreationTimestamp)
+	}
+	var last *cnpgv1.Backup
+	for i := range backups.Items {
+		b := &backups.Items[i]
+		over := b.Status.Phase == cnpgv1.BackupPhaseCompleted || b.Status.Phase == cnpgv1.BackupPhaseFailed
+		if over && b.Spec.Cluster.Name == db.Name && !b.CreationTimestamp.Before(&db.CreationTimestamp) && (last == nil || later(b, last)) {
+			last = b
+		}
+	}
+	if last != nil && last.Status.Phase == cnpgv1.BackupPhaseFailed {
+		return &engine.Backups{Reason: "BackupFailed", Message: "The last backup failed. Earlier ones are still there. Check the object store, and take a backup by hand to see whether it works again."}, nil
+	}
+	return &engine.Backups{}, nil
+}
+
 func (postgres) Backup(ctx context.Context, c client.Client, db *v1alpha1.Database, b *v1alpha1.Backup, store engine.Store) (engine.ObservedBackup, error) {
 	pending := func(reason, message string) (engine.ObservedBackup, error) {
 		return engine.ObservedBackup{Phase: v1alpha1.PhasePending, Reason: reason, Message: message}, nil
@@ -233,6 +276,10 @@ func (postgres) Backup(ctx context.Context, c client.Client, db *v1alpha1.Databa
 		return engine.ObservedBackup{Phase: v1alpha1.PhaseFailed, Reason: "BackupFailed",
 			Message: "The backup failed. Check that the object store works, and take another."}, nil
 	default:
+		var cluster cnpgv1.Cluster
+		if err := c.Get(ctx, client.ObjectKeyFromObject(db), &cluster); err == nil && archiveFails(&cluster, time.Now()) {
+			return pending("ArchiveFailing", "The backup waits for the log of the database, which the object store does not take. Check the object store and its keys; the backup then completes by itself.")
+		}
 		return pending("Running", "The backup is being taken.")
 	}
 

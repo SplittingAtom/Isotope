@@ -26,6 +26,7 @@ import (
 	"github.com/splittingatom/isotope/internal/identity"
 	"github.com/splittingatom/isotope/internal/objectstore"
 	"github.com/splittingatom/isotope/internal/project"
+	"github.com/splittingatom/isotope/internal/prometheus"
 	"github.com/splittingatom/isotope/internal/signin"
 	"github.com/splittingatom/isotope/internal/version"
 )
@@ -67,6 +68,8 @@ type Options struct {
 	OpenStore objectstore.Opener
 	// ExternalAccess is whether databases can be opened to addresses outside the cluster.
 	ExternalAccess bool
+	// Prometheus is the cluster's, or nil when Isotope was not told of one.
+	Prometheus *prometheus.Client
 	// LogAudit writes each audit entry to the log too.
 	LogAudit bool
 	Log      *slog.Logger
@@ -133,6 +136,7 @@ func describe(mux *http.ServeMux, options Options) huma.API {
 	s.people(api)
 	s.projects(api)
 	s.databases(api)
+	s.insight(api)
 	s.credentials(api)
 	s.backups(api)
 	s.restores(api)

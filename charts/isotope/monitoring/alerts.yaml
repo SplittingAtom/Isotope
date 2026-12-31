@@ -1,0 +1,76 @@
+# The alert rules of Isotope. The labels project and database come from the controller, which puts
+# them on every series it has scraped.
+- name: isotope
+  rules:
+    - alert: IsotopeDatabaseUnreachable
+      expr: max by (project, database) (isotope_database_wanted) == 1 unless on (project, database) max by (project, database) (cnpg_collector_up) == 1
+      for: 2m
+      labels: {severity: critical}
+      annotations:
+        summary: The database {{ $labels.database }} of the project {{ $labels.project }} does not answer.
+        description: It should be running, and none of its servers has answered for 2 minutes. Its page in Isotope says what is known.
+    - alert: IsotopeFailover
+      # An upgrade or a resize changes the primary on purpose, and is an operation.
+      expr: |
+        max by (project, database, pod) (cnpg_pg_replication_in_recovery == bool 0) == 1
+        and on (project, database, pod) max by (project, database, pod) (max_over_time(cnpg_pg_replication_in_recovery[10m])) == 1
+        unless on (project, database) max by (project, database) (max_over_time(isotope_database_operating[15m])) == 1
+      labels: {severity: warning}
+      annotations:
+        summary: The database {{ $labels.database }} of the project {{ $labels.project }} failed over to {{ $labels.pod }}.
+        description: Its primary changed in the last 10 minutes without anybody asking for it. It serves again; look at why the earlier primary stopped.
+    - alert: IsotopeStorageNearlyFull
+      expr: |
+        max by (project, database) (
+          sum by (project, database, pod) (cnpg_pg_database_size_bytes)
+          + sum by (project, database, pod) (cnpg_collector_pg_wal{value="size"})
+        ) / on (project, database) max by (project, database) (isotope_database_storage_bytes) > 0.8
+      for: 5m
+      labels: {severity: warning}
+      annotations:
+        summary: The storage of the database {{ $labels.database }} of the project {{ $labels.project }} is {{ $value | humanizePercentage }} full.
+        description: When it is full, the database stops. Give it more storage or turn automatic growth on, in its settings.
+    - alert: IsotopeBackupFailed
+      # A backup does not always fail: while the store refuses the log, it waits. Isotope knows of both.
+      expr: max by (project, database) (isotope_database_backups_failing) == 1
+      for: 1m
+      labels: {severity: critical}
+      annotations:
+        summary: The backups of the database {{ $labels.database }} of the project {{ $labels.project }} fail.
+        description: Earlier backups are still there. The database's page in Isotope says why; most often the object store of the project or its keys changed.
+    - alert: IsotopeArchiveBehind
+      # Nothing has reached the store for 15 minutes while something waits.
+      expr: |
+        max by (project, database) (cnpg_pg_stat_archiver_seconds_since_last_archival and on (namespace, pod) cnpg_pg_replication_in_recovery == 0) > 900
+        and on (project, database) max by (project, database) (cnpg_collector_pg_wal_archive_status{value="ready"} and on (namespace, pod) cnpg_pg_replication_in_recovery == 0) > 0
+      for: 1m
+      labels: {severity: critical, why: stopped}
+      annotations: &behind
+        summary: The archive of the database {{ $labels.database }} of the project {{ $labels.project }} is more than 15 minutes behind.
+        description: What was written since then would be lost with the database, and its storage fills with what waits. Look at the object store of the project.
+    - alert: IsotopeArchiveBehind
+      # More waits than was archived in the last 15 minutes.
+      expr: |
+        max by (project, database) (cnpg_collector_pg_wal_archive_status{value="ready"} and on (namespace, pod) cnpg_pg_replication_in_recovery == 0)
+        > on (project, database) (max by (project, database) (increase(cnpg_pg_stat_archiver_archived_count[15m])) + 1)
+      for: 5m
+      labels: {severity: critical, why: slow}
+      annotations: *behind
+    - alert: IsotopeReplicationLag
+      expr: max by (project, database, pod) (cnpg_pg_replication_lag and on (namespace, pod) cnpg_pg_replication_in_recovery == 1) > 60
+      for: 5m
+      labels: {severity: warning}
+      annotations:
+        summary: The replica {{ $labels.pod }} of the project {{ $labels.project }} is {{ $value | humanizeDuration }} behind.
+        description: What reads from it sees old data, and a failover to it would lose what it does not have yet.
+    - alert: IsotopeConnectionsNearLimit
+      expr: |
+        max by (project, database) (
+          sum by (project, database, pod) (cnpg_backends_total)
+          / on (project, database, pod) sum by (project, database, pod) (cnpg_pg_settings_setting{name="max_connections"})
+        ) > 0.8
+      for: 5m
+      labels: {severity: warning}
+      annotations:
+        summary: The database {{ $labels.database }} of the project {{ $labels.project }} uses {{ $value | humanizePercentage }} of its connections.
+        description: When none are left, applications are refused. Have them use the pooled endpoint, or give the database a larger preset.

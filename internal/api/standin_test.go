@@ -94,6 +94,10 @@ func (w *world) keepRunning(t *testing.T) {
 				running.Status.Phase, running.Status.ReadyInstances, running.Status.Instances = cnpgv1.PhaseHealthy, running.Spec.Instances, running.Spec.Instances
 				_ = w.kube.Status().Update(ctx, running)
 			}
+			for n := range running.Spec.Instances {
+				_ = w.kube.Create(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name + "-" + strconv.Itoa(n+1), Labels: map[string]string{"cnpg.io/cluster": key.Name, "cnpg.io/podRole": "instance"}},
+					Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "postgres", Image: "example.com/postgres"}}}})
+			}
 			var logical cnpgv1.Database
 			if w.kube.Get(ctx, key, &logical) == nil && (logical.Status.Applied == nil || logical.Status.ObservedGeneration != logical.Generation) {
 				applied := true

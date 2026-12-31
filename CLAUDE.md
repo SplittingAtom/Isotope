@@ -58,6 +58,7 @@ decisions Chris took. Do not reopen them: if one is unworkable, stop and ask.
 | `internal/invalid` | A refusal that names the field at fault, kept through Kubernetes. |
 | `internal/maintenance` | When a database's weekly window is, and when work in it may start. |
 | `internal/engine/postgres/major.go` | A major upgrade, step by step: check, backup, stop, switch, and back again if it fails. Each major version of a database has a backup folder of its own, and the state before an upgrade is kept as a `DeletedDatabase`. |
+| `internal/prometheus` | Reads the cluster's Prometheus. What to ask about a database is in the engine (`internal/engine/postgres/insight.go`). |
 | `internal/apply` | Writes what Isotope makes for a resource, by server-side apply. |
 | `internal/identity` | Who a caller is and what they may do: the `Provider` seam with Catalyst behind it, access tokens, roles. Every check of rights goes through `Principal.May`. `catalysttest` stands in for Catalyst in tests only. |
 | `internal/operation` | What an operation is called, who asked for it, and when another may start. The rule for each type is in its package comment. |
@@ -65,6 +66,7 @@ decisions Chris took. Do not reopen them: if one is unworkable, stop and ask.
 | `internal/mcp` | The tools for agents: a client of the API that passes on the caller's credential and has no rights or state of its own. No tool may ask for a personal credential. `TestAgent` in `internal/api` uses every tool. |
 | `internal/history` | The control plane's own Postgres: access tokens, audit entries, finished operations. Migrations are numbered files, applied in order at start; never edit one that is on `main`. |
 | `internal/kubetest`, `internal/pgtest` | Start a real Kubernetes API server, and a real Postgres in Docker, for a test. `pgtest.Operator` makes the databases of a test without pods in that Postgres. |
+| `charts/isotope/monitoring`, `test/alerts` | The alert rules and dashboards, by hand, and tests of every rule that `make chart` runs with Prometheus' own tool. `docs/monitoring.md` explains them. |
 | `test/e2e` | End-to-end tests, with the build tag `e2e`. They run the controller against `hack/e2e.sh`'s cluster. |
 | `internal/process` | What every binary shares: `version` command, JSON logs, `/healthz`, `/readyz`, clean shutdown. |
 | `internal/version` | Version and commit, set by CI at link time. |
@@ -85,7 +87,7 @@ Keep this table and the commands below true as the repository grows.
 ```bash
 make -j test    # Go tests with the race detector, console tests
 make -j lint    # go vet, golangci-lint, console lint and build, chart lint, licences
-make e2e        # the real CloudNativePG, backup plugin and an object store on a throwaway cluster, about seven minutes; KEEP=1 keeps it
+make e2e        # the real CloudNativePG, backup plugin, Prometheus and an object store on a throwaway cluster, about seven minutes; KEEP=1 keeps it
 make test-browser # the built console in a real browser, with the API behind it; HOLD=1 keeps it up to look at
 make test-chart # the chart, installed and upgraded on two throwaway clusters, about ten minutes
 make build      # binaries into bin/

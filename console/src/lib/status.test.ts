@@ -16,6 +16,11 @@ test.each([
   expect(databaseStatus({ status: { phase }, operation: op })).toMatchObject({ word, tone });
 });
 
+test("backups that fail are not hidden behind Ready, nor by full storage", () => {
+  const shown = databaseStatus({ status: { phase: "Ready" }, backupWarning: "The last backup failed.", storageWarning: "The storage is 91% full." });
+  expect(shown).toMatchObject({ word: "Backups failing", tone: "warning", why: "The last backup failed. The storage is 91% full." });
+});
+
 test("nearly full storage is not hidden behind Ready", () => {
   const shown = databaseStatus({ status: { phase: "Ready" }, storageWarning: "The storage is 91% full." });
   expect(shown).toMatchObject({ tone: "warning", why: "The storage is 91% full." });

@@ -1,0 +1,61 @@
+# The cluster's Prometheus, as the platform's shared monitoring has it: it takes monitors and rules
+# from the namespaces with a label, and those of the kubelet from its own. The operator is installed
+# by hack/e2e.sh.
+apiVersion: v1
+kind: Namespace
+metadata: {name: iso-monitoring}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: prometheus, namespace: iso-monitoring}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: iso-prometheus}
+rules:
+  - {apiGroups: [""], resources: [pods, services, endpoints, nodes/metrics], verbs: [get, list, watch]}
+  - {apiGroups: [discovery.k8s.io], resources: [endpointslices], verbs: [get, list, watch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: iso-prometheus}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: iso-prometheus}
+subjects: [{kind: ServiceAccount, name: prometheus, namespace: iso-monitoring}]
+---
+apiVersion: monitoring.coreos.com/v1
+kind: Prometheus
+metadata: {name: cluster, namespace: iso-monitoring}
+spec:
+  image: quay.io/prometheus/prometheus:v3.16.0
+  serviceAccountName: prometheus
+  scrapeInterval: 5s
+  evaluationInterval: 5s
+  podMonitorSelector: {}
+  podMonitorNamespaceSelector: {matchLabels: {splittingatom.io/monitoring: "true"}}
+  ruleSelector: {}
+  ruleNamespaceSelector: {matchLabels: {splittingatom.io/monitoring: "true"}}
+  serviceMonitorSelector: {}
+  scrapeConfigSelector: {}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: prometheus, namespace: iso-monitoring}
+spec:
+  type: NodePort
+  selector: {prometheus: cluster}
+  ports: [{port: 9090, nodePort: 30909}]
+---
+# What each container uses.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata: {name: kubelet, namespace: iso-monitoring}
+spec:
+  namespaceSelector: {matchNames: [kube-system]}
+  selector: {matchLabels: {app.kubernetes.io/name: kubelet}}
+  endpoints:
+    - port: https-metrics
+      path: /metrics/cadvisor
+      scheme: https
+      tlsConfig: {insecureSkipVerify: true}
+      bearerTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+      honorLabels: true

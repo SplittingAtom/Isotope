@@ -1,0 +1,128 @@
+# Every alert rule of the chart, raised by the database orders and by none of the others.
+# Run by "make chart", with promtool.
+rule_files: [/rules/alerts.yaml]
+evaluation_interval: 1m
+tests:
+  - name: a database that does not answer, one that does, and one that is stopped
+    interval: 1m
+    input_series:
+      - {series: 'isotope_database_wanted{project="shop",database="orders",pod="isotope-controller-a"}', values: '1x10'}
+      - {series: 'isotope_database_wanted{project="shop",database="orders",pod="isotope-controller-b"}', values: '1x10'}
+      - {series: 'cnpg_collector_up{project="shop",database="orders",namespace="iso-shop",pod="orders-1"}', values: '1 1 1 _x7'}
+      - {series: 'isotope_database_wanted{project="shop",database="fine"}', values: '1x10'}
+      - {series: 'cnpg_collector_up{project="shop",database="fine",pod="fine-1"}', values: '1x10'}
+      - {series: 'isotope_database_wanted{project="shop",database="stopped"}', values: '0x10'}
+    promql_expr_test:
+      - expr: count by (alertname, project, database, pod, severity, why) (ALERTS{alertname="IsotopeDatabaseUnreachable",alertstate="firing"})
+        eval_time: 10m
+        exp_samples: [{labels: '{severity="critical",alertname="IsotopeDatabaseUnreachable",project="shop",database="orders"}', value: 1}]
+      - expr: count by (alertname, project, database, pod, severity, why) (ALERTS{alertname="IsotopeDatabaseUnreachable",alertstate="firing"})
+        eval_time: 2m
+        exp_samples: []
+  - name: a failover, and a switchover that was asked for
+    interval: 1m
+    input_series:
+      - {series: 'cnpg_pg_replication_in_recovery{project="shop",database="orders",namespace="iso-shop",pod="orders-1"}', values: '0x5 _x20'}
+      - {series: 'cnpg_pg_replication_in_recovery{project="shop",database="orders",namespace="iso-shop",pod="orders-2"}', values: '1x5 0x20'}
+      - {series: 'isotope_database_operating{project="shop",database="orders"}', values: '0x25'}
+      - {series: 'cnpg_pg_replication_in_recovery{project="shop",database="resized",namespace="iso-shop",pod="resized-1"}', values: '0x5 1x20'}
+      - {series: 'cnpg_pg_replication_in_recovery{project="shop",database="resized",namespace="iso-shop",pod="resized-2"}', values: '1x5 0x20'}
+      - {series: 'isotope_database_operating{project="shop",database="resized"}', values: '0x3 1x4 0x20'}
+    promql_expr_test:
+      - expr: count by (alertname, project, database, pod, severity, why) (ALERTS{alertname="IsotopeFailover",alertstate="firing"})
+        eval_time: 5m
+        exp_samples: []
+      - expr: count by (alertname, project, database, pod, severity, why) (ALERTS{alertname="IsotopeFailover",alertstate="firing"})
+        eval_time: 8m
+        exp_samples: [{labels: '{severity="warning",pod="orders-2",alertname="IsotopeFailover",project="shop",database="orders"}', value: 1}]
+      - expr: count by (alertname, project, database, pod, severity, why) (ALERTS{alertname="IsotopeFailover",alertstate="firing"})
+        eval_time: 20m
+        exp_samples: []
+  - name: storage
+    interval: 1m
+    input_series:
+      - {series: 'cnpg_pg_database_size_bytes{project="shop",database="orders",namespace="iso-shop",pod="orders-1",datname="orders"}', values: '700x20'}
+      - {series: 'cnpg_collector_pg_wal{project="shop",database="orders",namespace="iso-shop",pod="orders-1",value="size"}', values: '150x20'}
+      - {series: 'isotope_database_storage_bytes{project="shop",database="orders",pod="isotope-controller-a"}', values: '1000x20'}
+      - {series: 'isotope_database_storage_bytes{project="shop",database="orders",pod="isotope-controller-b"}', values: '1000x20'}
+      - {series: 'cnpg_pg_database_size_bytes{project="shop",database="roomy",pod="roomy-1",datname="roomy"}', values: '700x20'}
+      - {series: 'cnpg_collector_pg_wal{project="shop",database="roomy",pod="roomy-1",value="size"}', values: '50x20'}
+      - {series: 'isotope_database_storage_bytes{project="shop",database="roomy"}', values: '1000x20'}
+    promql_expr_test:
+      - expr: count by (alertname, project, database, pod, severity, why) (ALERTS{alertname="IsotopeStorageNearlyFull",alertstate="firing"})
+        eval_time: 10m
+        exp_samples: [{labels: '{severity="warning",alertname="IsotopeStorageNearlyFull",project="shop",database="orders"}', value: 1}]
+  - name: backups that fail, and others that work
+    interval: 1m
+    input_series:
+      - {series: 'isotope_database_backups_failing{project="shop",database="orders",pod="isotope-controller-a"}', values: '0x4 1x10'}
+      - {series: 'isotope_database_backups_failing{project="shop",database="orders",pod="isotope-controller-b"}', values: '0x4 1x10'}
+      - {series: 'isotope_database_backups_failing{project="shop",database="again"}', values: '1x1 0x20'}
+    promql_expr_test:
+      - expr: count by (alertname, project, database, severity) (ALERTS{alertname="IsotopeBackupFailed",alertstate="firing"})
+        eval_time: 5m
+        exp_samples: []
+      - expr: count by (alertname, project, database, severity) (ALERTS{alertname="IsotopeBackupFailed",alertstate="firing"})
+        eval_time: 7m
+        exp_samples: [{labels: '{severity="critical",alertname="IsotopeBackupFailed",project="shop",database="orders"}', value: 1}]
+  - name: an archive that stands still, and a database that nothing is written to
+    interval: 1m
+    input_series:
+      - {series: 'cnpg_pg_stat_archiver_seconds_since_last_archival{project="shop",database="orders",namespace="iso-shop",pod="orders-1"}', values: '0+60x40'}
+      - {series: 'cnpg_pg_stat_archiver_archived_count{project="shop",database="orders",namespace="iso-shop",pod="orders-1"}', values: '5x40'}
+      - {series: 'cnpg_collector_pg_wal_archive_status{project="shop",database="orders",namespace="iso-shop",pod="orders-1",value="ready"}', values: '1x40'}
+      - {series: 'cnpg_pg_replication_in_recovery{project="shop",database="orders",namespace="iso-shop",pod="orders-1"}', values: '0x40'}
+      - {series: 'cnpg_pg_stat_archiver_seconds_since_last_archival{project="shop",database="quiet",namespace="iso-shop",pod="quiet-1"}', values: '0+60x40'}
+      - {series: 'cnpg_collector_pg_wal_archive_status{project="shop",database="quiet",namespace="iso-shop",pod="quiet-1",value="ready"}', values: '0x40'}
+      - {series: 'cnpg_pg_replication_in_recovery{project="shop",database="quiet",namespace="iso-shop",pod="quiet-1"}', values: '0x40'}
+    promql_expr_test:
+      - expr: count by (alertname, project, database, pod, severity, why) (ALERTS{alertname="IsotopeArchiveBehind",alertstate="firing"})
+        eval_time: 14m
+        exp_samples: []
+      - expr: count by (alertname, project, database, pod, severity, why) (ALERTS{alertname="IsotopeArchiveBehind",alertstate="firing"})
+        eval_time: 18m
+        exp_samples: [{labels: '{severity="critical",why="stopped",alertname="IsotopeArchiveBehind",project="shop",database="orders"}', value: 1}]
+  - name: an archive that is slower than what is written, and one that keeps up
+    interval: 1m
+    input_series:
+      - {series: 'cnpg_pg_stat_archiver_seconds_since_last_archival{project="shop",database="orders",namespace="iso-shop",pod="orders-1"}', values: '10x40'}
+      - {series: 'cnpg_pg_stat_archiver_archived_count{project="shop",database="orders",namespace="iso-shop",pod="orders-1"}', values: '0+1x40'}
+      - {series: 'cnpg_collector_pg_wal_archive_status{project="shop",database="orders",namespace="iso-shop",pod="orders-1",value="ready"}', values: '0+2x40'}
+      - {series: 'cnpg_pg_replication_in_recovery{project="shop",database="orders",namespace="iso-shop",pod="orders-1"}', values: '0x40'}
+      - {series: 'cnpg_pg_stat_archiver_seconds_since_last_archival{project="shop",database="busy",namespace="iso-shop",pod="busy-1"}', values: '2x40'}
+      - {series: 'cnpg_pg_stat_archiver_archived_count{project="shop",database="busy",namespace="iso-shop",pod="busy-1"}', values: '0+30x40'}
+      - {series: 'cnpg_collector_pg_wal_archive_status{project="shop",database="busy",namespace="iso-shop",pod="busy-1",value="ready"}', values: '3x40'}
+      - {series: 'cnpg_pg_replication_in_recovery{project="shop",database="busy",namespace="iso-shop",pod="busy-1"}', values: '0x40'}
+    promql_expr_test:
+      - expr: count by (alertname, project, database, pod, severity, why) (ALERTS{alertname="IsotopeArchiveBehind",alertstate="firing"})
+        eval_time: 30m
+        exp_samples: [{labels: '{severity="critical",why="slow",alertname="IsotopeArchiveBehind",project="shop",database="orders"}', value: 1}]
+  - name: a replica that lags
+    interval: 1m
+    input_series:
+      - {series: 'cnpg_pg_replication_lag{project="shop",database="orders",namespace="iso-shop",pod="orders-1"}', values: '0x20'}
+      - {series: 'cnpg_pg_replication_in_recovery{project="shop",database="orders",namespace="iso-shop",pod="orders-1"}', values: '0x20'}
+      - {series: 'cnpg_pg_replication_lag{project="shop",database="orders",namespace="iso-shop",pod="orders-2"}', values: '90x20'}
+      - {series: 'cnpg_pg_replication_in_recovery{project="shop",database="orders",namespace="iso-shop",pod="orders-2"}', values: '1x20'}
+      - {series: 'cnpg_pg_replication_lag{project="shop",database="orders",namespace="iso-shop",pod="orders-3"}', values: '3x20'}
+      - {series: 'cnpg_pg_replication_in_recovery{project="shop",database="orders",namespace="iso-shop",pod="orders-3"}', values: '1x20'}
+    promql_expr_test:
+      - expr: count by (alertname, project, database, pod, severity, why) (ALERTS{alertname="IsotopeReplicationLag",alertstate="firing"})
+        eval_time: 4m
+        exp_samples: []
+      - expr: count by (alertname, project, database, pod, severity, why) (ALERTS{alertname="IsotopeReplicationLag",alertstate="firing"})
+        eval_time: 10m
+        exp_samples: [{labels: '{severity="warning",pod="orders-2",alertname="IsotopeReplicationLag",project="shop",database="orders"}', value: 1}]
+  - name: connections
+    interval: 1m
+    input_series:
+      - {series: 'cnpg_backends_total{project="shop",database="orders",namespace="iso-shop",pod="orders-1",state="active"}', values: '40x20'}
+      - {series: 'cnpg_backends_total{project="shop",database="orders",namespace="iso-shop",pod="orders-1",state="idle"}', values: '45x20'}
+      - {series: 'cnpg_pg_settings_setting{project="shop",database="orders",namespace="iso-shop",pod="orders-1",name="max_connections"}', values: '100x20'}
+      - {series: 'cnpg_pg_settings_setting{project="shop",database="orders",namespace="iso-shop",pod="orders-1",name="superuser_reserved_connections"}', values: '3x20'}
+      - {series: 'cnpg_backends_total{project="shop",database="calm",pod="calm-1"}', values: '50x20'}
+      - {series: 'cnpg_pg_settings_setting{project="shop",database="calm",pod="calm-1",name="max_connections"}', values: '100x20'}
+    promql_expr_test:
+      - expr: count by (alertname, project, database, pod, severity, why) (ALERTS{alertname="IsotopeConnectionsNearLimit",alertstate="firing"})
+        eval_time: 10m
+        exp_samples: [{labels: '{severity="warning",alertname="IsotopeConnectionsNearLimit",project="shop",database="orders"}', value: 1}]

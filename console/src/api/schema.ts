@@ -410,6 +410,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project}/databases/{database}/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What a database logged recently. Older lines are in the cluster's log system, if it has one */
+        get: operations["list-logs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project}/databases/{database}/major-upgrade": {
         parameters: {
             query?: never;
@@ -421,6 +438,23 @@ export interface paths {
         put?: never;
         /** Upgrade a database to another major version. It is backed up, and then does not serve until the upgrade is over. If that fails, it runs the version it had, with its data as it was. There is no way back in place after it succeeded: the database as it was before can be restored as a new one, without what was written since, until those backups expire */
         post: operations["upgrade-database"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project}/databases/{database}/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** CPU, memory, storage, connections, transactions, replication lag and the recoverable window of a database over time */
+        get: operations["get-metrics"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -455,6 +489,23 @@ export interface paths {
         put?: never;
         /** What a change would do, and whether it restarts the database, without making it */
         post: operations["preview-database-change"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project}/databases/{database}/top-queries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The statements a database spent the most on */
+        get: operations["list-top-queries"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -835,6 +886,8 @@ export interface components {
         };
         Database: {
             backup: components["schemas"]["BackupPolicy"];
+            /** @description What is wrong with its backups, for people. Left out while they work. */
+            backupWarning?: string;
             /** @description Whether you may change it. */
             canManage: boolean;
             /** Format: date-time */
@@ -1039,6 +1092,10 @@ export interface components {
              */
             maxUpgradeDeferralDays?: number;
         };
+        Line: {
+            instance?: string;
+            points: components["schemas"]["Point"][];
+        };
         ListBackup: {
             items: components["schemas"]["Backup"][];
         };
@@ -1075,6 +1132,28 @@ export interface components {
         ListUpgradeCheck: {
             items: components["schemas"]["UpgradeCheck"][];
         };
+        LogLine: {
+            application?: string;
+            /** Format: date-time */
+            at: string;
+            /** @description The SQLSTATE. */
+            code?: string;
+            detail?: string;
+            hint?: string;
+            instance: string;
+            message: string;
+            /** @example ERROR */
+            severity: string;
+            /** @description What was run, when that is logged. Passwords are taken out. */
+            statement?: string;
+            user?: string;
+        };
+        Logs: {
+            /** @description Those in these lines. */
+            instances: string[];
+            /** @description The oldest first. */
+            items: components["schemas"]["LogLine"][];
+        };
         MajorUpgrade: {
             /** @description Why it failed, when it did. The database runs the version it had, with its data as it was. */
             failure?: string;
@@ -1106,6 +1185,23 @@ export interface components {
             readOnly: boolean;
             /** @description What the access token is limited to, when one was used. */
             token?: components["schemas"]["TokenLimits"];
+        };
+        Metrics: {
+            /** @description Whether this installation has a Prometheus to ask. */
+            available: boolean;
+            /** Format: date-time */
+            from: string;
+            /** @description Why there is nothing, for people. */
+            message?: string;
+            /** @description Always the same ones, in the same order. One that nothing is known of has no lines. */
+            series: components["schemas"]["Series"][];
+            /**
+             * Format: int64
+             * @description Seconds between two points.
+             */
+            stepSeconds: number;
+            /** Format: date-time */
+            to: string;
         };
         MonthPeak: {
             /**
@@ -1380,6 +1476,12 @@ export interface components {
             uri: string;
             user: string;
         };
+        Point: {
+            /** Format: date-time */
+            at: string;
+            /** Format: double */
+            value: number;
+        };
         Postgres: {
             /** @description Extensions to have enabled. The catalog lists those on offer. */
             extensions?: string[] | null;
@@ -1483,6 +1585,31 @@ export interface components {
         "Put-parametersRequest": {
             items: components["schemas"]["Parameter"][];
         };
+        Query: {
+            /**
+             * Format: double
+             * @description How much of what it read was in memory. Left out when it read nothing.
+             */
+            cacheHitPercent?: number;
+            /** Format: int64 */
+            calls: number;
+            id: string;
+            /** Format: double */
+            maxMilliseconds: number;
+            /** Format: double */
+            meanMilliseconds: number;
+            /** @description Who ran it. The role of a credential begins with cred_. */
+            role?: string;
+            /**
+             * Format: int64
+             * @description In all runs together.
+             */
+            rows: number;
+            /** @description The statement, with placeholders for its values. */
+            text: string;
+            /** Format: double */
+            totalMilliseconds: number;
+        };
         Quota: {
             /**
              * @description Processors of all running instances together.
@@ -1549,6 +1676,19 @@ export interface components {
             restoredTo?: string;
             status: components["schemas"]["Status"];
         };
+        Series: {
+            /**
+             * Format: double
+             * @description What the values cannot go above, for each instance.
+             */
+            limit?: number;
+            /** @description One for each instance, or a single one for the whole database. */
+            lines: components["schemas"]["Line"][];
+            /** @enum {string} */
+            name: "cpu" | "memory" | "storage" | "connections" | "transactions" | "replication-lag" | "recoverable-window";
+            /** @example bytes */
+            unit: string;
+        };
         Settings: {
             /** @description Every limit, with the rest filled in. */
             inForce: components["schemas"]["Limits"];
@@ -1582,6 +1722,14 @@ export interface components {
             database?: string;
             project: string;
             readOnly?: boolean;
+        };
+        TopQueries: {
+            items: components["schemas"]["Query"][];
+            /**
+             * Format: date-time
+             * @description When counting began.
+             */
+            since?: string;
         };
         Upgrade: {
             /**
@@ -4936,6 +5084,102 @@ export interface operations {
             };
         };
     };
+    "list-logs": {
+        parameters: {
+            query?: {
+                /** @description Only this server, such as orders-1. */
+                instance?: string;
+                /** @description The least serious lines to have. */
+                severity?: "all" | "warning" | "error";
+                /** @description Only later lines. */
+                since?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Name of the project. */
+                project: string;
+                /** @description Name of the database. */
+                database: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Logs"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "upgrade-database": {
         parameters: {
             query?: never;
@@ -4961,6 +5205,98 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Database"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "get-metrics": {
+        parameters: {
+            query?: {
+                range?: "1h" | "6h" | "24h" | "7d";
+                /** @description How many points each line has at most. */
+                points?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Name of the project. */
+                project: string;
+                /** @description Name of the database. */
+                database: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Metrics"];
                 };
             };
             /** @description Unauthorized */
@@ -5145,6 +5481,97 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Preview"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "list-top-queries": {
+        parameters: {
+            query?: {
+                order?: "total-time" | "mean-time" | "calls" | "rows";
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Name of the project. */
+                project: string;
+                /** @description Name of the database. */
+                database: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TopQueries"];
                 };
             };
             /** @description Unauthorized */

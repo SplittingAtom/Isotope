@@ -8,12 +8,14 @@ import (
 
 	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	kruntime "k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/config"
+	"sigs.k8s.io/controller-runtime/pkg/metrics"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
@@ -47,7 +49,13 @@ type Options struct {
 	LogOperations bool
 	// Settle is how long a changed database has to look right; left out, 15 seconds.
 	Settle time.Duration
-	Log    *slog.Logger
+	// MetricsAddress is where Prometheus finds what the controller knows, or empty for nowhere.
+	MetricsAddress string
+	// NamespaceLabels go on the namespace of every project, such as one that Prometheus looks for.
+	NamespaceLabels map[string]string
+	// API is who the API server is; left out, its service account.
+	API *rbacv1.Subject
+	Log *slog.Logger
 }
 
 // The leader election lock, and the events that go with it.
@@ -76,8 +84,8 @@ func New(cluster *rest.Config, options Options) (ctrl.Manager, error) {
 		// Secrets are read one at a time, and never held in memory by the thousand.
 		Client:     client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}}}},
 		Controller: config.Controller{SkipNameValidation: &unique},
-		// Health is served by the process package, and metrics come with ISO-32.
-		Metrics:       metricsserver.Options{BindAddress: "0"},
+		// Health is served by the process package.
+		Metrics:       metricsserver.Options{BindAddress: cmp.Or(options.MetricsAddress, "0")},
 		WebhookServer: options.Webhook,
 		// Two replicas run, and one acts. It gives up its lock when it stops, so that the other
 		// takes over at once.
@@ -88,6 +96,14 @@ func New(cluster *rest.Config, options Options) (ctrl.Manager, error) {
 	})
 	if err != nil {
 		return nil, err
+	}
+	if options.MetricsAddress != "" {
+		if err := metrics.Registry.Register(gauges{manager.GetClient()}); err != nil {
+			return nil, err
+		}
+	}
+	if options.API == nil {
+		options.API = &rbacv1.Subject{Kind: rbacv1.ServiceAccountKind, Name: "isotope-api", Namespace: options.Namespace}
 	}
 	if options.OpenStore == nil {
 		options.OpenStore = objectstore.Open
@@ -131,11 +147,11 @@ func New(cluster *rest.Config, options Options) (ctrl.Manager, error) {
 	if err := (&checkReconciler{Client: manager.GetClient(), live: manager.GetAPIReader(), engines: options.Engines, operations: operations}).setup(manager); err != nil {
 		return nil, err
 	}
-	if err := (&projectReconciler{Client: manager.GetClient(), live: manager.GetAPIReader(), namespace: options.Namespace, settings: limits}).setup(manager); err != nil {
+	if err := (&projectReconciler{Client: manager.GetClient(), live: manager.GetAPIReader(), namespace: options.Namespace, labels: options.NamespaceLabels, settings: limits}).setup(manager); err != nil {
 		return nil, err
 	}
 	if err := (&databaseReconciler{Client: manager.GetClient(), engines: options.Engines, stores: stores, operations: operations,
-		settings: limits, clock: options.Clock}).setup(manager); err != nil {
+		settings: limits, clock: options.Clock, reader: *options.API}).setup(manager); err != nil {
 		return nil, err
 	}
 	if err := manager.Add(&firstInstall{client: manager.GetClient(), live: manager.GetAPIReader(), project: options.DefaultProject, engines: options.Engines, log: options.Log}); err != nil {

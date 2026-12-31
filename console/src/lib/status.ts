@@ -25,9 +25,10 @@ const doing: Record<string, string> = {
 };
 
 /** What to call the state of a database. */
-export function databaseStatus({ status, operation, storageWarning }: Pick<Database, "status" | "operation" | "storageWarning">): Shown {
+export function databaseStatus({ status, operation, backupWarning, storageWarning }: Pick<Database, "status" | "operation" | "backupWarning" | "storageWarning">): Shown {
   switch (status.phase) {
     case "Ready":
+      if (backupWarning) return { word: "Backups failing", tone: "warning", why: [backupWarning, storageWarning].filter(Boolean).join(" ") };
       return storageWarning ? { word: "Storage nearly full", tone: "warning", why: storageWarning } : { word: "Ready", tone: "success" };
     case "Stopped":
       return { word: "Stopped", tone: "neutral" };

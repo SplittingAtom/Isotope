@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -85,7 +86,7 @@ func start(t *testing.T) (c client.Client, removeDatabases func(context.Context)
 	if err != nil {
 		t.Fatal(err)
 	}
-	manager, err := controller.New(config, controller.Options{Namespace: "isotope-system", Engines: engine.NewSet(postgres.New(postgres.WithDialer(forward), postgres.WithLogs(postgres.PodLogs(pods)), postgres.WithExternal(postgres.External{Domain: externalDomain, Port: 30443, EntryPoint: "websecure"}))),
+	manager, err := controller.New(config, controller.Options{Namespace: "isotope-system", MetricsAddress: ":" + metricsPort, NamespaceLabels: map[string]string{monitoringLabel: "true"}, Engines: engine.NewSet(postgres.New(postgres.WithMonitoring(), postgres.WithDialer(forward), postgres.WithLogs(postgres.PodLogs(pods)), postgres.WithExternal(postgres.External{Domain: externalDomain, Port: 30443, EntryPoint: "websecure"}))),
 		Limits: v1alpha1.PlatformSettingsSpec{DefaultQuota: v1alpha1.Quota{CPU: q("50"), Memory: q("100Gi"), Storage: q("500Gi"), Databases: &databases}},
 		Log:    slog.New(slog.NewTextHandler(io.Writer(&logged), &slog.HandlerOptions{Level: slog.LevelDebug}))})
 	if err != nil {
@@ -120,7 +121,9 @@ func start(t *testing.T) (c client.Client, removeDatabases func(context.Context)
 	removeDatabases = func(ctx context.Context) {
 		within(t, 5*time.Minute, "the databases to be gone", func() string {
 			var left v1alpha1.DatabaseList
-			if err := c.List(ctx, &left, client.InNamespace(namespace)); err != nil || len(left.Items) == 0 {
+			err := c.List(ctx, &left)
+			left.Items = slices.DeleteFunc(left.Items, func(db v1alpha1.Database) bool { return db.Namespace != namespace && db.Namespace != unluckyNamespace })
+			if err != nil || len(left.Items) == 0 {
 				return errorText(err)
 			}
 			var waits []string
@@ -133,18 +136,22 @@ func start(t *testing.T) (c client.Client, removeDatabases func(context.Context)
 		})
 	}
 	removeAll := func(ctx context.Context) {
-		_ = c.DeleteAllOf(ctx, &v1alpha1.UpgradeCheck{}, client.InNamespace(namespace))
-		_ = c.DeleteAllOf(ctx, &v1alpha1.Backup{}, client.InNamespace(namespace))
+		for _, home := range []string{namespace, unluckyNamespace} {
+			_ = c.DeleteAllOf(ctx, &v1alpha1.UpgradeCheck{}, client.InNamespace(home))
+			_ = c.DeleteAllOf(ctx, &v1alpha1.Backup{}, client.InNamespace(home))
+		}
 		removeDatabases(ctx)
-		_ = c.DeleteAllOf(ctx, &v1alpha1.DeletedDatabase{}, client.InNamespace(namespace))
-		p := &v1alpha1.Project{ObjectMeta: metav1.ObjectMeta{Name: project}}
-		_ = c.Delete(ctx, p)
-		within(t, 3*time.Minute, "the project to be gone", func() string {
-			if err := c.Get(ctx, client.ObjectKeyFromObject(p), p); !apierrors.IsNotFound(err) {
-				return "it is still there"
-			}
-			return ""
-		})
+		for _, home := range []string{namespace, unluckyNamespace} {
+			_ = c.DeleteAllOf(ctx, &v1alpha1.DeletedDatabase{}, client.InNamespace(home))
+			p := &v1alpha1.Project{ObjectMeta: metav1.ObjectMeta{Name: strings.TrimPrefix(home, "iso-")}}
+			_ = c.Delete(ctx, p)
+			within(t, 3*time.Minute, "the project to be gone", func() string {
+				if err := c.Get(ctx, client.ObjectKeyFromObject(p), p); !apierrors.IsNotFound(err) {
+					return "it is still there"
+				}
+				return ""
+			})
+		}
 	}
 	removeAll(t.Context()) // What an earlier run left.
 	t.Cleanup(func() { removeAll(ctx) })
@@ -334,6 +341,7 @@ func TestIsotope(t *testing.T) {
 		t.Run("backups", func(t *testing.T) { t.Parallel(); backups(t, c) })
 		t.Run("parameters", func(t *testing.T) { t.Parallel(); parameters(t, c) })
 		t.Run("extensions", func(t *testing.T) { t.Parallel(); extensions(t, c) })
+		t.Run("monitoring", func(t *testing.T) { t.Parallel(); monitoring(t, c) })
 		t.Run("majors", func(t *testing.T) { t.Parallel(); majors(t, c) })
 	})
 	// The next parts measure how long a database is away. What the others left would share the
