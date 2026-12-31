@@ -291,7 +291,11 @@ func (s *server) personal(ctx context.Context, in string, db *v1alpha1.Database,
 	}
 	told = true
 	to := e.Connection(db, c.Status.Role, password)
-	return &body[PersonalCredential]{PersonalCredential{credentialOf(in, c), to.Host, to.Port, to.User, to.Password, to.URI, false}}, nil
+	outside := to.ExternalHost != ""
+	if outside { // A person's own machine is out there.
+		to.Host, to.Port, to.URI = to.ExternalHost, to.ExternalPort, to.ExternalURI
+	}
+	return &body[PersonalCredential]{PersonalCredential{credentialOf(in, c), to.Host, to.Port, to.User, to.Password, to.URI, outside}}, nil
 }
 
 func (s *server) credential(ctx context.Context, in *OnCredential, action identity.Action) (*v1alpha1.Credential, error) {

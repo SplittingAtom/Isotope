@@ -74,6 +74,7 @@ decisions Chris took. Do not reopen them: if one is unworkable, stop and ask.
 | `hack/licencecheck` | The licence check. Add a licence to its accepted list only after reading its terms. |
 | `hack/smoke-image.sh` | Runs an image non-root with a read-only root filesystem. |
 | `docs/spec/` | The copy of the spec. |
+| `docs/external-access.md` | How a database is reached from outside the cluster, and why that way. |
 | `docs/p0/` | The database built by hand (ISO-2): manifests, scripts that check it, and what was surprising. Read it before writing controller code. |
 
 Keep this table and the commands below true as the repository grows.

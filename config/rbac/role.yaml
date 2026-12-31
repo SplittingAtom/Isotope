@@ -208,6 +208,15 @@ rules:
   - get
   - list
   - watch
+- apiGroups:
+  - traefik.io
+  resources:
+  - ingressroutetcps
+  - middlewaretcps
+  verbs:
+  - create
+  - delete
+  - patch
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role

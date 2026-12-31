@@ -30,6 +30,20 @@ ingress:
   # A Secret of type kubernetes.io/tls for the host in publicURL.
   tlsSecret: ""
 
+# Access to databases from outside the cluster, which their owners can then switch on, each for the
+# addresses they list. It goes through the cluster's Traefik, and needs three things of it:
+# - Every name below the domain leads to Traefik: a DNS entry such as *.db.example.com. A database
+#   is <database>.<project>.<domain>.
+# - Traefik watches IngressRouteTCP resources in all namespaces (providers.kubernetesCRD).
+# - Traefik sees the address of the client, which for most load balancers means
+#   externalTrafficPolicy: Local on its service. Otherwise it refuses everybody.
+external:
+  # Empty to offer no access from outside.
+  domain: ""
+  # The port that clients connect to, and what Traefik calls it.
+  port: 443
+  entryPoint: websecure
+
 controller:
   replicas: 2
   resources:

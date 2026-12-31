@@ -342,6 +342,10 @@ spec:
                 properties:
                   direct:
                     type: string
+                  external:
+                    description: External is a host name and port, while access from
+                      outside is on.
+                    type: string
                   pooled:
                     type: string
                   readOnly:

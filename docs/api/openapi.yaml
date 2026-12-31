@@ -444,6 +444,9 @@ components:
         direct:
           description: For tools that need a session of their own.
           type: string
+        external:
+          description: Host and port from outside the cluster, for the allowed addresses only, while external access is on.
+          type: string
         pooled:
           description: For applications.
           type: string
