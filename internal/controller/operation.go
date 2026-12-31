@@ -187,6 +187,9 @@ func (r operations) follow(ctx context.Context, db *v1alpha1.Database, seen *eng
 type History interface {
 	SaveOperation(ctx context.Context, o history.Operation) error
 	Prune(ctx context.Context, audit, operations time.Time) error
+	SaveUsage(ctx context.Context, now time.Time, u history.Usage) error
+	SaveBackupStorage(ctx context.Context, b history.BackupStorage) error
+	KeepBackupStorage(ctx context.Context, projects []string) error
 }
 
 // keeper copies finished operations to the history database and removes them here.

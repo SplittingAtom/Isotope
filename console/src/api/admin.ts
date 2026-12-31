@@ -16,6 +16,7 @@ export const useParameters = () => useQuery({ queryKey: ["parameters"], queryFn:
 export const useNamespaces = () => useQuery({ queryKey: ["namespaces", "all"], queryFn: () => all(api.GET("/api/v1/namespaces", { params: { query: { all: true } } })) });
 /** The limits in force follow a change a moment later. */
 export const useLimits = () => useQuery({ queryKey: ["settings"], queryFn: () => body(api.GET("/api/v1/settings")), refetchInterval: 10_000 });
+export const useUsage = () => useQuery({ queryKey: ["usage"], queryFn: () => body(api.GET("/api/v1/usage")), refetchInterval: 60_000 });
 
 /** Something an administrator or an owner does. It asks again for what it touches before it says so. */
 function useAct<T, R>(act: (what: T) => Promise<R>, touched: string[], done: (what: T) => string) {

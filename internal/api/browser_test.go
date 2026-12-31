@@ -18,6 +18,8 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/splittingatom/isotope/internal/history"
 )
 
 const dist = "../../console/dist"
@@ -62,6 +64,11 @@ func TestConsole(t *testing.T) {
 	}
 	w.must(t, "key-member", "POST", "/projects/shop/databases", `{"name":"slow-search","flavor":"vector",`+small+`}`, 201)
 
+	for month, use := range map[time.Month]history.Usage{time.October: {Databases: 9, CPUMillis: 2500, MemoryBytes: 5 << 30, StorageBytes: 60 << 30}, time.November: {Databases: 60, CPUMillis: 31500, MemoryBytes: 63 << 30, StorageBytes: 3 << 40}} {
+		if err := w.records.SaveUsage(t.Context(), time.Date(2026, month, 5, 0, 0, 0, 0, time.UTC), use); err != nil {
+			t.Fatal(err)
+		}
+	}
 	w.browse(t, "--grep-invert", "@fresh")
 }
 

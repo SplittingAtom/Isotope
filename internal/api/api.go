@@ -137,6 +137,7 @@ func describe(mux *http.ServeMux, options Options) huma.API {
 	s.operations(api)
 	s.platform(api)
 	s.settings(api)
+	s.usage(api)
 	return api
 }
 

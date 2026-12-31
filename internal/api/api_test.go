@@ -190,14 +190,19 @@ func (w *world) finish(t *testing.T) {
 
 func eventually(t *testing.T, what string, check func() string) {
 	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
+	within(t, 30*time.Second, what, check)
+}
+
+func within(t *testing.T, limit time.Duration, what string, check func() string) {
+	t.Helper()
+	deadline := time.Now().Add(limit)
 	for {
 		problem := check()
 		if problem == "" {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("waited 30 seconds for %s: %s", what, problem)
+			t.Fatalf("waited %s for %s: %s", limit, what, problem)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -379,6 +384,7 @@ func TestAPI(t *testing.T) {
 			{"GET", "/parameters", "", []int{200, 200, 200, 200, 200, 200}},
 			{"PUT", "/parameters", `{"items":[{"name":"statement_timeout","type":"duration","max":"1h"},{"name":"jit","type":"boolean"},{"name":"max_worker_processes","type":"integer","restartRequired":true}]}`, []int{200, 403, 403, 403, 403, 403}},
 			{"GET", "/settings", "", []int{200, 200, 200, 200, 200, 200}},
+			{"GET", "/usage", "", []int{200, 403, 403, 403, 403, 403}},
 			{"PUT", "/settings", `{}`, []int{200, 403, 403, 403, 403, 403}},
 			{"PUT", "/catalog", `{"versions":[]}`, []int{0, 403, 403, 403, 403, 403}},
 			{"DELETE", "/presets/tiny", "", []int{204, 403, 403, 403, 403, 403}},
@@ -770,6 +776,21 @@ func TestAPI(t *testing.T) {
 		if a := w.must(t, "key-admin", "GET", "/audit?limit=200", "", 200); !strings.Contains(a.text, `"action":"create-object-store"`) || !strings.Contains(a.text, `"action":"replace-object-store-keys"`) {
 			t.Error("the installation's audit lacks the object store")
 		}
+	})
+
+	t.Run("usage has what is there now, the peak of the month, and the backups of each project", func(t *testing.T) {
+		within(t, 90*time.Second, "the usage", func() string {
+			a := w.must(t, "key-admin", "GET", "/usage", "", 200)
+			peaks, _ := a.body["peaks"].([]any)
+			backups, _ := a.body["backups"].([]any)
+			if len(peaks) != 1 || len(backups) == 0 {
+				return a.text
+			}
+			if month := peaks[0].(map[string]any)["month"]; month != time.Now().UTC().Format("2006-01") {
+				t.Errorf("the month is %v", month)
+			}
+			return ""
+		})
 	})
 
 	secrets := w.credentials(t)

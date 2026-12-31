@@ -22,6 +22,8 @@ export type CatalogExtension = Schemas["CatalogExtension"];
 export type PresetSize = Schemas["PresetSize"];
 export type Parameter = Schemas["Parameter"];
 export type Limits = Schemas["Limits"];
+export type Usage = Schemas["Usage"];
+export type Amounts = Schemas["Amounts"];
 
 /** What the API refused, in its own words, which are written for people. */
 export class Refusal extends Error {

@@ -1,5 +1,27 @@
 components:
   schemas:
+    Amounts:
+      additionalProperties: false
+      properties:
+        cpuMillis:
+          description: Thousandths of a processor.
+          format: int64
+          type: integer
+        databases:
+          format: int64
+          type: integer
+        memoryBytes:
+          format: int64
+          type: integer
+        storageBytes:
+          format: int64
+          type: integer
+      required:
+        - databases
+        - cpuMillis
+        - memoryBytes
+        - storageBytes
+      type: object
     Application:
       additionalProperties: false
       properties:
@@ -732,6 +754,34 @@ components:
         - administrator
         - readOnly
       type: object
+    MonthPeak:
+      additionalProperties: false
+      properties:
+        cpuMillis:
+          description: Thousandths of a processor.
+          format: int64
+          type: integer
+        databases:
+          format: int64
+          type: integer
+        memoryBytes:
+          format: int64
+          type: integer
+        month:
+          description: Calendar month in UTC.
+          examples:
+            - 2027-01
+          type: string
+        storageBytes:
+          format: int64
+          type: integer
+      required:
+        - month
+        - databases
+        - cpuMillis
+        - memoryBytes
+        - storageBytes
+      type: object
     Namespace:
       additionalProperties: false
       properties:
@@ -1402,6 +1452,23 @@ components:
         - createdAt
         - status
       type: object
+    ProjectBackups:
+      additionalProperties: false
+      properties:
+        bytes:
+          description: Those of deleted databases count too.
+          format: int64
+          type: integer
+        measuredAt:
+          format: date-time
+          type: string
+        project:
+          type: string
+      required:
+        - project
+        - bytes
+        - measuredAt
+      type: object
     ProjectChange:
       additionalProperties: false
       properties:
@@ -1625,6 +1692,26 @@ components:
         - since
         - dueAt
         - deferrableUntil
+      type: object
+    Usage:
+      additionalProperties: false
+      properties:
+        backups:
+          description: Added up once an hour.
+          items:
+            $ref: "#/components/schemas/ProjectBackups"
+          type: array
+        current:
+          $ref: "#/components/schemas/Amounts"
+        peaks:
+          description: The most of each amount in each month, the latest month first. They need not have been at the same time. It is looked at once a minute.
+          items:
+            $ref: "#/components/schemas/MonthPeak"
+          type: array
+      required:
+        - current
+        - peaks
+        - backups
       type: object
     Window:
       additionalProperties: false
@@ -5055,5 +5142,60 @@ paths:
       summary: Revoke an access token, which ends it at once
       tags:
         - people
+  /api/v1/usage:
+    get:
+      operationId: get-usage
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Usage"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: What is under management now and in each month, as a platform administrator
+      tags:
+        - platform
 security:
   - credential: []

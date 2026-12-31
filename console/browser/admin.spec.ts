@@ -193,3 +193,19 @@ test("an owner gives a Catalyst group a role in their project, and nothing that 
   await other.goto("/administration/limits");
   await expect(other.getByRole("heading", { name: "This is for platform administrators" })).toBeVisible();
 });
+
+test("the usage page has totals, the peak of each month and the storage of backups, and exports them", async ({ page }) => {
+  await signIn(page, "admin", "/administration/usage");
+  await expect(page.getByRole("region", { name: "Databases" })).toContainText(/[1-9]/);
+  const november = page.getByRole("row", { name: /Nov 2026/ });
+  await expect(november).toContainText("60");
+  await expect(november).toContainText("31.5 CPU");
+  await expect(november).toContainText("3 TiB");
+  await accessible(page);
+  const waiting = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export the peaks of each month" }).click();
+  const file = await waiting;
+  expect(file.suggestedFilename()).toMatch(/^isotope-usage-\d{4}-\d\d-\d\d\.csv$/);
+  const text = await (await file.createReadStream()).toArray();
+  expect(Buffer.concat(text).toString()).toContain("2026-11,60,31.5,67645734912,3298534883328");
+});
