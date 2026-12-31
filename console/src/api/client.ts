@@ -64,6 +64,15 @@ export const signInAddress = (to = window.location.pathname + window.location.se
 /** Leaves the console. Tests put something else in its place. */
 export const leave = { to: (address: string) => window.location.assign(address) };
 
+let left = 0;
+/** Goes to sign in, once: a page asks for several things, and each of them is refused. */
+function signIn() {
+  // It is tried again later, in case the browser did not go.
+  if (left && Date.now() - left < 5_000) return;
+  left = Date.now();
+  leave.to(signInAddress());
+}
+
 export const api = createClient<paths>({ baseUrl: window.location.origin, fetch: (request) => fetch(request) });
 
 api.use({
@@ -76,7 +85,7 @@ api.use({
     } catch {
       // Something in between answered, not the API.
     }
-    if (response.status === 401) leave.to(signInAddress());
+    if (response.status === 401) signIn();
     throw new Refusal(response.status, detail);
   },
   onError() {
