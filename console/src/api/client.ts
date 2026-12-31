@@ -95,3 +95,8 @@ export async function signOut() {
   if (!response.ok) throw new Refusal(response.status);
   leave.to("/signed-out");
 }
+export type Metrics = Schemas["Metrics"];
+export type Series = Schemas["Series"];
+export type Operation = Schemas["Operation"];
+export type LogLine = Schemas["LogLine"];
+export type Query = Schemas["Query"];
