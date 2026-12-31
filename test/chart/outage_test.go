@@ -92,6 +92,7 @@ func (j *journeys) withoutIsotope(t *testing.T) {
 	if status, _, text := j.ask(t, "key-member", "POST", "/projects/shop/databases", `{"name":"late","preset":"small","storage":"1Gi","postgres":{"version":"18"}}`); status != http.StatusCreated {
 		t.Fatalf("%d %s", status, text)
 	}
+	j.collect(t) // The logs go with the pods.
 	scale("0")
 	within(t, 2*time.Minute, "every part of Isotope to stop", func() string {
 		return j.kubectl(t, "", "-n", system, "get", "pods", "-l", "app.kubernetes.io/name in ("+strings.ReplaceAll(parts, " ", ",")+")", "-o", "name")
@@ -104,6 +105,7 @@ func (j *journeys) withoutIsotope(t *testing.T) {
 	if got := j.connects(t, "without-isotope", "web-app", "insert into orders values (3, 'table') returning what"); got != "table" {
 		t.Error(got)
 	}
+	j.collect(t)
 	was, began := j.primary(t), time.Now()
 	j.kubectl(t, "", "-n", "iso-shop", "delete", "pod", was, "--wait=false")
 	within(t, 3*time.Minute, "another primary", func() string {

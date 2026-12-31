@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"net"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -63,6 +64,10 @@ var quiet = [][2]string{
 	{"log_min_error_statement", "panic"},
 }
 
+// silent is for the statements of people. An error can quote a piece of one, and a password with
+// it. Isotope keeps a record of its own of what they run.
+var silent = append(slices.Clone(quiet), [2]string{"log_min_messages", "fatal"})
+
 // replicaSQL makes the role that standbys connect with, once, in the database postgres.
 //
 // The operator makes it too, when the first server starts, and tries only once. In the same moment
@@ -89,7 +94,7 @@ func firstSQL(owner string) []string {
 		"CREATE ROLE " + manager + " NOLOGIN",
 		"GRANT " + keeper + " TO " + manager,
 	}
-	for _, setting := range quiet {
+	for _, setting := range silent {
 		statements = append(statements, "GRANT SET ON PARAMETER "+setting[0]+" TO "+keeper)
 	}
 	return statements
@@ -252,8 +257,10 @@ func (p postgres) Grant(ctx context.Context, c client.Client, db *v1alpha1.Datab
 }
 
 // grant makes a role. With everything, the groups get their rights on all that the owner has made so
-// far. Without, only if they never did: what is made afterwards has them from the start.
+// far. Without, it is for a guest, and only if they never did: what is made afterwards has them from
+// the start.
 func grant(ctx context.Context, conn *pgx.Conn, database string, login engine.Login, everything bool) error {
+	guest := !everything
 	role, owner, until := identifier(login.Role), identifier(database), "infinity"
 	if login.ValidUntil != nil {
 		until = login.ValidUntil.UTC().Format(time.RFC3339)
@@ -290,6 +297,11 @@ func grant(ctx context.Context, conn *pgx.Conn, database string, login engine.Lo
 			statements = append(statements, "SET LOCAL ROLE "+owner, "GRANT CONNECT, TEMPORARY ON DATABASE "+owner+" TO "+readers+", "+writers, rights, "RESET ROLE")
 		}
 		statements = append(statements, "ALTER ROLE "+role+" LOGIN PASSWORD "+literal(login.Verifier)+" VALID UNTIL "+literal(until))
+		if guest {
+			for _, setting := range silent {
+				statements = append(statements, "ALTER ROLE "+role+" SET "+setting[0]+" TO "+literal(setting[1]))
+			}
+		}
 		switch login.Access {
 		case v1alpha1.AccessReadOnly:
 			statements = append(statements, "GRANT "+readers+" TO "+role)

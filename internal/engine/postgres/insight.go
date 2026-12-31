@@ -149,6 +149,8 @@ var secrets = []struct {
 }{
 	{regexp.MustCompile(`(?i)(\bpassword\s*(?:=\s*)?)E?'(?:[^'\\]|''|\\.)*('|$)`), "${1}'***'"},
 	{regexp.MustCompile(`(?i)(\bpassword=)[^\s'"&]+`), "${1}***"},
+	// Postgres quotes the text that a statement goes wrong at, which can be a password.
+	{regexp.MustCompile(`(?s)(at or near "[EeUuNn]?&?').*`), "${1}***'\""},
 	{regexp.MustCompile(`SCRAM-SHA-256\$[^'"\s]+`), "***"},
 	{regexp.MustCompile(`(://[^:/@\s]+:)[^@\s]+@`), "${1}***@"},
 }

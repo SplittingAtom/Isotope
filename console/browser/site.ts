@@ -27,9 +27,16 @@ export async function signIn(page: Page, account: string, path = "/") {
 
 /** Checks the page against WCAG 2.1 AA, as far as a program can. */
 export async function accessible(page: Page) {
+  // A message that is about to go would fade while it is looked at. It stays for as long as the
+  // pointer is on it, and what is going already goes first.
+  const messages = page.locator("[data-sonner-toaster]");
+  const point = (event: string) => messages.evaluateAll((all, event) => all.forEach((one) => one.dispatchEvent(new MouseEvent(event, { bubbles: true, relatedTarget: document.body }))), event);
+  await point("mousemove");
+  await expect(page.locator('[data-sonner-toast][data-removed="true"]')).toHaveCount(0);
   // What is still fading in has less contrast than it will have. It may begin with the next frame.
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) => a.effect?.getComputedTiming().endTime !== Infinity).map((a) => a.finished)));
   const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+  await point("mouseout");
   expect(violations.map(({ id, nodes }) => `${id}: ${nodes.map((n) => n.html).join(" | ")}`)).toEqual([]);
 }

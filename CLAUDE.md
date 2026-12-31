@@ -73,7 +73,7 @@ decisions Chris took. Do not reopen them: if one is unworkable, stop and ask.
 | `internal/version` | Version and commit, set by CI at link time. |
 | `console/` | Web console: TypeScript, React, Vite, Tailwind, Base UI, TanStack Query. `src/api/schema.ts` is generated from `docs/api/openapi.yaml`. `browser/` has the browser tests, started by `internal/api/browser_test.go`; every new screen gets one, by keyboard and with the accessibility check. `journey.spec.ts` runs against a real installation, from `TestJourneys`. Follow the vault's `LLM-notes/ui-library-choices.md` for libraries. |
 | `charts/isotope/` | The Helm chart, with CloudNativePG and its backup plugin as pinned dependencies kept in `charts/`. `make generate` copies `config/` into its `files/`. |
-| `test/chart`, `hack/chart.sh` | Install and upgrade the chart on throwaway clusters, with the build tag `chart`. `TestJourneys` does there what people and agents do, with nothing but the product and a stand-in for Catalyst, and stops Isotope and Catalyst to see that databases go on. |
+| `test/chart`, `hack/chart.sh` | Install and upgrade the chart on throwaway clusters, with the build tag `chart`. `TestJourneys` does there what people and agents do, with nothing but the product and a stand-in for Catalyst, and stops Isotope and Catalyst to see that databases go on. At the end it looks for every secret there was in everything that was said: answers, logs, events, metrics and resources. |
 | `build/` | `Dockerfile` for the Go binaries (`--build-arg BINARY=`), `console.Dockerfile`, `nginx.conf`. |
 | `hack/licencecheck` | The licence check. Add a licence to its accepted list only after reading its terms. |
 | `hack/smoke-image.sh` | Runs an image non-root with a read-only root filesystem. |
