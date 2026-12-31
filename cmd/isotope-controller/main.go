@@ -72,6 +72,9 @@ func main() {
 			number(flags, "max-credential-hours", 1, limits.MaxCredentialHours, "most hours a person's credential can last, until an administrator sets it")
 			number(flags, "keep-audit-days", 1, limits.KeepAuditDays, "days that audit entries are kept, until an administrator sets it")
 			number(flags, "keep-operations-days", 1, limits.KeepOperationsDays, "days that finished operations are kept, until an administrator sets it")
+			number(flags, "keep-statements-days", 1, limits.KeepStatementsDays, "days that the record of SQL that people ran is kept, until an administrator sets it")
+			number(flags, "sql-max-rows", 1, limits.SQLMaxRows, "most rows that SQL run through Isotope returns, until an administrator sets it")
+			number(flags, "sql-timeout-seconds", 1, limits.SQLTimeoutSeconds, "seconds that SQL run through Isotope may take, until an administrator sets it")
 			flags.BoolVar(&options.LogOperations, "log-operations", false, "write finished operations to the log too, for a log system to collect")
 			for _, limit := range []struct {
 				name, value string

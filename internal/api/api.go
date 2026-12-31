@@ -77,7 +77,8 @@ type Options struct {
 
 type server struct {
 	Options
-	log *slog.Logger
+	log   *slog.Logger
+	taken taken
 }
 
 // Scheme has the kinds the API writes.
@@ -132,11 +133,12 @@ func describe(mux *http.ServeMux, options Options) huma.API {
 	}
 	config.Security = []map[string][]string{{"credential": {}}}
 	api := humago.New(mux, config)
-	s := &server{options, options.Log.With("version", version.Version)}
+	s := &server{Options: options, log: options.Log.With("version", version.Version), taken: taken{now: map[string]int{}}}
 	s.people(api)
 	s.projects(api)
 	s.databases(api)
 	s.insight(api)
+	s.sql(api)
 	s.credentials(api)
 	s.backups(api)
 	s.restores(api)
@@ -151,7 +153,7 @@ func describe(mux *http.ServeMux, options Options) huma.API {
 // add registers one operation. tag groups it in the description.
 func add[I, O any](api huma.API, s *server, tag, id, method, path, summary string, status int, handler func(context.Context, *I) (*O, error)) {
 	var middlewares huma.Middlewares
-	if method != http.MethodGet && id != previewChange {
+	if method != http.MethodGet && id != previewChange && id != runSQL {
 		middlewares = huma.Middlewares{s.audited(api, id)}
 	}
 	huma.Register(api, huma.Operation{Middlewares: middlewares, OperationID: id, Method: method, Path: Base + path, Summary: summary, Tags: []string{tag}, DefaultStatus: status,
@@ -221,6 +223,7 @@ func (s *server) forbidden(who identity.Principal, groups v1alpha1.GroupBindings
 	}
 	needs := map[identity.Action]string{
 		identity.CreateDatabase: "creating a database needs the role member or owner in the project",
+		identity.RunSQL:         "running SQL needs the role member or owner in the project",
 		identity.ManageDatabase: "changing a database needs the role owner in the project, or member for a database you created yourself",
 		identity.ManageProject:  "this needs the role owner in the project",
 		identity.Administer:     "only a platform administrator can do this",

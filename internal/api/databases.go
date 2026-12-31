@@ -1,9 +1,12 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -83,6 +86,8 @@ type Database struct {
 	CreatedBy          *Owner            `json:"createdBy,omitempty"`
 	CreatedAt          time.Time         `json:"createdAt"`
 	CanManage          bool              `json:"canManage" doc:"Whether you may change it."`
+	SQLAccess          string            `json:"sqlAccess" enum:"none,read-only,read-write,owner" doc:"What you may do with SQL in it."`
+	SQLWriters         []string          `json:"sqlWriters,omitempty" doc:"The email addresses of the members who may change its data with SQL, without managing it."`
 	RunningVersion     string            `json:"runningVersion,omitempty" example:"18.7"`
 	Upgrade            *Upgrade          `json:"upgrade,omitempty" doc:"The minor upgrade that waits for the maintenance window."`
 	MajorUpgrade       *MajorUpgrade     `json:"majorUpgrade,omitempty" doc:"The last upgrade to another major version, or the one that is running."`
@@ -130,11 +135,15 @@ type DatabaseChange struct {
 	Backup             *BackupPolicy   `json:"backup,omitempty"`
 	MaintenanceWindow  *Window         `json:"maintenanceWindow,omitempty"`
 	Exposure           *Exposure       `json:"exposure,omitempty"`
+	SQLWriters         *[]string       `json:"sqlWriters,omitempty" doc:"The email addresses of the members who may change its data with SQL, besides whoever manages it. The list replaces the present one."`
 	Postgres           *PostgresChange `json:"postgres,omitempty"`
 }
 
 // previewChange is the one request with a body that changes nothing, and so is not audited.
 const previewChange = "preview-database-change"
+
+// runSQL has a record of its own, with the statement.
+const runSQL = "run-sql"
 
 // Preview says what a change would do.
 type Preview struct {
@@ -150,6 +159,8 @@ func databaseOf(who identity.Principal, p *v1alpha1.Project, db *v1alpha1.Databa
 		ReadReplicas: spec.ReadReplicas, State: spec.State, DeletionProtection: spec.Protected(), Backup: BackupPolicy{spec.Backup.RetentionDays},
 		MaintenanceWindow: windowOf(spec.MaintenanceWindow), Exposure: Exposure{spec.Exposure.External, spec.Exposure.AllowedAddresses}, CreatedAt: db.CreationTimestamp.UTC(),
 		CanManage:      who.May(identity.ManageDatabase, identity.Target{Project: p.Name, Groups: p.Spec.Groups, Database: db.Name, CreatedBy: db.Annotations[AnnotationCreatedBy]}),
+		SQLAccess:      cmp.Or(string(sqlAccess(who, p, db)), "none"),
+		SQLWriters:     spec.SQLWriters,
 		RunningVersion: db.Status.Version, Instances: db.Status.Instances, ReadyInstances: db.Status.ReadyInstances, Status: statusOf(db, db.Status.Status), Operation: current(db)}
 	out.StorageUsedPercent = db.Status.StorageUsedPercent
 	out.Upgrade, out.UpgradeNotBefore = upgradeOf(db.Status.Upgrade), timeOf(spec.UpgradeNotBefore)
@@ -542,6 +553,22 @@ func (c DatabaseChange) apply(spec *v1alpha1.DatabaseSpec) error {
 	}
 	if c.Exposure != nil {
 		spec.Exposure = v1alpha1.Exposure{External: c.Exposure.External, AllowedAddresses: c.Exposure.AllowedAddresses}
+	}
+	if c.SQLWriters != nil {
+		writers := make([]string, 0, len(*c.SQLWriters))
+		for _, email := range *c.SQLWriters {
+			email = strings.ToLower(strings.TrimSpace(email))
+			if at := strings.Index(email, "@"); at < 1 || at == len(email)-1 || strings.ContainsAny(email, " \t\n,;") || len(email) > 254 {
+				return badField("sqlWriters", "%q is not an email address; give addresses such as ada@example.com", email)
+			}
+			if !slices.Contains(writers, email) {
+				writers = append(writers, email)
+			}
+		}
+		if len(writers) > 50 {
+			return badField("sqlWriters", "%d people were given, and there can be 50 at most; for more, make them owners of the project", len(writers))
+		}
+		spec.SQLWriters = writers
 	}
 	if c.Postgres != nil && spec.Postgres != nil {
 		set(&spec.Postgres.Extensions, c.Postgres.Extensions)

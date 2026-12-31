@@ -191,7 +191,7 @@ func (r operations) follow(ctx context.Context, db *v1alpha1.Database, seen *eng
 // History keeps finished operations and audit entries. history.Store is one.
 type History interface {
 	SaveOperation(ctx context.Context, o history.Operation) error
-	Prune(ctx context.Context, audit, operations time.Time) error
+	Prune(ctx context.Context, audit, operations, statements time.Time) error
 	SaveUsage(ctx context.Context, now time.Time, u history.Usage) error
 	SaveBackupStorage(ctx context.Context, b history.BackupStorage) error
 	KeepBackupStorage(ctx context.Context, projects []string) error
@@ -288,7 +288,7 @@ func (p *pruner) Start(ctx context.Context) error {
 		// Nothing is removed while it is not known how long to keep it.
 		limits, err := p.settings.Get(ctx)
 		if err == nil {
-			err = p.history.Prune(ctx, now.AddDate(0, 0, -int(*limits.KeepAuditDays)), now.AddDate(0, 0, -int(*limits.KeepOperationsDays)))
+			err = p.history.Prune(ctx, now.AddDate(0, 0, -int(*limits.KeepAuditDays)), now.AddDate(0, 0, -int(*limits.KeepOperationsDays)), now.AddDate(0, 0, -int(*limits.KeepStatementsDays)))
 		}
 		if err != nil && ctx.Err() == nil {
 			p.log.WarnContext(ctx, "old records could not be removed; it is tried again in an hour", "error", err)

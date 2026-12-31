@@ -10,6 +10,58 @@ import (
 	"github.com/splittingatom/isotope/internal/pgtest"
 )
 
+func TestStatements(t *testing.T) {
+	ctx := t.Context()
+	store, err := history.Open(ctx, pgtest.Start(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	for _, r := range []history.Statement{{PersonID: "ada", PersonName: "Ada", Project: "shop", Database: "orders", Access: "read-only", Text: "select 1"}, {PersonID: "bob", Project: "shop", Database: "orders", Text: "select 2"}, {PersonID: "ada", Agent: "helper", TokenID: "t1", Project: "bank", Database: "orders", Access: "owner", Text: "select 3"}} {
+		seq, err := store.BeginStatement(ctx, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Text == "select 1" {
+			r.Seq, r.Outcome, r.Rows, r.Cut, r.Took = seq, "done", 7, true, 1500250*time.Microsecond
+			if err := store.EndStatement(ctx, r); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	list := func(p history.Page, person string) (texts string) {
+		t.Helper()
+		p.Limit = 10
+		found, err := store.Statements(ctx, p, person)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range found {
+			texts += r.Text + ";"
+			if r.Text == "select 1" && (r.Outcome != "done" || r.Rows != 7 || !r.Cut || r.Took != 1500250*time.Microsecond || r.PersonName != "Ada" || r.Access != "read-only") {
+				t.Errorf("%+v", r)
+			}
+			if r.Text == "select 3" && (r.Outcome != "started" || r.Agent != "helper" || r.TokenID != "t1") {
+				t.Errorf("%+v", r)
+			}
+		}
+		return texts
+	}
+	if got := list(history.Page{Project: "shop"}, ""); got != "select 2;select 1;" {
+		t.Error(got)
+	}
+	if got := list(history.Page{Project: "shop", Database: "orders"}, "ada"); got != "select 1;" {
+		t.Error(got)
+	}
+	old := time.Now().AddDate(-10, 0, 0)
+	if err := store.Prune(ctx, old, old, old); err != nil || list(history.Page{}, "") != "select 3;select 2;select 1;" {
+		t.Error("it removes what is not old", err)
+	}
+	if err := store.Prune(ctx, old, old, time.Now().Add(time.Minute)); err != nil || list(history.Page{}, "") != "" {
+		t.Error("it keeps what is old", err)
+	}
+}
+
 func TestRecords(t *testing.T) {
 	ctx := t.Context()
 	store, err := history.Open(ctx, pgtest.Start(t))
@@ -70,7 +122,7 @@ func TestRecords(t *testing.T) {
 	}
 
 	// Each kind has a period of its own, whatever became of the database.
-	if err := store.Prune(ctx, now.Add(-time.Hour), now.AddDate(0, 0, -365)); err != nil {
+	if err := store.Prune(ctx, now.Add(-time.Hour), now.AddDate(0, 0, -365), now); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := names(history.Page{Project: "shop", Limit: 10}); got != "last other first " {
@@ -79,7 +131,7 @@ func TestRecords(t *testing.T) {
 	if entries, err := store.Audit(ctx, history.Page{Limit: 10}); err != nil || len(entries) != 1 || entries[0].Outcome != "done" || entries[0].PersonName != "Ada" {
 		t.Errorf("got %+v, %v", entries, err)
 	}
-	if err := store.Prune(ctx, now.Add(time.Hour), now.Add(-24*time.Hour)); err != nil {
+	if err := store.Prune(ctx, now.Add(time.Hour), now.Add(-24*time.Hour), now); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := names(history.Page{Limit: 10}); got != "last away other " {

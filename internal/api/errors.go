@@ -23,9 +23,10 @@ type Error struct {
 
 // ErrorDetail says what was wrong and what would be accepted.
 type ErrorDetail struct {
-	Code    string       `json:"code" enum:"invalid,unauthenticated,forbidden,not_found,conflict,busy,identity_unavailable,unavailable,internal" doc:"The kind of refusal, for programs."`
-	Message string       `json:"message" doc:"What was wrong and what would be accepted, for people."`
-	Fields  []FieldError `json:"fields,omitempty" doc:"The fields at fault, when it is about any."`
+	Code     string       `json:"code" enum:"invalid,unauthenticated,forbidden,not_found,conflict,busy,identity_unavailable,unavailable,internal" doc:"The kind of refusal, for programs."`
+	Message  string       `json:"message" doc:"What was wrong and what would be accepted, for people."`
+	Fields   []FieldError `json:"fields,omitempty" doc:"The fields at fault, when it is about any."`
+	Position int          `json:"position,omitempty" doc:"Where in a statement of SQL, in characters from 1."`
 }
 
 // FieldError is what is wrong with one field.

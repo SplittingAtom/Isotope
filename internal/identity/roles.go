@@ -40,6 +40,8 @@ type Action int
 const (
 	// View status, metrics, logs and history.
 	View Action = iota
+	// RunSQL in a database. Who may only read runs only what reads.
+	RunSQL
 	// CreateDatabase in a project.
 	CreateDatabase
 	// ManageDatabase is everything that changes a database, its credentials and backups
@@ -105,12 +107,12 @@ func (p Principal) May(action Action, target Target) bool {
 	if p.Person.ID == "" {
 		return false
 	}
-	if p.ReadOnly && action != View {
+	if p.ReadOnly && action != View && action != RunSQL {
 		return false
 	}
 	if l := p.Limits; l != nil {
 		switch {
-		case l.ReadOnly && action != View,
+		case l.ReadOnly && action != View && action != RunSQL,
 			action == Administer,
 			target.Project != l.Project,
 			l.Database != "" && target.Database != l.Database,
@@ -123,7 +125,7 @@ func (p Principal) May(action Action, target Target) bool {
 	switch action {
 	case View:
 		return role >= RoleViewer
-	case CreateDatabase:
+	case RunSQL, CreateDatabase:
 		return role >= RoleMember
 	case ManageDatabase:
 		return role >= RoleOwner || role == RoleMember && target.CreatedBy == p.Person.ID

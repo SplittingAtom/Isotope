@@ -14,7 +14,7 @@ import (
 // Installed are the limits of an installation that says nothing else.
 func Installed() v1alpha1.PlatformSettingsSpec {
 	n := func(n int32) *int32 { return &n }
-	return v1alpha1.PlatformSettingsSpec{MaxRetentionDays: n(35), MaxUpgradeDeferralDays: n(28), CredentialHours: n(8), MaxCredentialHours: n(7 * 24), KeepAuditDays: n(730), KeepOperationsDays: n(365)}
+	return v1alpha1.PlatformSettingsSpec{MaxRetentionDays: n(35), MaxUpgradeDeferralDays: n(28), CredentialHours: n(8), MaxCredentialHours: n(7 * 24), KeepAuditDays: n(730), KeepOperationsDays: n(365), KeepStatementsDays: n(90), SQLMaxRows: n(1000), SQLTimeoutSeconds: n(30)}
 }
 
 // Fill takes what is left out from the defaults.
@@ -30,6 +30,9 @@ func Fill(set, defaults v1alpha1.PlatformSettingsSpec) v1alpha1.PlatformSettings
 		{&set.MaxCredentialHours, defaults.MaxCredentialHours},
 		{&set.KeepAuditDays, defaults.KeepAuditDays},
 		{&set.KeepOperationsDays, defaults.KeepOperationsDays},
+		{&set.KeepStatementsDays, defaults.KeepStatementsDays},
+		{&set.SQLMaxRows, defaults.SQLMaxRows},
+		{&set.SQLTimeoutSeconds, defaults.SQLTimeoutSeconds},
 	} {
 		if *limit.to == nil && limit.from != nil {
 			value := *limit.from

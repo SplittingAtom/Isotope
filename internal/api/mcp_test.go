@@ -212,6 +212,19 @@ func TestAgent(t *testing.T) {
 		t.Error(got)
 	}
 
+	// Its data, as far as the person may.
+	member.do(t, "run_sql_write", on(map[string]any{"statement": "create table notes (id int, body text)"}))
+	member.do(t, "run_sql_write", on(map[string]any{"statement": "insert into notes values (1, 'one'), (2, 'two')"}))
+	if got := text(member.do(t, "run_sql", on(map[string]any{"statement": "select id from notes order by id", "maxRows": 1}))); !strings.Contains(got, `"rows":[["1"]]`) || !strings.Contains(got, `"truncated":true`) {
+		t.Error(got)
+	}
+	if got := text(member.do(t, "describe_schema", on(map[string]any{"table": "notes"}))); !strings.Contains(got, `"name":"body"`) {
+		t.Error(got)
+	}
+	if got := text(member.do(t, "list_statements", on(nil))); !strings.Contains(got, `"agent":"coding agent"`) || !strings.Contains(got, `insert into notes`) {
+		t.Error(got)
+	}
+
 	// The API's refusals reach the agent in its words.
 	for _, bad := range []struct {
 		tool string
@@ -224,6 +237,7 @@ func TestAgent(t *testing.T) {
 		{"set_parameters", on(map[string]any{"parameters": map[string]string{"fsync": "off"}}), "fsync"},
 		{"restore_database", on(map[string]any{"name": "copy"}), "either pointInTime or backup"},
 		{"apply_upgrade", on(nil), "upgrade"},
+		{"run_sql", on(map[string]any{"statement": "delete from notes"}), "It ran read-only"},
 		{"upgrade_database", on(map[string]any{"version": "18"}), "runs Postgres 18 already"},
 		{"check_upgrade", on(map[string]any{"version": "next"}), "a major version, such as 19"},
 		{"defer_upgrade", on(map[string]any{"until": "2020-01-01T00:00:00Z"}), "upgrade"},
@@ -252,6 +266,12 @@ func TestAgent(t *testing.T) {
 	other := connect("key-member2")
 	if _, refused := other.try(t, "delete_database", on(nil)); refused == "" {
 		t.Error("a member deleted the database of another")
+	}
+	if _, refused := other.try(t, "run_sql", on(map[string]any{"statement": "delete from notes"})); !strings.Contains(refused, "you may only read") {
+		t.Error(refused)
+	}
+	if _, refused := other.try(t, "run_sql_write", on(map[string]any{"statement": "delete from notes"})); !strings.Contains(refused, "you may only read") {
+		t.Error(refused)
 	}
 	if got := text(member.do(t, "list_operations", map[string]any{"project": "shop", "limit": 200})); strings.Contains(got, "Person member2") || !strings.Contains(got, `"agent":"coding agent"`) {
 		t.Error(got)

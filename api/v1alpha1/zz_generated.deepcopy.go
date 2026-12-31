@@ -459,6 +459,11 @@ func (in *DatabaseSpec) DeepCopyInto(out *DatabaseSpec) {
 		*out = (*in).DeepCopy()
 	}
 	in.Exposure.DeepCopyInto(&out.Exposure)
+	if in.SQLWriters != nil {
+		in, out := &in.SQLWriters, &out.SQLWriters
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
 	if in.Postgres != nil {
 		in, out := &in.Postgres, &out.Postgres
 		*out = new(PostgresSpec)
@@ -1220,6 +1225,21 @@ func (in *PlatformSettingsSpec) DeepCopyInto(out *PlatformSettingsSpec) {
 	}
 	if in.KeepOperationsDays != nil {
 		in, out := &in.KeepOperationsDays, &out.KeepOperationsDays
+		*out = new(int32)
+		**out = **in
+	}
+	if in.KeepStatementsDays != nil {
+		in, out := &in.KeepStatementsDays, &out.KeepStatementsDays
+		*out = new(int32)
+		**out = **in
+	}
+	if in.SQLMaxRows != nil {
+		in, out := &in.SQLMaxRows, &out.SQLMaxRows
+		*out = new(int32)
+		**out = **in
+	}
+	if in.SQLTimeoutSeconds != nil {
+		in, out := &in.SQLTimeoutSeconds, &out.SQLTimeoutSeconds
 		*out = new(int32)
 		**out = **in
 	}

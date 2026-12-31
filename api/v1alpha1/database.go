@@ -104,6 +104,15 @@ type DatabaseSpec struct {
 	UpgradeNotBefore *metav1.Time `json:"upgradeNotBefore,omitempty"`
 	// +optional
 	Exposure Exposure `json:"exposure,omitempty"`
+	// SQLWriters are the email addresses of the members of the project who may change data with
+	// SQL through Isotope. Whoever manages the database may without being listed, and nobody
+	// else.
+	// +kubebuilder:validation:MaxItems=50
+	// +kubebuilder:validation:items:MaxLength=254
+	// +kubebuilder:validation:items:Pattern=`^[^@\s]+@[^@\s]+$`
+	// +listType=set
+	// +optional
+	SQLWriters []string `json:"sqlWriters,omitempty"`
 	// Postgres holds what only Postgres has.
 	// +optional
 	Postgres *PostgresSpec `json:"postgres,omitempty"`

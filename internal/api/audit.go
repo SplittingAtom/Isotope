@@ -111,6 +111,7 @@ func differences(before, after *v1alpha1.DatabaseSpec) string {
 	add("backup.retentionDays", before.Backup.RetentionDays, after.Backup.RetentionDays)
 	add("maintenanceWindow", window(before), window(after))
 	add("upgradeNotBefore", timeText(before.UpgradeNotBefore), timeText(after.UpgradeNotBefore))
+	add("sqlWriters", listed(before.SQLWriters), listed(after.SQLWriters))
 	add("exposure.external", before.Exposure.External, after.Exposure.External)
 	add("exposure.allowedAddresses", listed(before.Exposure.AllowedAddresses), listed(after.Exposure.AllowedAddresses))
 	if b, a := before.Postgres, after.Postgres; b != nil && a != nil {

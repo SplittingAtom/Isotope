@@ -77,6 +77,10 @@ controller:
   maxUpgradeDeferralDays: 28
   keepAuditDays: 730
   keepOperationsDays: 365
+  keepStatementsDays: 90
+  # Of a statement of SQL that somebody runs through Isotope: the most rows and seconds.
+  sqlMaxRows: 1000
+  sqlTimeoutSeconds: 30
   # Write finished operations to the log too, for a log system to collect.
   logOperations: false
 
@@ -85,7 +89,7 @@ api:
   resources:
     requests: {cpu: 50m, memory: 128Mi}
     limits: {memory: 512Mi}
-  # Write audit entries to the log too, for a log system to collect.
+  # Write audit entries, and the SQL that people run through Isotope, to the log too, for a log system to collect.
   logAudit: false
 
 mcp:

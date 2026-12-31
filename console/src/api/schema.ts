@@ -495,6 +495,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project}/databases/{database}/schema": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tables and views of a database, with their columns, keys and indexes */
+        get: operations["describe-schema"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project}/databases/{database}/sql": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run one statement of SQL, within the limits of the installation. Every statement is recorded */
+        post: operations["run-sql"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project}/databases/{database}/top-queries": {
         parameters: {
             query?: never;
@@ -659,6 +693,23 @@ export interface paths {
         };
         /** How far a restore is */
         get: operations["get-restore"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project}/statements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The SQL that people and agents ran here, latest first: everybody's for an owner of the project or, of one database, for whoever manages it, and your own otherwise */
+        get: operations["list-statements"];
         put?: never;
         post?: never;
         delete?: never;
@@ -924,6 +975,13 @@ export interface components {
             /** @enum {string} */
             shape: "single" | "highly-available";
             /**
+             * @description What you may do with SQL in it.
+             * @enum {string}
+             */
+            sqlAccess: "none" | "read-only" | "read-write" | "owner";
+            /** @description The email addresses of the members who may change its data with SQL, without managing it. */
+            sqlWriters?: string[] | null;
+            /**
              * @description The state it should be in.
              * @enum {string}
              */
@@ -957,6 +1015,8 @@ export interface components {
             readReplicas?: number;
             /** @enum {string} */
             shape?: "single" | "highly-available";
+            /** @description The email addresses of the members who may change its data with SQL, besides whoever manages it. The list replaces the present one. */
+            sqlWriters?: string[];
             /**
              * @description Stops or starts it. A stopped database keeps its data, backups and endpoints.
              * @enum {string}
@@ -965,6 +1025,11 @@ export interface components {
             storage?: string;
             /** @description An empty text turns automatic growth off. */
             storageGrowthLimit?: string;
+        };
+        DatabaseSchema: {
+            tables: components["schemas"]["Table"][];
+            /** @description Whether there are more. Ask for one schema or one table then. */
+            truncated: boolean;
         };
         Deferral: {
             /**
@@ -1023,6 +1088,11 @@ export interface components {
             fields?: components["schemas"]["FieldError"][] | null;
             /** @description What was wrong and what would be accepted, for people. */
             message: string;
+            /**
+             * Format: int64
+             * @description Where in a statement of SQL, in characters from 1.
+             */
+            position?: number;
         };
         Exposure: {
             /**
@@ -1078,6 +1148,11 @@ export interface components {
             keepOperationsDays?: number;
             /**
              * Format: int32
+             * @description How long the record of SQL that people and agents ran is kept. Older statements are removed within the hour.
+             */
+            keepStatementsDays?: number;
+            /**
+             * Format: int32
              * @description The longest that a person's credential can last.
              */
             maxCredentialHours?: number;
@@ -1091,6 +1166,16 @@ export interface components {
              * @description The most days that a minor upgrade can be put off.
              */
             maxUpgradeDeferralDays?: number;
+            /**
+             * Format: int32
+             * @description The most rows that a statement of SQL returns.
+             */
+            sqlMaxRows?: number;
+            /**
+             * Format: int32
+             * @description How long a statement of SQL may take.
+             */
+            sqlTimeoutSeconds?: number;
         };
         Line: {
             instance?: string;
@@ -1342,6 +1427,17 @@ export interface components {
              */
             storage?: string;
         };
+        NewStatement: {
+            /** @description Lets it change the database, as far as you may. Without, it can only read. */
+            allowChanges?: boolean;
+            /**
+             * Format: int64
+             * @description How many rows to return. Left out, as many as the installation allows.
+             */
+            maxRows?: number;
+            /** @description One statement of SQL. */
+            statement: string;
+        };
         NewToken: {
             /** Format: int64 */
             expiresInDays: number;
@@ -1422,6 +1518,11 @@ export interface components {
         };
         PageOperation: {
             items: components["schemas"]["Operation"][];
+            /** @description Give this as before to read on. Left out at the end. */
+            next?: string;
+        };
+        PageStatement: {
+            items: components["schemas"]["Statement"][];
             /** @description Give this as before to read on. Left out at the end. */
             next?: string;
         };
@@ -1676,6 +1777,44 @@ export interface components {
             restoredTo?: string;
             status: components["schemas"]["Status"];
         };
+        SQLColumn: {
+            name: string;
+            /** @example int4 */
+            type?: string;
+        };
+        SQLLimits: {
+            /** Format: int64 */
+            maxRows: number;
+            /** Format: int64 */
+            timeoutSeconds: number;
+        };
+        SQLResult: {
+            /**
+             * @description The access that it ran with.
+             * @enum {string}
+             */
+            access: "read-only" | "read-write" | "owner";
+            columns: components["schemas"]["SQLColumn"][];
+            /**
+             * @description What was done, as Postgres says it.
+             * @example UPDATE 3
+             */
+            command: string;
+            /** Format: double */
+            durationMilliseconds: number;
+            limits: components["schemas"]["SQLLimits"];
+            /** @description What was left out, for people. */
+            message?: string;
+            /**
+             * Format: int64
+             * @description How many rows it returned or changed. When the result of a read was cut short, how many are here.
+             */
+            rowCount: number;
+            /** @description The values of each row as Postgres writes them, in the order of the columns. */
+            rows: (string | null)[][];
+            /** @description Whether there was more than was returned. */
+            truncated: boolean;
+        };
         Series: {
             /**
              * Format: double
@@ -1696,6 +1835,34 @@ export interface components {
             own: components["schemas"]["Limits"];
             status: components["schemas"]["Status"];
         };
+        Statement: {
+            /**
+             * @description The access that it had. Left out when it was not allowed to run.
+             * @enum {string}
+             */
+            access?: "read-only" | "read-write" | "owner";
+            /** @description What acted for the person, if they did not act themselves. */
+            agent?: string;
+            /** Format: date-time */
+            at: string;
+            database: string;
+            /** Format: double */
+            durationMilliseconds: number;
+            message?: string;
+            /** @enum {string} */
+            outcome: "started" | "done" | "refused" | "failed";
+            person: components["schemas"]["Owner"];
+            project: string;
+            /**
+             * Format: int64
+             * @description How many rows it returned or changed.
+             */
+            rowCount: number;
+            /** @description Without passwords. */
+            statement: string;
+            tokenId?: string;
+            truncated?: boolean;
+        };
         Status: {
             /** @description Why, for people. */
             message?: string;
@@ -1707,6 +1874,37 @@ export interface components {
         StoreKeys: {
             accessKeyId: string;
             secretAccessKey: string;
+        };
+        Table: {
+            columns: components["schemas"]["TableColumn"][];
+            comment?: string;
+            /**
+             * Format: int64
+             * @description As Postgres last counted. Left out when it has not.
+             */
+            estimatedRows?: number;
+            /**
+             * @description As in SQL.
+             * @example [
+             *       "FOREIGN KEY (customer_id) REFERENCES customers(id)"
+             *     ]
+             */
+            foreignKeys?: string[] | null;
+            /** @description As in SQL. */
+            indexes?: string[] | null;
+            /** @enum {string} */
+            kind: "table" | "view" | "materialized view" | "foreign table";
+            name: string;
+            primaryKey?: string[] | null;
+            schema: string;
+        };
+        TableColumn: {
+            comment?: string;
+            default?: string;
+            name: string;
+            nullable?: boolean;
+            /** @example timestamp with time zone */
+            type: string;
         };
         Token: {
             /** Format: date-time */
@@ -5548,6 +5746,191 @@ export interface operations {
             };
         };
     };
+    "describe-schema": {
+        parameters: {
+            query?: {
+                /** @description Only this schema. */
+                schema?: string;
+                /** @description Only tables and views of this name. */
+                table?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Name of the project. */
+                project: string;
+                /** @description Name of the database. */
+                database: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatabaseSchema"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "run-sql": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name of the project. */
+                project: string;
+                /** @description Name of the database. */
+                database: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewStatement"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SQLResult"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "list-top-queries": {
         parameters: {
             query?: {
@@ -6552,6 +6935,98 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Restore"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "list-statements": {
+        parameters: {
+            query?: {
+                limit?: number;
+                /** @description The next of an earlier answer. */
+                before?: string;
+                /** @description Only that in this database. */
+                database?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Name of the project. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageStatement"];
                 };
             };
             /** @description Unauthorized */

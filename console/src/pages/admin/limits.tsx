@@ -23,10 +23,18 @@ const groups = [
     ],
   },
   {
+    title: "SQL that people and agents run through Isotope",
+    fields: [
+      { key: "sqlMaxRows", label: "Most rows that a statement returns", hint: "At most 10000." },
+      { key: "sqlTimeoutSeconds", label: "Longest that a statement may take, in seconds", hint: "At most 300." },
+    ],
+  },
+  {
     title: "Records",
     fields: [
       { key: "keepAuditDays", label: "Audit entries are kept, in days", hint: "Lowering this removes older entries within the hour, for good." },
       { key: "keepOperationsDays", label: "Finished operations are kept, in days", hint: "Lowering this removes older operations within the hour, for good." },
+      { key: "keepStatementsDays", label: "The record of SQL that people and agents ran is kept, in days", hint: "Lowering this removes older statements within the hour, for good." },
     ],
   },
 ] as const;

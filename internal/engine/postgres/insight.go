@@ -101,7 +101,7 @@ const longest = 4000
 
 // TopQueries reads pg_stat_statements, without what Isotope and the operator do themselves.
 func (p postgres) TopQueries(ctx context.Context, c client.Client, db *v1alpha1.Database, order engine.QueryOrder, limit int) (engine.TopQueries, error) {
-	by, ok := map[engine.QueryOrder]string{engine.ByTotalTime: "total_exec_time", engine.ByMeanTime: "mean_exec_time", engine.ByCalls: "calls", engine.ByRows: "rows"}[order]
+	by, ok := map[engine.QueryOrder]string{engine.ByTotalTime: "sum(s.total_exec_time)", engine.ByMeanTime: "sum(s.total_exec_time) / greatest(sum(s.calls), 1)", engine.ByCalls: "sum(s.calls)", engine.ByRows: "sum(s.rows)"}[order]
 	if !ok {
 		return engine.TopQueries{}, fmt.Errorf("no order %q", order)
 	}
@@ -121,10 +121,13 @@ func (p postgres) TopQueries(ctx context.Context, c client.Client, db *v1alpha1.
 		return engine.TopQueries{}, err
 	}
 	milliseconds := func(ms float64) time.Duration { return time.Duration(ms * float64(time.Millisecond)) }
-	rows, err := conn.Query(ctx, `SELECT coalesce(s.queryid, 0)::text, left(s.query, $1), coalesce(r.rolname, ''), s.calls, s.rows, s.total_exec_time, s.mean_exec_time, s.max_exec_time, s.shared_blks_hit, s.shared_blks_read
-		FROM `+schema+`.pg_stat_statements s LEFT JOIN pg_roles r ON r.oid = s.userid
-		WHERE s.dbid = (SELECT oid FROM pg_database WHERE datname = current_database()) AND coalesce(r.rolname, '') <> ALL ($2)
-		ORDER BY s.`+by+` DESC, s.queryid LIMIT $3`, longest, []string{"postgres", "streaming_replica", "cnpg_metrics_exporter", manager, keeper}, limit)
+	// Each statement that somebody runs through Isotope has a role of its own, which is gone
+	// afterwards. The same statement counts as one all the same.
+	rows, err := conn.Query(ctx, `SELECT coalesce(s.queryid, 0)::text, left(min(s.query), $1), who.name, sum(s.calls)::bigint, sum(s.rows)::bigint, sum(s.total_exec_time), sum(s.total_exec_time) / greatest(sum(s.calls), 1),
+			max(s.max_exec_time), sum(s.shared_blks_hit)::bigint, sum(s.shared_blks_read)::bigint
+		FROM `+schema+`.pg_stat_statements s LEFT JOIN pg_roles r ON r.oid = s.userid CROSS JOIN LATERAL (SELECT CASE WHEN starts_with(r.rolname, $4) THEN '' ELSE coalesce(r.rolname, '') END AS name) who
+		WHERE s.dbid = (SELECT oid FROM pg_database WHERE datname = current_database()) AND who.name <> ALL ($2)
+		GROUP BY s.queryid, who.name ORDER BY `+by+` DESC, s.queryid LIMIT $3`, longest, []string{"postgres", "streaming_replica", "cnpg_metrics_exporter", manager, keeper}, limit, guestPrefix)
 	if err != nil {
 		return engine.TopQueries{}, err
 	}

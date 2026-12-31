@@ -126,7 +126,10 @@ func (s *Store) Audit(ctx context.Context, p Page) ([]Entry, error) {
 }
 
 // Prune removes what is older than the times given.
-func (s *Store) Prune(ctx context.Context, audit, operations time.Time) error {
+func (s *Store) Prune(ctx context.Context, audit, operations, statements time.Time) error {
+	if _, err := s.pool.Exec(ctx, "DELETE FROM statements WHERE at < $1", statements); err != nil {
+		return err
+	}
 	if _, err := s.pool.Exec(ctx, "DELETE FROM audit WHERE at < $1", audit); err != nil {
 		return err
 	}
