@@ -35,7 +35,7 @@ func TestWhatADatabaseBecomes(t *testing.T) {
 		t.Fatal(problem)
 	}
 	parameters := single.Spec.PostgresConfiguration.Parameters
-	if single.Spec.Instances != 1 || *single.Spec.EnablePDB || single.Spec.PriorityClassName != "isotope-database" ||
+	if single.Spec.Instances != 1 || single.Spec.MaxStopDelay != 300 || *single.Spec.EnablePDB || single.Spec.PriorityClassName != "isotope-database" ||
 		parameters["shared_buffers"] != "262144kB" || parameters["max_connections"] != "100" || len(single.Spec.PostgresConfiguration.Extensions) != 0 {
 		t.Errorf("single: %+v", single.Spec)
 	}

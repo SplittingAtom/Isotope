@@ -6,12 +6,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
+	"io"
+	"log"
 	"net/http"
+	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,33 +23,59 @@ import (
 	"github.com/splittingatom/isotope/internal/identity/catalysttest"
 )
 
-// front is what an ingress does for Isotope: one address for the console, the API and the MCP
-// server. It listens before there is anything behind it, as the installation needs its address.
-func front(t *testing.T) (address string, open func(console, api, agents string)) {
-	t.Helper()
-	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return "http://" + listener.Addr().String(), func(console, api, agents string) {
-		mux := http.NewServeMux()
-		for path, to := range map[string]string{"/": console, "/api/": api, "/mcp": agents} {
-			at, err := url.Parse(to)
-			if err != nil {
-				t.Fatal(err)
-			}
-			mux.Handle(path, &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(at); r.SetXForwarded(); r.Out.Host = r.In.Host }})
-		}
-		server := &http.Server{Handler: mux, ReadHeaderTimeout: time.Minute}
-		go func() { _ = server.Serve(listener) }()
-		t.Cleanup(func() { _ = server.Close() })
-	}
-}
-
 // journeys is an installation that an administrator has set up, for the people in it.
 type journeys struct {
 	*site
+	// address is that of the console, the API and the MCP server, as an ingress would have it.
 	address string
+	mu      sync.Mutex
+	behind  map[string]*url.URL
+}
+
+// front listens at that address, before there is anything behind it: the installation has to
+// be told its address.
+func (j *journeys) front(t *testing.T) {
+	t.Helper()
+	server := httptest.NewServer(&httputil.ReverseProxy{ErrorLog: log.New(io.Discard, "", 0), Rewrite: func(r *httputil.ProxyRequest) {
+		part := "isotope-console"
+		if path := r.In.URL.Path; strings.HasPrefix(path, "/api/") {
+			part = "isotope-api"
+		} else if path == "/mcp" {
+			part = "isotope-mcp"
+		}
+		j.mu.Lock()
+		defer j.mu.Unlock()
+		if at := j.behind[part]; at != nil {
+			r.SetURL(at)
+		}
+		r.SetXForwarded()
+		r.Out.Host = r.In.Host
+	}})
+	t.Cleanup(server.Close)
+	j.address = server.URL
+}
+
+// serve leads that address to the pods that run now.
+func (j *journeys) serve(t *testing.T) {
+	t.Helper()
+	behind := map[string]*url.URL{}
+	for _, part := range []string{"isotope-console", "isotope-api", "isotope-mcp"} {
+		at, err := url.Parse(j.site.open(t, part))
+		if err != nil {
+			t.Fatal(err)
+		}
+		behind[part] = at
+	}
+	j.mu.Lock()
+	j.behind = behind
+	j.mu.Unlock()
+	j.api = j.address + "/api/v1"
+	within(t, time.Minute, "the API", func() string {
+		if status, _, text := j.ask(t, "nobody", "GET", "/me", ""); status != http.StatusUnauthorized {
+			return fmt.Sprintf("%d %s", status, text)
+		}
+		return ""
+	})
 }
 
 // enlarge has volumes grow, as the storage of a real cluster does. Here it is a directory, whose
@@ -142,10 +171,10 @@ func (a agent) follow(t *testing.T, tool string, in map[string]any) {
 // TestJourneys does what people and agents do with an installation. Nothing but the product takes
 // part, apart from Catalyst, which a stand-in plays.
 func TestJourneys(t *testing.T) {
-	address, serve := front(t)
-	j := &journeys{open(t, "isotope-chart-journeys"), address}
+	j := &journeys{site: open(t, "isotope-chart-journeys")}
+	j.front(t)
 	j.catalyst.Set(func(c *catalysttest.Catalyst) {
-		c.Resource = address
+		c.Resource = j.address
 		for id, group := range map[string]string{"owner": "Shop Leads", "member": "Shop"} {
 			c.People[id] = &catalysttest.Person{ID: id, Name: "Person " + id, Email: id + "@example.com", Groups: []string{group}}
 			c.Credentials["key-"+id] = catalysttest.Credential{TokenType: "personal_key", PersonID: id}
@@ -155,14 +184,7 @@ func TestJourneys(t *testing.T) {
 		t.Fatalf("%v\n%s\n%s", err, out, j.kubectl(t, "", "get", "pods", "-A"))
 	}
 	j.enlarge(t)
-	serve(j.site.open(t, "isotope-console"), j.site.open(t, "isotope-api"), j.site.open(t, "isotope-mcp"))
-	j.api = address + "/api/v1"
-	within(t, 30*time.Second, "the API", func() string {
-		if status, _, text := j.ask(t, "nobody", "GET", "/me", ""); status != http.StatusUnauthorized {
-			return fmt.Sprintf("%d %s", status, text)
-		}
-		return ""
-	})
+	j.serve(t)
 
 	// What the administrator does once.
 	j.store(t)
@@ -177,9 +199,11 @@ func TestJourneys(t *testing.T) {
 	}
 
 	t.Run("an agent with an MCP client and nothing else", j.agentAlone)
+	t.Run("without Catalyst, databases serve and nobody gets in", j.withoutCatalyst)
+	t.Run("without Isotope, databases serve, fail over and archive", j.withoutIsotope)
 
 	if os.Getenv("HOLD") != "" {
-		t.Logf("the console is at %s, Catalyst at %s; accounts: admin, owner, member", address, j.catalyst.URL)
+		t.Logf("the console is at %s, Catalyst at %s; accounts: admin, owner, member", j.address, j.catalyst.URL)
 		<-t.Context().Done()
 	}
 }
