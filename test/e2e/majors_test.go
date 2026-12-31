@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -163,8 +164,14 @@ func majors(t *testing.T, c client.Client) {
 		if err := c.Get(t.Context(), client.ObjectKey{Namespace: namespace, Name: name + "-before-19"}, &earlier); err != nil {
 			t.Fatal(err)
 		}
-		if taken := must(t, "get", "backups.postgresql.cnpg.io", "-l", "isotope.splittingatom.io/database="+name, "-o", `jsonpath={range .items[*]}{.metadata.name} {.status.phase} {.metadata.creationTimestamp}{"\n"}{end}`); !strings.Contains(taken, name+"-before-19-") || !strings.Contains(taken, name+"-19-first-1 completed") {
-			t.Errorf("its backups are:\n%s", taken)
+		// The plugin removes the operator's records of the backups in the folder it has left. The
+		// backups themselves are there: the first one, and the one from right before.
+		kept, err := objectstore.Open(store(), storeKeys).Folders(t.Context(), earlier.Spec.Path+"/base/")
+		if err != nil || len(kept) != 2 || slices.Max(kept) < started.UTC().Format("20060102T150405") {
+			t.Errorf("the backups from before are %v, %v, and the upgrade was asked for at %v", kept, err, started.UTC())
+		}
+		if taken := must(t, "get", "backups.postgresql.cnpg.io", "-l", "isotope.splittingatom.io/database="+name, "-o", `jsonpath={range .items[*]}{.metadata.name} {.status.phase}{"\n"}{end}`); !strings.Contains(taken, name+"-19-first-1 completed") {
+			t.Errorf("the backups since are:\n%s", taken)
 		}
 		if p := earlier.Spec.LatestPoint; p == nil || p.Before(&started) {
 			t.Errorf("the version before can be restored to %v, and the upgrade was asked for at %v", p, started)

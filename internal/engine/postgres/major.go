@@ -108,6 +108,17 @@ func folderSince(cluster *cnpgv1.Cluster) time.Time {
 	return time.Time{}
 }
 
+// inFolder says whether a backup is in the folder that began then. Kubernetes knows the time to the
+// second, and the backup from right before an upgrade can be from the same one.
+func inFolder(db *v1alpha1.Database, b *cnpgv1.Backup, since time.Time) bool {
+	return !b.CreationTimestamp.Time.Before(since) && !strings.HasPrefix(b.Name, beforeName(db, majorOf(db)))
+}
+
+// beforeName is how the names begin of the backups from right before upgrades to a version.
+func beforeName(db *v1alpha1.Database, major string) string {
+	return fmt.Sprintf("%s-before-%s-", db.Name, major)
+}
+
 func majorIn(version string) string {
 	major, _, _ := strings.Cut(version, ".")
 	return major
@@ -352,7 +363,7 @@ func (p postgres) arrive(ctx context.Context, c client.Client, db *v1alpha1.Data
 
 // fresh takes the backup right before an upgrade. Each try takes another.
 func fresh(ctx context.Context, c client.Client, db *v1alpha1.Database, major string) (done, failed bool, err error) {
-	key := client.ObjectKey{Namespace: db.Namespace, Name: fmt.Sprintf("%s-before-%s-%d", db.Name, major, db.Generation)}
+	key := client.ObjectKey{Namespace: db.Namespace, Name: beforeName(db, major) + strconv.FormatInt(db.Generation, 10)}
 	var taken cnpgv1.Backup
 	if err := c.Get(ctx, key, &taken); client.IgnoreNotFound(err) != nil {
 		return false, false, err

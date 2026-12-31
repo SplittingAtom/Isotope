@@ -354,6 +354,7 @@ func TestMajorUpgrades(t *testing.T) {
 			return ""
 		})
 		archived(t, "19")
+		time.Sleep(time.Second) // So that no moment is in both versions. The outage sees to that otherwise.
 		takeBackup(t, "notes-19-first-1")
 		ready(t, "19")
 		now := get(t)

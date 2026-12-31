@@ -114,7 +114,7 @@ func first(ctx context.Context, c client.Client, db *v1alpha1.Database, cluster 
 	var last time.Time
 	for i := range backups.Items {
 		b := &backups.Items[i]
-		if !ordinary(db, b) || b.CreationTimestamp.Time.Before(since) {
+		if !ordinary(db, b) || !inFolder(db, b, since) {
 			continue
 		}
 		if b.Status.Phase != cnpgv1.BackupPhaseFailed {
@@ -166,7 +166,7 @@ func recovery(ctx context.Context, c client.Client, db *v1alpha1.Database, clust
 		b := &backups.Items[i]
 		done := b.Status.StoppedAt
 		// An earlier database may have had this name, and its named backups are still there.
-		if b.Spec.Cluster.Name != db.Name || b.Status.Phase != cnpgv1.BackupPhaseCompleted || done == nil || b.CreationTimestamp.Before(&db.CreationTimestamp) || b.CreationTimestamp.Time.Before(since) {
+		if b.Spec.Cluster.Name != db.Name || b.Status.Phase != cnpgv1.BackupPhaseCompleted || done == nil || b.CreationTimestamp.Before(&db.CreationTimestamp) || !inFolder(db, b, since) {
 			continue
 		}
 		if r.LastBackupAt == nil || r.LastBackupAt.Before(done) {
