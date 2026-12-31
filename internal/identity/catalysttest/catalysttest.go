@@ -130,6 +130,9 @@ func (c *Catalyst) introspect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	credential, ok := c.Credentials[ask.Token]
+	if ask.Token == DirectoryKey {
+		credential, ok = Credential{TokenType: "service_key"}, true
+	}
 	service := credential.TokenType == "service_key"
 	person := c.People[credential.PersonID]
 	if !ok || !service && (person == nil || person.Deactivated) ||

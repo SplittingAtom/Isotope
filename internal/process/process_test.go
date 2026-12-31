@@ -26,6 +26,20 @@ func TestVersionCommand(t *testing.T) {
 	}
 }
 
+func TestCheckSaysWhatIsMissing(t *testing.T) {
+	for want, missing := range map[string][]string{"everything is there\n": nil, "- one\n- two\n": {"one", "two"}} {
+		var out, errOut bytes.Buffer
+		read := ""
+		code := run(t.Context(), "isotope-api", []string{"check", "--of", "this"}, &out, &errOut, Binary{
+			Flags: func(f *flag.FlagSet) { f.StringVar(&read, "of", "", "") },
+			Check: func(context.Context) []string { return missing },
+		})
+		if out.String() != want || (code == 0) != (missing == nil) || read != "this" {
+			t.Errorf("exit code %d, flag %q, output %q, want %q", code, read, out.String(), want)
+		}
+	}
+}
+
 func TestBadArgumentsAreRefused(t *testing.T) {
 	for _, args := range [][]string{{"serve"}, {"--no-such-flag"}} {
 		var out, errOut bytes.Buffer

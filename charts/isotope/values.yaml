@@ -6,7 +6,7 @@ image:
 imagePullSecrets: []
 
 # Where people and agents reach Isotope, as registered with Catalyst, such as
-# https://isotope.example.com. Needed.
+# https://isotope.example.com. Needed, and with TLS.
 publicURL: ""
 
 # Catalyst signs people in. All of these are needed.
@@ -27,7 +27,8 @@ ingress:
   enabled: false
   className: ""
   annotations: {}
-  # A Secret of type kubernetes.io/tls for the host in publicURL.
+  # A Secret of type kubernetes.io/tls for the host in publicURL. It has to be there beforehand,
+  # unless an annotation above has cert-manager make it.
   tlsSecret: ""
 
 # Access to databases from outside the cluster, which their owners can then switch on, each for the
@@ -53,8 +54,8 @@ monitoring:
   # The cluster needs the resource types of the Prometheus Operator (monitoring.coreos.com).
   enabled: false
   # Where Isotope reads the metrics that its console and agents show, such as
-  # http://prometheus.monitoring.svc:9090. Empty to show none. If a network policy guards
-  # Prometheus, it has to let Isotope's namespace in.
+  # http://prometheus.monitoring.svc:9090. Needed. If a network policy guards Prometheus, it has to
+  # let Isotope's namespace in.
   prometheusURL: ""
   # The namespace of that Prometheus. A network policy on each database lets it scrape.
   namespace: monitoring

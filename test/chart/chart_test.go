@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"regexp"
@@ -36,6 +37,7 @@ const (
 type site struct {
 	kubeconfig string
 	catalyst   *catalysttest.Catalyst
+	prometheus string
 	api        string
 	// Keys of the object store.
 	id, secret string
@@ -64,7 +66,7 @@ func (s *site) helm(t *testing.T, tag string, settings ...string) (string, error
 	t.Helper()
 	args := []string{"upgrade", "--install", "isotope", "../../charts/isotope", "-n", system, "--create-namespace", "--wait", "--timeout", "10m",
 		"--set", "image.registry=example.com/chart-test,image.tag=" + tag + ",image.pullPolicy=Never,history.storage=1Gi",
-		"--set", "publicURL=" + s.catalyst.Resource + ",catalyst.url=" + s.catalyst.URL + ",catalyst.consoleClientID=" + catalysttest.ConsoleClientID + ",catalyst.directoryKeySecret.name=catalyst"}
+		"--set", "publicURL=" + s.catalyst.Resource + ",catalyst.url=" + s.catalyst.URL + ",catalyst.consoleClientID=" + catalysttest.ConsoleClientID + ",catalyst.directoryKeySecret.name=catalyst,monitoring.prometheusURL=" + s.prometheus}
 	for _, setting := range settings {
 		args = append(args, "--set", setting)
 	}
@@ -93,12 +95,34 @@ func open(t *testing.T, name string) *site {
 		c.People["admin"] = &catalysttest.Person{ID: "admin", Name: "Person admin", Email: "admin@example.com", Groups: []string{identity.AdministratorsGroup}}
 		c.Credentials[key] = catalysttest.Credential{TokenType: "personal_key", PersonID: "admin"}
 	})
+	// It has no metrics. The end-to-end tests have a real one.
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", net.JoinHostPort(os.Getenv("CHART_HOST"), "0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prometheus := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"status":"success","data":{"resultType":"vector","result":[]}}`)
+	}))
+	_ = prometheus.Listener.Close()
+	prometheus.Listener = listener
+	prometheus.Start()
+	t.Cleanup(prometheus.Close)
+	s.prometheus = prometheus.URL
 	s.kubectl(t, "", "create", "namespace", system)
 	s.kubectl(t, "", "-n", system, "create", "secret", "generic", "catalyst", "--from-literal=directory-key="+catalysttest.DirectoryKey)
 	s.kubectl(t, "", "create", "namespace", "iso-store")
 	s.kubectl(t, "", "-n", "iso-store", "create", "secret", "generic", "object-store", "--from-literal=ACCESS_KEY_ID="+s.id, "--from-literal=SECRET_ACCESS_KEY="+s.secret)
 	s.kubectl(t, "", "apply", "-f", "../e2e/rustfs.yaml")
 	return s
+}
+
+// ready gives the cluster what Isotope needs and kind does not bring. Its storage is a directory,
+// whose size nobody enforces.
+func (s *site) ready(t *testing.T) {
+	t.Helper()
+	s.kubectl(t, "", "patch", "storageclass", "standard", "-p", `{"allowVolumeExpansion":true}`)
+	s.kubectl(t, `{"apiVersion":"networking.k8s.io/v1","kind":"IngressClass","metadata":{"name":"test"},"spec":{"controller":"example.com/test"}}`, "apply", "-f", "-")
 }
 
 // ask sends a request to the API, as the administrator unless the credential is another.
@@ -236,6 +260,54 @@ func (s *site) pods(t *testing.T, namespace string) []corev1.Pod {
 func TestInstall(t *testing.T) {
 	s := open(t, "isotope-chart-empty")
 
+	made := func(t *testing.T) {
+		t.Helper()
+		if out := s.kubectl(t, "", "get", "deployments,services,roles,clusterroles,crds", "-A", "-o", "name"); strings.Contains(out, "isotope") || strings.Contains(out, "cnpg") {
+			t.Errorf("something was made: %s", out)
+		}
+	}
+	t.Run("what the cluster and the settings lack is named, all at once", func(t *testing.T) {
+		out, err := s.helm(t, "one", "publicURL=http://isotope.example.com", "monitoring.enabled=true", "monitoring.prometheusURL=", "external.domain=db.example.com", "external.namespace=edge", "catalyst.directoryKeySecret.name=other")
+		for _, want := range []string{"the default storage class, standard, does not let a volume grow", "no ingress controller", "monitoring.prometheusURL is needed", "publicURL has to begin with https://", "the resource types of the Prometheus Operator",
+			`no namespace "monitoring"`, "needs Traefik", `no namespace "edge"`, `no Secret "other"`} {
+			if err == nil || !strings.Contains(out, want) {
+				t.Errorf("it does not say %q: %v, %s", want, err, out)
+			}
+		}
+		made(t)
+	})
+	s.ready(t)
+	t.Run("an ingress that would not work is refused", func(t *testing.T) {
+		s.kubectl(t, "", "-n", system, "create", "secret", "generic", "opaque")
+		for want, settings := range map[string][]string{
+			"Set ingress.className to one of: test": {"ingress.tlsSecret=none"},
+			`no ingress class "other"`:              {"ingress.tlsSecret=none", "ingress.className=other"},
+			`no Secret "none"`:                      {"ingress.tlsSecret=none", "ingress.className=test"},
+			"needs the type kubernetes.io/tls":      {"ingress.tlsSecret=opaque", "ingress.className=test"},
+			`no storage class "fast"`:               {"history.storageClass=fast"},
+		} {
+			if out, err := s.helm(t, "one", append(settings, "ingress.enabled="+fmt.Sprint(settings[0] != "history.storageClass=fast"))...); err == nil || !strings.Contains(out, want) {
+				t.Errorf("it does not say %q: %v, %s", want, err, out)
+			}
+		}
+		made(t)
+	})
+	t.Run("a Catalyst or a Prometheus that would not do is named", func(t *testing.T) {
+		s.catalyst.Set(func(c *catalysttest.Catalyst) { c.Version = "2" })
+		out, err := s.helm(t, "one", "monitoring.prometheusURL="+s.catalyst.URL)
+		s.catalyst.Set(func(c *catalysttest.Catalyst) { c.Version = "1" })
+		for _, want := range []string{`its introspection contract is at version "2", and Isotope needs version 1`, "Prometheus at " + s.catalyst.URL} {
+			if err == nil || !strings.Contains(out, want) {
+				t.Errorf("it does not say %q: %v, %s", want, err, out)
+			}
+		}
+		made(t)
+		// Helm calls this second attempt an upgrade.
+		if out, err := s.helm(t, "one", "catalyst.url=http://nowhere.example.com"); err == nil || !strings.Contains(out, "Catalyst at http://nowhere.example.com") {
+			t.Errorf("got %v, %s", err, out)
+		}
+		made(t)
+	})
 	t.Run("an unsupported CloudNativePG is refused", func(t *testing.T) {
 		s.kubectl(t, "", "create", "namespace", "old")
 		s.kubectl(t, `{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"namespace":"old","name":"cnpg","labels":{"app.kubernetes.io/name":"cloudnative-pg"}},"spec":{"replicas":0,"selector":{"matchLabels":{"a":"b"}},
@@ -421,6 +493,7 @@ func TestInstall(t *testing.T) {
 
 func TestExisting(t *testing.T) {
 	s := open(t, "isotope-chart-existing")
+	s.ready(t)
 	manifest, err := (&http.Client{Timeout: time.Minute}).Get("https://github.com/cloudnative-pg/cloudnative-pg/releases/download/v1.31.0/cnpg-1.31.0.yaml")
 	if err != nil {
 		t.Fatal(err)
