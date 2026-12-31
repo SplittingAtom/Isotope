@@ -37,7 +37,7 @@ func bootstrap(db *v1alpha1.Database) (*cnpgv1.BootstrapConfiguration, []cnpgv1.
 	if from == nil {
 		// One logical database, and an owner that is an ordinary role: no superuser, and no
 		// right to create databases or roles.
-		return &cnpgv1.BootstrapConfiguration{InitDB: &cnpgv1.BootstrapInitDB{Database: name, Owner: name, PostInitApplicationSQL: firstSQL(name)}}, nil
+		return &cnpgv1.BootstrapConfiguration{InitDB: &cnpgv1.BootstrapInitDB{Database: name, Owner: name, PostInitSQL: replicaSQL(), PostInitApplicationSQL: firstSQL(name)}}, nil
 	}
 	var target *cnpgv1.RecoveryTarget
 	if from.BackupID != "" {

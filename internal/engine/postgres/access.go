@@ -64,6 +64,22 @@ var quiet = [][2]string{
 	{"log_min_error_statement", "panic"},
 }
 
+// replicaSQL makes the role that standbys connect with, once, in the database postgres.
+//
+// The operator makes it too, when the first server starts, and tries only once. In the same moment
+// another part of it takes CONNECT on that database away from PUBLIC. When the two meet, Postgres
+// refuses one of them with "tuple concurrently updated", and without the role no standby ever
+// starts. The operator leaves the role alone when it is there with these rights.
+func replicaSQL() []string {
+	const role = cnpgv1.StreamingReplicationUser
+	return []string{
+		"CREATE ROLE " + role + " LOGIN REPLICATION",
+		"GRANT CONNECT ON DATABASE postgres TO " + role,
+		"GRANT EXECUTE ON FUNCTION pg_catalog.pg_ls_dir(text, boolean, boolean), pg_catalog.pg_stat_file(text, boolean), " +
+			"pg_catalog.pg_read_binary_file(text), pg_catalog.pg_read_binary_file(text, bigint, bigint, boolean) TO " + role,
+	}
+}
+
 // firstSQL runs once as the superuser, when the database is made. Nothing needs one afterwards.
 func firstSQL(owner string) []string {
 	statements := []string{
