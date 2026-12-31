@@ -25,6 +25,9 @@ type Limits struct {
 	MaxCredentialHours     *int32 `json:"maxCredentialHours,omitempty" minimum:"1" maximum:"8760" doc:"The longest that a person's credential can last."`
 	KeepAuditDays          *int32 `json:"keepAuditDays,omitempty" minimum:"1" maximum:"36500" doc:"How long audit entries are kept. Older ones are removed within the hour."`
 	KeepOperationsDays     *int32 `json:"keepOperationsDays,omitempty" minimum:"1" maximum:"36500" doc:"How long finished operations are kept. Older ones are removed within the hour."`
+	KeepStatementsDays     *int32 `json:"keepStatementsDays,omitempty" minimum:"1" maximum:"36500" doc:"How long the record of SQL that people and agents ran is kept. Older statements are removed within the hour."`
+	SQLMaxRows             *int32 `json:"sqlMaxRows,omitempty" minimum:"1" maximum:"10000" doc:"The most rows that a statement of SQL returns."`
+	SQLTimeoutSeconds      *int32 `json:"sqlTimeoutSeconds,omitempty" minimum:"1" maximum:"300" doc:"How long a statement of SQL may take."`
 }
 
 // Settings are the limits of the installation.
@@ -35,7 +38,7 @@ type Settings struct {
 }
 
 func limitsOf(s v1alpha1.PlatformSettingsSpec) Limits {
-	return Limits{quotaOf(s.DefaultQuota), s.MaxRetentionDays, s.MaxUpgradeDeferralDays, s.CredentialHours, s.MaxCredentialHours, s.KeepAuditDays, s.KeepOperationsDays}
+	return Limits{quotaOf(s.DefaultQuota), s.MaxRetentionDays, s.MaxUpgradeDeferralDays, s.CredentialHours, s.MaxCredentialHours, s.KeepAuditDays, s.KeepOperationsDays, s.KeepStatementsDays, s.SQLMaxRows, s.SQLTimeoutSeconds}
 }
 
 // detail says which limits there are, for the audit trail.
@@ -51,6 +54,9 @@ func (l Limits) detail() string {
 		{"maxCredentialHours", l.MaxCredentialHours},
 		{"keepAuditDays", l.KeepAuditDays},
 		{"keepOperationsDays", l.KeepOperationsDays},
+		{"keepStatementsDays", l.KeepStatementsDays},
+		{"sqlMaxRows", l.SQLMaxRows},
+		{"sqlTimeoutSeconds", l.SQLTimeoutSeconds},
 	} {
 		if limit.value != nil {
 			said = append(said, fmt.Sprintf("%s: %d", limit.name, *limit.value))
@@ -97,7 +103,8 @@ func (s *server) settings(api huma.API) {
 			b, changed := in.Body, &v1alpha1.PlatformSettings{ObjectMeta: metav1.ObjectMeta{Name: v1alpha1.SettingsName}}
 			if err := s.put(ctx, changed, func() {
 				changed.Spec = v1alpha1.PlatformSettingsSpec{DefaultQuota: quota, MaxRetentionDays: b.MaxRetentionDays, MaxUpgradeDeferralDays: b.MaxUpgradeDeferralDays,
-					CredentialHours: b.CredentialHours, MaxCredentialHours: b.MaxCredentialHours, KeepAuditDays: b.KeepAuditDays, KeepOperationsDays: b.KeepOperationsDays}
+					CredentialHours: b.CredentialHours, MaxCredentialHours: b.MaxCredentialHours, KeepAuditDays: b.KeepAuditDays, KeepOperationsDays: b.KeepOperationsDays,
+					KeepStatementsDays: b.KeepStatementsDays, SQLMaxRows: b.SQLMaxRows, SQLTimeoutSeconds: b.SQLTimeoutSeconds}
 			}); err != nil {
 				return nil, err
 			}

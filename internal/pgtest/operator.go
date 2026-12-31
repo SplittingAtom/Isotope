@@ -57,6 +57,20 @@ func login(ctx context.Context, server, database, user, password string) (*pgx.C
 	return pgx.ConnectConfig(ctx, config)
 }
 
+// Login is As, for a database that Open has made and with settings of the caller.
+func (o *Operator) Login(ctx context.Context, _ client.Client, db *v1alpha1.Database, user, password string, configure func(*pgx.ConnConfig)) (*pgx.Conn, error) {
+	o.mu.Lock()
+	server := o.servers[db.Name]
+	o.mu.Unlock()
+	config, err := pgx.ParseConfig(server)
+	if err != nil {
+		return nil, err
+	}
+	config.Database, config.User, config.Password = v1alpha1.Inside(db.Name, &db.Spec), user, password
+	configure(config)
+	return pgx.ConnectConfig(ctx, config)
+}
+
 // Open logs in as Isotope's role, in a database that it makes the first time.
 func (o *Operator) Open(ctx context.Context, c client.Client, db *v1alpha1.Database, _ string) (*pgx.Conn, error) {
 	var secret corev1.Secret

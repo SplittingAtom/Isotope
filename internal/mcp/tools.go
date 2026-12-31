@@ -65,6 +65,7 @@ type update struct {
 	MaintenanceWindow  *window   `json:"maintenanceWindow,omitempty" jsonschema:"when minor upgrades may restart it"`
 	DeletionProtection *bool     `json:"deletionProtection,omitempty" jsonschema:"refuses to delete the database while true"`
 	Exposure           *exposure `json:"exposure,omitempty" jsonschema:"access from outside the cluster"`
+	SQLWriters         *[]string `json:"sqlWriters,omitempty" jsonschema:"email addresses of the members who may change data with run_sql_write without managing the database; the list replaces the present one"`
 }
 
 type onCredential struct {
@@ -121,6 +122,20 @@ type listOperations struct {
 	Before   string `json:"before,omitempty" jsonschema:"to read on: next of the previous answer"`
 }
 
+type runs struct {
+	onDatabase
+	Statement string `json:"statement" jsonschema:"one statement of SQL"`
+	MaxRows   int    `json:"maxRows,omitempty" jsonschema:"how many rows to return at most; left out, as many as the installation allows"`
+}
+
+func (c *call) run(ctx context.Context, in runs, allowChanges bool) (any, error) {
+	body := object{"statement": in.Statement, "allowChanges": allowChanges}
+	if in.MaxRows != 0 {
+		body["maxRows"] = in.MaxRows
+	}
+	return c.send(ctx, http.MethodPost, in.path("sql"), body)
+}
+
 const follow = " Answers at once with an operation to follow with get_operation."
 
 // tools are all there are.
@@ -166,6 +181,22 @@ var tools = []tool{
 		}) (any, error) {
 			return c.get(ctx, in.path("logs")+asked("severity", in.Severity, "instance", in.Instance, "since", in.Since, "limit", number(cmp.Or(in.Limit, 100))))
 		}),
+	define("describe_schema", reads, "The tables and views of a database, with their columns, keys, indexes and estimated rows. Read it before you write SQL.",
+		func(ctx context.Context, c *call, in struct {
+			onDatabase
+			Schema string `json:"schema,omitempty" jsonschema:"only this schema"`
+			Table  string `json:"table,omitempty" jsonschema:"only tables and views of this name"`
+		}) (any, error) {
+			return c.get(ctx, in.path("schema")+asked("schema", in.Schema, "table", in.Table))
+		}),
+	define("run_sql", reads, "Run one statement of SQL that reads, such as SELECT or EXPLAIN, and get its rows. It cannot change anything. Rows and time are limited, and an answer that was cut short has truncated set. Every statement is recorded with the person you act for.",
+		func(ctx context.Context, c *call, in runs) (any, error) { return c.run(ctx, in, false) }),
+	define("run_sql_write", destroys, "Run one statement of SQL that changes the database, such as INSERT, UPDATE, DELETE or CREATE TABLE. It takes effect at once. Whoever manages the database may, and those they let. describe_database says in sqlAccess what you may do. Every statement is recorded with the person you act for.",
+		func(ctx context.Context, c *call, in runs) (any, error) { return c.run(ctx, in, true) }),
+	define("list_statements", reads, "The SQL that people and agents ran in the databases of a project through Isotope, latest first. An owner sees everybody's, others their own.",
+		func(ctx context.Context, c *call, in listOperations) (any, error) {
+			return c.get(ctx, to("projects", in.Project, "statements")+asked("database", in.Database, "limit", number(in.Limit), "before", in.Before))
+		}),
 	define("list_catalog", reads, "What a database can be made of: flavors, Postgres versions with their extensions, compute presets, and the parameters that can be set with what each takes.", catalog),
 
 	define("create_database", adds, "Create a Postgres database in a project. It counts against the project's quota; a refusal says what was asked for and what is left."+follow,
@@ -205,12 +236,12 @@ var tools = []tool{
 			}
 			return c.change(ctx, in.onDatabase, object{"postgres": object{"parameters": in.Parameters}})
 		}),
-	define("update_database", changes, "Change the shape, read replicas, storage, automatic growth, backup retention, maintenance window, deletion protection or external access of a database. What is left out stays as it is."+follow,
+	define("update_database", changes, "Change the shape, read replicas, storage, automatic growth, backup retention, maintenance window, deletion protection, external access or SQL writers of a database. What is left out stays as it is."+follow,
 		func(ctx context.Context, c *call, in update) (any, error) {
 			body := without(object{"shape": in.Shape, "readReplicas": in.ReadReplicas, "storage": in.Storage, "storageGrowthLimit": in.StorageGrowthLimit, "backup": retention(in.RetentionDays),
-				"maintenanceWindow": in.MaintenanceWindow, "deletionProtection": in.DeletionProtection, "exposure": in.Exposure})
+				"maintenanceWindow": in.MaintenanceWindow, "deletionProtection": in.DeletionProtection, "exposure": in.Exposure, "sqlWriters": in.SQLWriters})
 			if len(body) == 0 {
-				return nil, &refusal{Message: "nothing to change was given; give at least one of shape, readReplicas, storage, storageGrowthLimit, retentionDays, maintenanceWindow, deletionProtection and exposure"}
+				return nil, &refusal{Message: "nothing to change was given; give at least one of shape, readReplicas, storage, storageGrowthLimit, retentionDays, maintenanceWindow, deletionProtection, exposure and sqlWriters"}
 			}
 			return c.change(ctx, in.onDatabase, body)
 		}),

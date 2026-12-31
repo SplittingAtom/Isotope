@@ -58,6 +58,21 @@ type PlatformSettingsSpec struct {
 	// +kubebuilder:validation:Maximum=36500
 	// +optional
 	KeepOperationsDays *int32 `json:"keepOperationsDays,omitempty"`
+	// KeepStatementsDays is how long the record of SQL that people and agents ran is kept.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=36500
+	// +optional
+	KeepStatementsDays *int32 `json:"keepStatementsDays,omitempty"`
+	// SQLMaxRows is the most rows that a statement run through Isotope returns.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=10000
+	// +optional
+	SQLMaxRows *int32 `json:"sqlMaxRows,omitempty"`
+	// SQLTimeoutSeconds is how long such a statement may take.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=300
+	// +optional
+	SQLTimeoutSeconds *int32 `json:"sqlTimeoutSeconds,omitempty"`
 }
 
 // PlatformSettingsStatus is the observed state of PlatformSettings.

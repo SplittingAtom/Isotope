@@ -117,13 +117,20 @@ func (postgres) manage(ctx context.Context, c client.Client, db *v1alpha1.Databa
 	}})
 }
 
-// connect logs in as Isotope's role, over TLS and only to a server of this database. Without an
-// address it is the primary.
+// connect logs in as Isotope's role. Without an address it is the primary.
 func (p postgres) connect(ctx context.Context, c client.Client, db *v1alpha1.Database, address string) (*pgx.Conn, error) {
 	var secret corev1.Secret
 	if err := c.Get(ctx, client.ObjectKey{Namespace: db.Namespace, Name: managerName(db)}, &secret); err != nil {
 		return nil, err
 	}
+	return p.enter(ctx, c, db, manager, string(secret.Data[corev1.BasicAuthPasswordKey]), func(config *pgx.ConnConfig) {
+		config.Host = cmp.Or(address, config.Host)
+		config.RuntimeParams = map[string]string{"application_name": "isotope", "role": keeper, "search_path": "pg_catalog", "statement_timeout": "60s", "lock_timeout": "10s"}
+	})
+}
+
+// enter logs in as any role, over TLS and only to a server of this database.
+func (p postgres) enter(ctx context.Context, c client.Client, db *v1alpha1.Database, user, password string, configure func(*pgx.ConnConfig)) (*pgx.Conn, error) {
 	certificate, err := p.Certificate(ctx, c, db)
 	if err != nil {
 		return nil, err
@@ -136,14 +143,14 @@ func (p postgres) connect(ctx context.Context, c client.Client, db *v1alpha1.Dat
 	if err != nil {
 		return nil, err
 	}
-	config.Host, config.Port, config.Database, config.User, config.Password = cmp.Or(address, endpoints(db).Direct), 5432, inside(db), manager, string(secret.Data[corev1.BasicAuthPasswordKey])
+	config.Host, config.Port, config.Database, config.User, config.Password = endpoints(db).Direct, 5432, inside(db), user, password
 	config.TLSConfig = &tls.Config{RootCAs: authorities, ServerName: endpoints(db).Direct, MinVersion: tls.VersionTLS12}
 	config.ConnectTimeout = 10 * time.Second
-	config.RuntimeParams = map[string]string{"application_name": "isotope", "role": keeper, "search_path": "pg_catalog", "statement_timeout": "60s", "lock_timeout": "10s"}
 	if p.dial != nil {
 		config.DialFunc = p.dial
 		config.LookupFunc = func(_ context.Context, host string) ([]string, error) { return []string{host}, nil }
 	}
+	configure(config)
 	return pgx.ConnectConfig(ctx, config)
 }
 
@@ -241,10 +248,12 @@ func (p postgres) Grant(ctx context.Context, c client.Client, db *v1alpha1.Datab
 		return err
 	}
 	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
-	return grant(ctx, conn, inside(db), login)
+	return grant(ctx, conn, inside(db), login, true)
 }
 
-func grant(ctx context.Context, conn *pgx.Conn, database string, login engine.Login) error {
+// grant makes a role. With everything, the groups get their rights on all that the owner has made so
+// far. Without, only if they never did: what is made afterwards has them from the start.
+func grant(ctx context.Context, conn *pgx.Conn, database string, login engine.Login, everything bool) error {
 	role, owner, until := identifier(login.Role), identifier(database), "infinity"
 	if login.ValidUntil != nil {
 		until = login.ValidUntil.UTC().Format(time.RFC3339)
@@ -270,9 +279,17 @@ func grant(ctx context.Context, conn *pgx.Conn, database string, login engine.Lo
 				}
 			}
 		}
-		// A new database lets in nobody but its owner.
-		statements := []string{"SET LOCAL ROLE " + owner, "GRANT CONNECT, TEMPORARY ON DATABASE " + owner + " TO " + readers + ", " + writers, rights, "RESET ROLE",
-			"ALTER ROLE " + role + " LOGIN PASSWORD " + literal(login.Verifier) + " VALID UNTIL " + literal(until)}
+		if !everything {
+			if err := tx.QueryRow(ctx, "SELECT NOT EXISTS (SELECT FROM pg_default_acl WHERE defaclrole = to_regrole($1) AND defaclobjtype = 'r' AND defaclacl::text LIKE '%"+readers+"=%')", owner).Scan(&everything); err != nil {
+				return err
+			}
+		}
+		var statements []string
+		if everything {
+			// A new database lets in nobody but its owner.
+			statements = append(statements, "SET LOCAL ROLE "+owner, "GRANT CONNECT, TEMPORARY ON DATABASE "+owner+" TO "+readers+", "+writers, rights, "RESET ROLE")
+		}
+		statements = append(statements, "ALTER ROLE "+role+" LOGIN PASSWORD "+literal(login.Verifier)+" VALID UNTIL "+literal(until))
 		switch login.Access {
 		case v1alpha1.AccessReadOnly:
 			statements = append(statements, "GRANT "+readers+" TO "+role)

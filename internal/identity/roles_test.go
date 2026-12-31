@@ -28,7 +28,7 @@ func TestTheHighestRoleCounts(t *testing.T) {
 }
 
 func TestWhatEachRoleMayDo(t *testing.T) {
-	actions := []Action{View, CreateDatabase, ManageDatabase, ManageProject, Administer}
+	actions := []Action{View, RunSQL, CreateDatabase, ManageDatabase, ManageProject, Administer}
 	mine := Target{Project: "apps", Groups: bindings, Database: "notes", CreatedBy: "me"}
 	theirs := mine
 	theirs.CreatedBy = "somebody"
@@ -41,20 +41,20 @@ func TestWhatEachRoleMayDo(t *testing.T) {
 		target   Target
 		want     []bool
 	}{
-		{"nobody", "Analysts", nil, false, mine, []bool{false, false, false, false, false}},
-		{"viewer, even of a database they made", "Isotope Viewers", nil, false, mine, []bool{true, false, false, false, false}},
-		{"member, own database", "Isotope Members", nil, false, mine, []bool{true, true, true, false, false}},
-		{"member, another's database", "Isotope Members", nil, false, theirs, []bool{true, true, false, false, false}},
-		{"owner", "Isotope Owners", nil, false, theirs, []bool{true, true, true, true, false}},
-		{"administrator", "Isotope Administrators", nil, false, theirs, []bool{true, true, true, true, true}},
-		{"read-only sign-in", "Isotope Administrators", nil, true, mine, []bool{true, false, false, false, false}},
-		{"token for the project", "Isotope Administrators", limited(Limits{Project: "apps"}), false, theirs, []bool{true, true, true, true, false}},
-		{"token for the database", "Isotope Owners", limited(Limits{Project: "apps", Database: "notes"}), false, theirs, []bool{true, false, true, false, false}},
-		{"token for another database", "Isotope Owners", limited(Limits{Project: "apps", Database: "shop"}), false, mine, []bool{false, false, false, false, false}},
-		{"token for another project", "Isotope Owners", limited(Limits{Project: "bank"}), false, mine, []bool{false, false, false, false, false}},
-		{"same database name, another project", "Isotope Owners", limited(Limits{Project: "bank", Database: "notes"}), false, mine, []bool{false, false, false, false, false}},
-		{"read-only token", "Isotope Owners", limited(Limits{Project: "apps", ReadOnly: true}), false, mine, []bool{true, false, false, false, false}},
-		{"a token adds nothing to a viewer", "Isotope Viewers", limited(Limits{Project: "apps"}), false, mine, []bool{true, false, false, false, false}},
+		{"nobody", "Analysts", nil, false, mine, []bool{false, false, false, false, false, false}},
+		{"viewer, even of a database they made", "Isotope Viewers", nil, false, mine, []bool{true, false, false, false, false, false}},
+		{"member, own database", "Isotope Members", nil, false, mine, []bool{true, true, true, true, false, false}},
+		{"member, another's database", "Isotope Members", nil, false, theirs, []bool{true, true, true, false, false, false}},
+		{"owner", "Isotope Owners", nil, false, theirs, []bool{true, true, true, true, true, false}},
+		{"administrator", "Isotope Administrators", nil, false, theirs, []bool{true, true, true, true, true, true}},
+		{"read-only sign-in", "Isotope Administrators", nil, true, mine, []bool{true, true, false, false, false, false}},
+		{"token for the project", "Isotope Administrators", limited(Limits{Project: "apps"}), false, theirs, []bool{true, true, true, true, true, false}},
+		{"token for the database", "Isotope Owners", limited(Limits{Project: "apps", Database: "notes"}), false, theirs, []bool{true, true, false, true, false, false}},
+		{"token for another database", "Isotope Owners", limited(Limits{Project: "apps", Database: "shop"}), false, mine, []bool{false, false, false, false, false, false}},
+		{"token for another project", "Isotope Owners", limited(Limits{Project: "bank"}), false, mine, []bool{false, false, false, false, false, false}},
+		{"same database name, another project", "Isotope Owners", limited(Limits{Project: "bank", Database: "notes"}), false, mine, []bool{false, false, false, false, false, false}},
+		{"read-only token", "Isotope Owners", limited(Limits{Project: "apps", ReadOnly: true}), false, mine, []bool{true, true, false, false, false, false}},
+		{"a token adds nothing to a viewer", "Isotope Viewers", limited(Limits{Project: "apps"}), false, mine, []bool{true, false, false, false, false, false}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			p := Principal{Person: Person{ID: "me", Groups: []string{test.group}}, Limits: test.limits, ReadOnly: test.readOnly}

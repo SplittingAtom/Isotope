@@ -355,6 +355,18 @@ spec:
                     - single
                     - highly-available
                     type: string
+                  sqlWriters:
+                    description: |-
+                      SQLWriters are the email addresses of the members of the project who may change data with
+                      SQL through Isotope. Whoever manages the database may without being listed, and nobody
+                      else.
+                    items:
+                      maxLength: 254
+                      pattern: ^[^@\s]+@[^@\s]+$
+                      type: string
+                    maxItems: 50
+                    type: array
+                    x-kubernetes-list-type: set
                   state:
                     default: running
                     description: |-

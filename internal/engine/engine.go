@@ -130,6 +130,13 @@ type Engine interface {
 	// Reads is what somebody needs to be allowed in the database's namespace for TopQueries and
 	// Logs.
 	Reads(database *v1alpha1.Database) []rbacv1.PolicyRule
+	// Run runs one statement that a person wrote. What is wrong with the statement is a *SQLError.
+	Run(ctx context.Context, c client.Client, database *v1alpha1.Database, statement Statement) (Result, error)
+	// Redact takes passwords out of a statement, to keep a record of it.
+	Redact(statement string) string
+	// Tables are what somebody with read-only access finds in a database: all, or those of a schema
+	// or a name.
+	Tables(ctx context.Context, c client.Client, database *v1alpha1.Database, schema, name string, limit int) ([]Table, error)
 	// Role is the name that a credential has in the database.
 	Role(credential string) string
 	// Verifier makes from a password what the database keeps of it.

@@ -1,11 +1,17 @@
 package postgres
 
 import (
+	"context"
+	"errors"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/splittingatom/isotope/api/v1alpha1"
 	"github.com/splittingatom/isotope/internal/engine"
@@ -86,7 +92,7 @@ func TestAccess(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := grant(ctx, isotope, "my-app", engine.Login{Role: role, Access: access, Verifier: v, ValidUntil: until}); err != nil {
+		if err := grant(ctx, isotope, "my-app", engine.Login{Role: role, Access: access, Verifier: v, ValidUntil: until}, true); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -194,6 +200,157 @@ func TestAccess(t *testing.T) {
 		var left int
 		if err := isotope.QueryRow(ctx, "SELECT count(*) FROM pg_roles WHERE rolname LIKE 'cred%'").Scan(&left); err != nil || left != 0 {
 			t.Errorf("%d are left, %v", left, err)
+		}
+	})
+
+	t.Run("statements of people", func(t *testing.T) {
+		p := postgres{
+			open: func(context.Context, client.Client, *v1alpha1.Database, string) (*pgx.Conn, error) {
+				return as(t, manager, "isotope", "my-app")
+			},
+			login: func(_ context.Context, _ client.Client, _ *v1alpha1.Database, user, password string, configure func(*pgx.ConnConfig)) (*pgx.Conn, error) {
+				config, err := pgx.ParseConfig(server)
+				if err != nil {
+					return nil, err
+				}
+				config.User, config.Password, config.Database = user, password, "my-app"
+				configure(config)
+				return pgx.ConnectConfig(ctx, config)
+			},
+		}
+		db := &v1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: "my-app"}}
+		run := func(access v1alpha1.Access, statement string) (engine.Result, error) {
+			return p.Run(ctx, nil, db, engine.Statement{Text: statement, Access: access, Rows: 3, Timeout: 2 * time.Second})
+		}
+		text := func(r engine.Result) string {
+			var out []string
+			for _, row := range r.Rows {
+				for _, v := range row {
+					if v == nil {
+						out = append(out, "NULL")
+						continue
+					}
+					out = append(out, *v)
+				}
+			}
+			return strings.Join(out, ",")
+		}
+		works := func(access v1alpha1.Access, statement, want string, count int64) engine.Result {
+			t.Helper()
+			r, err := run(access, statement)
+			if err != nil || text(r) != want || r.Count != count {
+				t.Errorf("%s: got %q, %d rows, %v; want %q and %d", statement, text(r), r.Count, err, want, count)
+			}
+			return r
+		}
+		refused := func(access v1alpha1.Access, statement string, kind engine.SQLErrorKind, codes ...string) {
+			t.Helper()
+			_, err := run(access, statement)
+			var wrong *engine.SQLError
+			if !errors.As(err, &wrong) || wrong.Kind != kind || !slices.Contains(codes, wrong.Code) {
+				t.Errorf("%s: %v", statement, err)
+			}
+		}
+		const reads, writes, owns = v1alpha1.AccessReadOnly, v1alpha1.AccessReadWrite, v1alpha1.AccessOwner
+		do(t, owner, "create table shop (id int primary key, what text); insert into shop select n, 'thing ' || n from generate_series(1, 10) n", "")
+
+		r := works(reads, "select id, null as nothing, what from shop where id = 1;", "1,NULL,thing 1", 1)
+		if len(r.Columns) != 3 || r.Columns[0] != (engine.Column{Name: "id", Type: "int4"}) || r.Command != "SELECT 1" || r.Cut {
+			t.Errorf("%+v", r)
+		}
+		if r := works(reads, "select id from shop order by id", "1,2,3", 3); !r.Cut {
+			t.Error("it does not say that there is more")
+		}
+		if r := works(reads, "select id from shop where id < 4 order by id", "1,2,3", 3); r.Cut {
+			t.Error("it says that there is more")
+		}
+		if r := works(reads, "select id from shop where false", "", 0); len(r.Columns) != 1 {
+			t.Error("an empty result has no columns")
+		}
+
+		// Whoever may only read changes nothing, whatever they write.
+		for _, statement := range []string{"insert into shop values (99)", "delete from shop", "drop table shop", "create table mine (x int)", "with gone as (delete from shop returning id) select * from gone",
+			"do $$ begin delete from shop; end $$", "select nextval('notes_id_seq')", "explain analyze delete from shop", "select lo_create(0)"} {
+			refused(reads, statement, engine.NotAllowed, "25006", "42501")
+		}
+		refused(reads, "do $$ begin set transaction read write; delete from shop; end $$", engine.Mistaken, "25001")
+		// Nor does anybody get at the rights of Isotope or of the owner.
+		for _, access := range []v1alpha1.Access{reads, writes, owns} {
+			for _, statement := range []string{"set role isotope", "set role isotope_admin", "set session authorization isotope", "do $$ begin reset role; execute 'set role isotope_admin'; end $$",
+				"select rolpassword from pg_authid", "alter role isotope password 'x'", "select pg_read_file('/etc/passwd')", "copy shop to program 'id'"} {
+				if _, err := run(access, statement); err == nil {
+					t.Errorf("%s: it works", statement)
+				}
+			}
+			refused(access, "select 1; select 2", engine.Mistaken, "42601")
+			refused(access, "-- a note\n/* and more */ copy shop to stdout", engine.Mistaken, "0A000")
+			// The role is its own, and has the right session user.
+			if r, err := run(access, "select session_user"); err != nil || !strings.HasPrefix(text(r), guestPrefix) {
+				t.Errorf("it runs as %q, %v", text(r), err)
+			}
+		}
+		refused(writes, "create table mine (x int)", engine.NotAllowed, "42501")
+		refused(writes, "drop table shop", engine.NotAllowed, "42501")
+		refused(owns, "insert into shop values (1)", engine.Mistaken, "23505")
+
+		if r := works(writes, "insert into shop select n from generate_series(11, 20) n returning id", "11,12,13", 10); !r.Cut {
+			t.Error("it does not say that there is more")
+		}
+		works(reads, "select count(*) from shop", "20", 1) // All of it was done, although not all was shown.
+		works(owns, "create table made_here (x int)", "", 0)
+		works(writes, "insert into made_here values (1)", "", 1)
+		do(t, owner, "drop table made_here", "")
+
+		began := time.Now()
+		refused(reads, "select pg_sleep(20)", engine.TooLong, "57014")
+		refused(writes, "do $$ begin perform set_config('statement_timeout', '0', false); perform pg_sleep(20); end $$", engine.TooLong, "57014")
+		if took := time.Since(began); took > 15*time.Second {
+			t.Errorf("the limits of 2 seconds took %s", took)
+		}
+		refused(reads, "select repeat('x', 5000000)", engine.TooLarge, "54000")
+		if r, err := run(reads, "select repeat('x', 3000000) from generate_series(1, 3)"); err != nil || !r.Cut || len(r.Rows) != 1 {
+			t.Errorf("a large result: %d rows, %v", len(r.Rows), err)
+		}
+
+		// One that a server left behind goes with the next statement, and its session too.
+		if err := grant(ctx, isotope, "my-app", engine.Login{Role: guestPrefix + "left", Access: reads, Verifier: "x", ValidUntil: new(time.Now().Add(-time.Minute))}, false); err != nil {
+			t.Fatal(err)
+		}
+		var all sync.WaitGroup
+		for range 6 {
+			all.Go(func() {
+				if r, err := run(reads, "select 1"); err != nil || text(r) != "1" {
+					t.Errorf("side by side: %v", err)
+				}
+			})
+		}
+		all.Wait()
+		var left int
+		if err := root.QueryRow(ctx, "select count(*) from pg_roles where starts_with(rolname, $1)", guestPrefix).Scan(&left); err != nil || left != 0 {
+			t.Errorf("%d roles are left, %v", left, err)
+		}
+
+		do(t, owner, `comment on table shop is 'what is for sale'; create index by_what on shop (what); create table sold (shop_id int references shop, at timestamptz not null default now()); create view cheap as select id from shop`, "")
+		tables, err := p.Tables(ctx, nil, db, "public", "", 50)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := map[string]engine.Table{}
+		for _, table := range tables {
+			found[table.Name] = table
+		}
+		shop, sold := found["shop"], found["sold"]
+		if shop.Comment != "what is for sale" || !slices.Equal(shop.PrimaryKey, []string{"id"}) || len(shop.Columns) != 2 || shop.Columns[1] != (engine.TableColumn{Name: "what", Type: "text", Nullable: true}) || len(shop.Indexes) != 1 {
+			t.Errorf("%+v", shop)
+		}
+		if len(sold.ForeignKeys) != 1 || sold.Columns[1].Default != "now()" || sold.Columns[1].Nullable || found["cheap"].Kind != "view" {
+			t.Errorf("%+v, %+v", sold, found["cheap"])
+		}
+		if _, ok := found["of_an_extension"]; ok {
+			t.Error("it shows what nobody can read")
+		}
+		if one, err := p.Tables(ctx, nil, db, "", "sold", 50); err != nil || len(one) != 1 {
+			t.Errorf("%+v, %v", one, err)
 		}
 	})
 

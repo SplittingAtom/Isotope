@@ -49,6 +49,7 @@ func For(ctx context.Context, reader client.Reader, engines engine.Set, store en
 	db.Spec.State = v1alpha1.StateRunning
 	// Who may reach the source from outside was not decided for this one.
 	db.Spec.Exposure = v1alpha1.Exposure{}
+	db.Spec.SQLWriters = nil
 	// It starts with what is published now.
 	db.Spec.UpgradeNotBefore = nil
 	if db.Spec.Postgres != nil {

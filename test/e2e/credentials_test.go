@@ -21,6 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/splittingatom/isotope/api/v1alpha1"
+	"github.com/splittingatom/isotope/internal/engine"
 	"github.com/splittingatom/isotope/internal/engine/postgres"
 )
 
@@ -244,6 +245,35 @@ func credentials(t *testing.T, c client.Client) {
 				}
 				works(t, reader.Name, "uri", "select count(*) from made", "0") // What it made stays, and so do the others.
 				works(t, writer.Name, "uri", "select count(*) from notes", "2")
+			})
+
+			t.Run("statements that Isotope runs for people", func(t *testing.T) {
+				e, db := postgres.New(postgres.WithDialer(forward)), waitReady(t, c, name)
+				run := func(access v1alpha1.Access, statement string) (engine.Result, error) {
+					return e.Run(t.Context(), c, db, engine.Statement{Text: statement, Access: access, Rows: 1, Timeout: 5 * time.Second})
+				}
+				began := time.Now()
+				r, err := run(v1alpha1.AccessReadOnly, "select body from notes order by id")
+				if err != nil || len(r.Rows) != 1 || !r.Cut {
+					t.Fatalf("%+v, %v", r, err)
+				}
+				t.Logf("a statement takes %s in all, and %s to run", time.Since(began).Round(time.Millisecond), r.Took)
+				var wrong *engine.SQLError
+				if _, err := run(v1alpha1.AccessReadOnly, "delete from notes"); !errors.As(err, &wrong) || wrong.Kind != engine.NotAllowed {
+					t.Errorf("a change without the right to make it: %v", err)
+				}
+				if r, err := run(v1alpha1.AccessReadWrite, "update notes set body = body"); err != nil || r.Count != 2 {
+					t.Errorf("%+v, %v", r, err)
+				}
+				if _, err := run(v1alpha1.AccessReadOnly, "select pg_sleep(60)"); !errors.As(err, &wrong) || wrong.Kind != engine.TooLong {
+					t.Errorf("one that takes too long: %v", err)
+				}
+				if tables, err := e.Tables(t.Context(), c, db, "", "notes", 10); err != nil || len(tables) != 1 || len(tables[0].Columns) != 2 {
+					t.Errorf("%+v, %v", tables, err)
+				}
+				if out, err := sql(t, name, "select count(*) from pg_roles where rolname like 'isotope_sql%'"); err != nil || out != "0" {
+					t.Errorf("roles that are left: %s, %v", out, err)
+				}
 			})
 
 			t.Run("a person's, until its time", func(t *testing.T) {

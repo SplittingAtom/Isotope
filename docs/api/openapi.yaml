@@ -345,6 +345,21 @@ components:
             - single
             - highly-available
           type: string
+        sqlAccess:
+          description: What you may do with SQL in it.
+          enum:
+            - none
+            - read-only
+            - read-write
+            - owner
+          type: string
+        sqlWriters:
+          description: The email addresses of the members who may change its data with SQL, without managing it.
+          items:
+            type: string
+          type:
+            - array
+            - "null"
         state:
           description: The state it should be in.
           enum:
@@ -388,6 +403,7 @@ components:
         - postgres
         - createdAt
         - canManage
+        - sqlAccess
         - instances
         - readyInstances
         - status
@@ -418,6 +434,11 @@ components:
             - single
             - highly-available
           type: string
+        sqlWriters:
+          description: The email addresses of the members who may change its data with SQL, besides whoever manages it. The list replaces the present one.
+          items:
+            type: string
+          type: array
         state:
           description: Stops or starts it. A stopped database keeps its data, backups and endpoints.
           enum:
@@ -430,6 +451,20 @@ components:
         storageGrowthLimit:
           description: An empty text turns automatic growth off.
           type: string
+      type: object
+    DatabaseSchema:
+      additionalProperties: false
+      properties:
+        tables:
+          items:
+            $ref: "#/components/schemas/Table"
+          type: array
+        truncated:
+          description: Whether there are more. Ask for one schema or one table then.
+          type: boolean
+      required:
+        - tables
+        - truncated
       type: object
     Deferral:
       additionalProperties: false
@@ -533,6 +568,10 @@ components:
         message:
           description: What was wrong and what would be accepted, for people.
           type: string
+        position:
+          description: Where in a statement of SQL, in characters from 1.
+          format: int64
+          type: integer
       required:
         - code
         - message
@@ -645,6 +684,12 @@ components:
           maximum: 36500
           minimum: 1
           type: integer
+        keepStatementsDays:
+          description: How long the record of SQL that people and agents ran is kept. Older statements are removed within the hour.
+          format: int32
+          maximum: 36500
+          minimum: 1
+          type: integer
         maxCredentialHours:
           description: The longest that a person's credential can last.
           format: int32
@@ -662,6 +707,18 @@ components:
           format: int32
           maximum: 365
           minimum: 0
+          type: integer
+        sqlMaxRows:
+          description: The most rows that a statement of SQL returns.
+          format: int32
+          maximum: 10000
+          minimum: 1
+          type: integer
+        sqlTimeoutSeconds:
+          description: How long a statement of SQL may take.
+          format: int32
+          maximum: 300
+          minimum: 1
           type: integer
       type: object
     Line:
@@ -1196,6 +1253,25 @@ components:
         - name
         - database
       type: object
+    NewStatement:
+      additionalProperties: false
+      properties:
+        allowChanges:
+          description: Lets it change the database, as far as you may. Without, it can only read.
+          type: boolean
+        maxRows:
+          description: How many rows to return. Left out, as many as the installation allows.
+          format: int64
+          minimum: 1
+          type: integer
+        statement:
+          description: One statement of SQL.
+          maxLength: 100000
+          minLength: 1
+          type: string
+      required:
+        - statement
+      type: object
     NewToken:
       additionalProperties: false
       properties:
@@ -1371,6 +1447,19 @@ components:
         items:
           items:
             $ref: "#/components/schemas/Operation"
+          type: array
+        next:
+          description: Give this as before to read on. Left out at the end.
+          type: string
+      required:
+        - items
+      type: object
+    PageStatement:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/Statement"
           type: array
         next:
           description: Give this as before to read on. Left out at the end.
@@ -1859,6 +1948,84 @@ components:
         - createdAt
         - status
       type: object
+    SQLColumn:
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+        type:
+          examples:
+            - int4
+          type: string
+      required:
+        - name
+      type: object
+    SQLLimits:
+      additionalProperties: false
+      properties:
+        maxRows:
+          format: int64
+          type: integer
+        timeoutSeconds:
+          format: int64
+          type: integer
+      required:
+        - maxRows
+        - timeoutSeconds
+      type: object
+    SQLResult:
+      additionalProperties: false
+      properties:
+        access:
+          description: The access that it ran with.
+          enum:
+            - read-only
+            - read-write
+            - owner
+          type: string
+        columns:
+          items:
+            $ref: "#/components/schemas/SQLColumn"
+          type: array
+        command:
+          description: What was done, as Postgres says it.
+          examples:
+            - UPDATE 3
+          type: string
+        durationMilliseconds:
+          format: double
+          type: number
+        limits:
+          $ref: "#/components/schemas/SQLLimits"
+        message:
+          description: What was left out, for people.
+          type: string
+        rowCount:
+          description: How many rows it returned or changed. When the result of a read was cut short, how many are here.
+          format: int64
+          type: integer
+        rows:
+          description: The values of each row as Postgres writes them, in the order of the columns.
+          items:
+            items:
+              type:
+                - string
+                - "null"
+            type: array
+          type: array
+        truncated:
+          description: Whether there was more than was returned.
+          type: boolean
+      required:
+        - columns
+        - rows
+        - truncated
+        - command
+        - rowCount
+        - durationMilliseconds
+        - access
+        - limits
+      type: object
     Series:
       additionalProperties: false
       properties:
@@ -1906,6 +2073,61 @@ components:
         - inForce
         - status
       type: object
+    Statement:
+      additionalProperties: false
+      properties:
+        access:
+          description: The access that it had. Left out when it was not allowed to run.
+          enum:
+            - read-only
+            - read-write
+            - owner
+          type: string
+        agent:
+          description: What acted for the person, if they did not act themselves.
+          type: string
+        at:
+          format: date-time
+          type: string
+        database:
+          type: string
+        durationMilliseconds:
+          format: double
+          type: number
+        message:
+          type: string
+        outcome:
+          enum:
+            - started
+            - done
+            - refused
+            - failed
+          type: string
+        person:
+          $ref: "#/components/schemas/Owner"
+        project:
+          type: string
+        rowCount:
+          description: How many rows it returned or changed.
+          format: int64
+          type: integer
+        statement:
+          description: Without passwords.
+          type: string
+        tokenId:
+          type: string
+        truncated:
+          type: boolean
+      required:
+        - at
+        - person
+        - project
+        - database
+        - statement
+        - outcome
+        - rowCount
+        - durationMilliseconds
+      type: object
     Status:
       additionalProperties: false
       properties:
@@ -1934,6 +2156,77 @@ components:
       required:
         - accessKeyId
         - secretAccessKey
+      type: object
+    Table:
+      additionalProperties: false
+      properties:
+        columns:
+          items:
+            $ref: "#/components/schemas/TableColumn"
+          type: array
+        comment:
+          type: string
+        estimatedRows:
+          description: As Postgres last counted. Left out when it has not.
+          format: int64
+          type: integer
+        foreignKeys:
+          description: As in SQL.
+          examples:
+            - - FOREIGN KEY (customer_id) REFERENCES customers(id)
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+        indexes:
+          description: As in SQL.
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+        kind:
+          enum:
+            - table
+            - view
+            - materialized view
+            - foreign table
+          type: string
+        name:
+          type: string
+        primaryKey:
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+        schema:
+          type: string
+      required:
+        - schema
+        - name
+        - kind
+        - columns
+      type: object
+    TableColumn:
+      additionalProperties: false
+      properties:
+        comment:
+          type: string
+        default:
+          type: string
+        name:
+          type: string
+        nullable:
+          type: boolean
+        type:
+          examples:
+            - timestamp with time zone
+          type: string
+      required:
+        - name
+        - type
       type: object
     Token:
       additionalProperties: false
@@ -4974,6 +5267,166 @@ paths:
       summary: What a change would do, and whether it restarts the database, without making it
       tags:
         - databases
+  /api/v1/projects/{project}/databases/{database}/schema:
+    get:
+      operationId: describe-schema
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+        - description: Name of the database.
+          in: path
+          name: database
+          required: true
+          schema:
+            description: Name of the database.
+            type: string
+        - description: Only this schema.
+          explode: false
+          in: query
+          name: schema
+          schema:
+            description: Only this schema.
+            type: string
+        - description: Only tables and views of this name.
+          explode: false
+          in: query
+          name: table
+          schema:
+            description: Only tables and views of this name.
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DatabaseSchema"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: The tables and views of a database, with their columns, keys and indexes
+      tags:
+        - databases
+  /api/v1/projects/{project}/databases/{database}/sql:
+    post:
+      operationId: run-sql
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+        - description: Name of the database.
+          in: path
+          name: database
+          required: true
+          schema:
+            description: Name of the database.
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewStatement"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SQLResult"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: Run one statement of SQL, within the limits of the installation. Every statement is recorded
+      tags:
+        - databases
   /api/v1/projects/{project}/databases/{database}/top-queries:
     get:
       operationId: list-top-queries
@@ -5854,6 +6307,94 @@ paths:
       summary: How far a restore is
       tags:
         - restores
+  /api/v1/projects/{project}/statements:
+    get:
+      operationId: list-statements
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 50
+            format: int64
+            maximum: 200
+            minimum: 1
+            type: integer
+        - description: The next of an earlier answer.
+          explode: false
+          in: query
+          name: before
+          schema:
+            description: The next of an earlier answer.
+            pattern: ^[0-9]{0,18}$
+            patternDescription: the next of an earlier answer
+            type: string
+        - description: Only that in this database.
+          explode: false
+          in: query
+          name: database
+          schema:
+            description: Only that in this database.
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PageStatement"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: "The SQL that people and agents ran here, latest first: everybody's for an owner of the project or, of one database, for whoever manages it, and your own otherwise"
+      tags:
+        - databases
   /api/v1/settings:
     get:
       operationId: get-settings

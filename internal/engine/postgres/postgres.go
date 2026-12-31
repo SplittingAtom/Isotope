@@ -60,6 +60,8 @@ const (
 type postgres struct {
 	dial func(ctx context.Context, network, address string) (net.Conn, error)
 	open func(ctx context.Context, c client.Client, db *v1alpha1.Database, address string) (*pgx.Conn, error)
+	// login logs in as somebody else.
+	login func(ctx context.Context, c client.Client, db *v1alpha1.Database, user, password string, configure func(*pgx.ConnConfig)) (*pgx.Conn, error)
 	// logs reads the log of a container, or is nil.
 	logs LogReader
 	// monitored is whether to have Prometheus scrape every database.
@@ -79,6 +81,11 @@ func WithDialer(dial func(ctx context.Context, network, address string) (net.Con
 // WithConnection logs in as Isotope's role in another way, at an address or at the primary.
 func WithConnection(open func(ctx context.Context, c client.Client, db *v1alpha1.Database, address string) (*pgx.Conn, error)) Option {
 	return func(p *postgres) { p.open = open }
+}
+
+// WithLogin logs in as another role than Isotope's in another way.
+func WithLogin(login func(ctx context.Context, c client.Client, db *v1alpha1.Database, user, password string, configure func(*pgx.ConnConfig)) (*pgx.Conn, error)) Option {
+	return func(p *postgres) { p.login = login }
 }
 
 // LogReader reads the log of a container.
@@ -102,6 +109,9 @@ func New(options ...Option) engine.Engine {
 	}
 	if p.open == nil {
 		p.open = p.connect
+	}
+	if p.login == nil {
+		p.login = p.enter
 	}
 	return *p
 }
