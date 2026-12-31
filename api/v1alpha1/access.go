@@ -14,12 +14,12 @@ const (
 	AccessSuperuser Access = "superuser"
 )
 
-// Credential is a role of its own in one database, for one consumer. No password is ever in
-// it: an application's goes into a Secret, and a person's is shown once by the API.
-//
 // MaxSuperuserHours is the longest that somebody can be a superuser (R-CONN-8).
 const MaxSuperuserHours = 24
 
+// Credential is a role of its own in one database, for one consumer. No password is ever in
+// it: an application's goes into a Secret, and a person's is shown once by the API.
+//
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:shortName=isocred,categories=isotope
