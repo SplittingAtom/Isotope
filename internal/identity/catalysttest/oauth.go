@@ -95,7 +95,7 @@ func (c *Catalyst) token(w http.ResponseWriter, r *http.Request) {
 		life = time.Hour
 	}
 	found.access, found.refresh = "cmcp_at_"+rand.Text(), "cmcp_rt_"+rand.Text()
-	c.Credentials[found.access] = Credential{TokenType: "mcp_oauth", PersonID: found.personID, Audience: c.Resource, ClientID: ConsoleClientID, OAuthScope: "read", Expires: time.Now().Add(life).Unix()}
+	c.Credentials[found.access] = Credential{TokenType: "mcp_oauth", PersonID: found.personID, Audience: c.Resource, ClientID: ConsoleClientID, OAuthScope: "read", Expires: time.Now().Add(life).Unix()} //nolint:gosec // A type, and no credential.
 	answer(w, http.StatusOK, map[string]any{"access_token": found.access, "refresh_token": found.refresh, "token_type": "Bearer", "expires_in": int(life.Seconds())})
 }
 

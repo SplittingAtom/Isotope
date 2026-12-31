@@ -258,16 +258,17 @@ func (s *Service) Wrap(next http.Handler) http.Handler {
 			identity.Refuse(w, http.StatusForbidden, "forbidden", errors.New("this request comes from a page of another site; use the console"))
 			return
 		}
-		r = r.Clone(r.Context())
+		ctx := r.Context()
+		access, err := s.access(ctx, cookie.Value)
+		r = r.Clone(ctx)
 		r.Header.Del("Cookie")
-		access, err := s.access(r.Context(), cookie.Value)
 		switch {
 		case err == nil:
 			r.Header.Set("Authorization", "Bearer "+access)
 		case errors.Is(err, ErrNoSession): // next refuses it, as one without a credential.
 			s.set(w, s.sessionCookie(), "", 0)
 		default:
-			s.log.WarnContext(r.Context(), "a session could not be checked", "error", err)
+			s.log.WarnContext(ctx, "a session could not be checked", "error", err)
 			w.Header().Set("Retry-After", "5")
 			identity.Refuse(w, http.StatusServiceUnavailable, "identity_unavailable", errors.New("your sign-in cannot be checked right now; try again shortly"))
 			return
@@ -342,7 +343,7 @@ func seal(cookie string, tokens identity.Tokens) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return aead.Seal(nil, nil, text, nil), nil
+	return aead.Seal(nil, nil, text, nil), nil //nolint:gosec // This cipher makes its own random nonce, and wants none.
 }
 
 func unseal(cookie string, sealed []byte) (tokens identity.Tokens, err error) {

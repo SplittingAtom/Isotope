@@ -84,6 +84,7 @@ func names(groups []group) []string {
 	return out
 }
 
+// Identify says who a credential belongs to, by introspection.
 func (c *Catalyst) Identify(ctx context.Context, credential string) (Identity, error) {
 	if credential == "" || len(credential) > maxCredential {
 		return Identity{}, ErrDenied
@@ -151,6 +152,7 @@ func (c *Catalyst) Identify(ctx context.Context, credential string) (Identity, e
 	return identity, nil
 }
 
+// Lookup finds an active person in the directory.
 func (c *Catalyst) Lookup(ctx context.Context, id string) (Person, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, c.config.URL+"/auth/directory/people/"+url.PathEscape(id), nil) //nolint:gosec // The address is the administrator's setting, not the caller's.
 	if err != nil {
