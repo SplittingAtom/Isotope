@@ -59,8 +59,13 @@ func (s *Store) SaveOperation(ctx context.Context, o Operation) error {
 	if o.Steps == nil {
 		o.Steps = []v1alpha1.OperationStep{}
 	}
-	_, err := s.pool.Exec(ctx, `INSERT INTO operations (name, project, database, type, requester_kind, requester_id, requester_name, agent, phase, message, steps, started_at, finished_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) ON CONFLICT DO NOTHING`,
+	// The end of a superuser credential by its time is no action of anybody, and is in the audit
+	// trail all the same.
+	_, err := s.pool.Exec(ctx, `WITH saved AS (INSERT INTO operations (name, project, database, type, requester_kind, requester_id, requester_name, agent, phase, message, steps, started_at, finished_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) ON CONFLICT DO NOTHING RETURNING *)
+		INSERT INTO audit (at, person_id, person_name, agent, token_id, action, project, database, target, detail, operation, outcome, message)
+		SELECT coalesce(finished_at, now()), '', requester_name, '', '', 'end-superuser-credential', project, database, '', message, name, 'done', '' FROM saved
+		WHERE type = 'superuser-end' AND requester_kind = 'system'`,
 		o.Name, o.Project, o.Database, string(o.Type), o.Requester.Kind, o.Requester.ID, o.Requester.Name, o.Requester.Agent, string(o.Phase), o.Message, o.Steps, o.StartedAt, o.Finish)
 	return err
 }

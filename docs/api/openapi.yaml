@@ -239,6 +239,7 @@ components:
             - read-only
             - read-write
             - owner
+            - superuser
           type: string
         application:
           $ref: "#/components/schemas/Application"
@@ -1272,6 +1273,22 @@ components:
       required:
         - statement
       type: object
+    NewSuperuserCredential:
+      additionalProperties: false
+      properties:
+        database:
+          description: The name of the database once more, to confirm it.
+          type: string
+        hours:
+          default: 1
+          description: How long it lasts, 24 at most.
+          format: int64
+          maximum: 24
+          minimum: 1
+          type: integer
+      required:
+        - database
+      type: object
     NewToken:
       additionalProperties: false
       properties:
@@ -1517,6 +1534,7 @@ components:
             - read-only
             - read-write
             - owner
+            - superuser
           type: string
         application:
           $ref: "#/components/schemas/Application"
@@ -5427,6 +5445,82 @@ paths:
       summary: Run one statement of SQL, within the limits of the installation. Every statement is recorded
       tags:
         - databases
+  /api/v1/projects/{project}/databases/{database}/superuser-credentials:
+    post:
+      operationId: issue-superuser-credential
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+        - description: Name of the database.
+          in: path
+          name: database
+          required: true
+          schema:
+            description: Name of the database.
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewSuperuserCredential"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonalCredential"
+          description: Created
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: Become a superuser of one database for at most a day, as a platform administrator, when nothing else will do. The answer has the password, once. Not for agents
+      tags:
+        - credentials
   /api/v1/projects/{project}/databases/{database}/top-queries:
     get:
       operationId: list-top-queries

@@ -34,7 +34,7 @@ test("a member gives an application a credential, replaces its password and revo
   await expect(row).toHaveCount(0);
 });
 
-test("one click opens a database to where the person is, and shows a connection string once", async ({ page }) => {
+test("one click opens a database to where the person is, and shows a connection string once", async ({ page, browser }) => {
   test.slow(); // Three changes, one after the other.
   await signIn(page, "member", connect);
   const outside = region(page, "Your own computer");
@@ -72,6 +72,33 @@ test("one click opens a database to where the person is, and shows a connection 
   await page.getByLabel("Another address, or a range").fill("203.0.113.9");
   await outside.getByRole("button", { name: "Add", exact: true }).click();
   await expect(outside.getByRole("button", { name: "Remove 203.0.113.9" })).toBeEnabled();
+
+  // An administrator can be a superuser for a while, after typing the database's name.
+  await expect(region(page, "Superuser access")).toHaveCount(0);
+  const admin = await (await browser.newContext()).newPage();
+  await signIn(admin, "admin", connect);
+  const emergency = region(admin, "Superuser access");
+  await emergency.getByLabel("Ends after, in hours").fill("25");
+  await expect(emergency.getByRole("button", { name: "Become a superuser" })).toBeDisabled();
+  await emergency.getByLabel("Ends after, in hours").fill("2");
+  await accessible(admin);
+  await emergency.getByRole("button", { name: "Become a superuser" }).click();
+  const asked = admin.getByRole("alertdialog", { name: "Become a superuser of desk?" });
+  await expect(asked.getByRole("button", { name: "Become a superuser" })).toBeDisabled();
+  await asked.getByLabel("Type desk to confirm").fill("desk");
+  await accessible(admin);
+  await admin.keyboard.press("Enter");
+  await expect(emergency.getByTestId("connection-string")).toContainText(/^postgresql:\/\/cred_superuser-.+@desk\.connect\.db/);
+  await emergency.getByRole("button", { name: "Done" }).click();
+  await admin.getByRole("button", { name: /^Revoke superuser-/ }).click();
+  await admin.getByRole("button", { name: "Revoke credential" }).click();
+  await expect(admin.getByRole("alertdialog")).toHaveCount(0); // Nothing behind it is there for a reader until then.
+  await expect(admin.getByRole("row", { name: /superuser-/ })).toHaveCount(0);
+  await admin.getByRole("link", { name: "History", exact: true }).click();
+  await expect(admin.getByRole("row", { name: /^End of superuser access/ })).toContainText("was revoked before its time");
+  await expect(admin.getByRole("row", { name: /^Superuser access/ })).toContainText("ends at");
+  await accessible(admin);
+  await admin.context().close();
 
   await outside.getByRole("button", { name: "Switch off access from outside" }).click();
   await accessible(page);

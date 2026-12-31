@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"fmt"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/splittingatom/isotope/api/v1alpha1"
 	"github.com/splittingatom/isotope/internal/history"
 	"github.com/splittingatom/isotope/internal/identity"
+	"github.com/splittingatom/isotope/internal/operation"
 	"github.com/splittingatom/isotope/internal/project"
 )
 
@@ -38,7 +40,7 @@ type Credential struct {
 	Project     string       `json:"project"`
 	Database    string       `json:"database"`
 	Name        string       `json:"name"`
-	Access      string       `json:"access" enum:"read-only,read-write,owner"`
+	Access      string       `json:"access" enum:"read-only,read-write,owner,superuser"`
 	Role        string       `json:"role,omitempty" doc:"What it is called in the database, and so in its logs."`
 	Application *Application `json:"application,omitempty" doc:"The Secret an application reads it from."`
 	Person      *Owner       `json:"person,omitempty" doc:"Whom it was shown to."`
@@ -59,6 +61,12 @@ type NewCredential struct {
 type NewPersonalCredential struct {
 	Access string `json:"access" enum:"read-only,read-write,owner"`
 	Hours  int    `json:"hours,omitempty" minimum:"1" doc:"How long it lasts. Left out, it is what the administrator set, usually 8."`
+}
+
+// NewSuperuserCredential asks for the rights of a superuser for the caller.
+type NewSuperuserCredential struct {
+	Database string `json:"database" doc:"The name of the database once more, to confirm it."`
+	Hours    int    `json:"hours,omitempty" minimum:"1" maximum:"24" default:"1" doc:"How long it lasts, 24 at most."`
 }
 
 // PersonalCredential is the one answer that has a password. It is given once.
@@ -204,6 +212,30 @@ func (s *server) credentials(api huma.API) {
 			}
 			return s.personal(ctx, in.Project, db, name, in.Body)
 		})
+	add(api, s, "credentials", "issue-superuser-credential", http.MethodPost, "/projects/{project}/databases/{database}/superuser-credentials", "Become a superuser of one database for at most a day, as a platform administrator, when nothing else will do. The answer has the password, once. Not for agents", http.StatusCreated,
+		func(ctx context.Context, in *struct {
+			OnDatabase
+			Body NewSuperuserCredential
+		}) (*body[PersonalCredential], error) {
+			name := "superuser-" + strings.ToLower(rand.Text()[:10])
+			hours := cmp.Or(in.Body.Hours, 1)
+			note(ctx, func(e *history.Entry) { e.Target, e.Detail = name, fmt.Sprintf("superuser, for %d hours", hours) })
+			who := caller(ctx)
+			if err := s.administer(ctx); err != nil {
+				return nil, err
+			}
+			if who.Agent != "" || who.TokenID != "" {
+				return nil, refuse(http.StatusForbidden, "only a person can be a superuser, and this request comes from %q, an agent or a program", who.Agent)
+			}
+			db, err := s.database(ctx, in.Project, in.Database, identity.ManageDatabase)
+			if err != nil {
+				return nil, err
+			}
+			if in.Body.Database != in.Database {
+				return nil, badField("database", "to confirm it, give the name of the database, %q", in.Database)
+			}
+			return s.personal(ctx, in.Project, db, name, NewPersonalCredential{Access: string(v1alpha1.AccessSuperuser), Hours: hours})
+		})
 	add(api, s, "credentials", "rotate-credential", http.MethodPost, "/projects/{project}/databases/{database}/credentials/{credential}/rotate", "Replace the password in the role and in the Secret. The application uses it from its next start", http.StatusOK,
 		func(ctx context.Context, in *OnCredential) (*body[Credential], error) {
 			var c *v1alpha1.Credential
@@ -225,6 +257,14 @@ func (s *server) credentials(api huma.API) {
 			c, err := s.credential(ctx, in, identity.ManageDatabase)
 			if err != nil {
 				return nil, err
+			}
+			if c.Spec.Access == v1alpha1.AccessSuperuser {
+				// The history of the database says who ended it.
+				before := c.DeepCopy()
+				operation.Stamp(c, operation.Request{Operation: operation.Name(c, operation.SuperuserEnd), Type: v1alpha1.OperationSuperuserEnd, Requester: requester(caller(ctx))})
+				if err := s.Client.Patch(ctx, c, client.MergeFrom(before)); err != nil {
+					return nil, err
+				}
 			}
 			return nil, s.Client.Delete(ctx, c, client.Preconditions{UID: &c.UID})
 		})
@@ -305,6 +345,9 @@ func (s *server) personal(ctx context.Context, in string, db *v1alpha1.Database,
 	}
 	life := time.Duration(cmp.Or(asked.Hours, int(*limits.Status.InForce.CredentialHours))) * time.Hour
 	c := newCredential(ctx, db, name, asked.Access)
+	if c.Spec.Access == v1alpha1.AccessSuperuser {
+		operation.StampNew(c, v1alpha1.OperationSuperuser, requester(caller(ctx)))
+	}
 	c.Spec.Person = &v1alpha1.PersonTarget{UserID: caller(ctx).Person.ID, ExpiresAt: metav1.NewTime(time.Now().Add(life)), Verifier: verifier}
 	if err := s.Client.Create(ctx, c); err != nil {
 		return nil, err

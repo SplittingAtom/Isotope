@@ -1,10 +1,14 @@
 package api_test
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -12,6 +16,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/splittingatom/isotope/api/v1alpha1"
+	"github.com/splittingatom/isotope/internal/engine/postgres"
 )
 
 // credentials issues, rotates and revokes on the database "guarded", and returns every password
@@ -141,7 +146,112 @@ func (w *world) credentials(t *testing.T) (secrets []string) {
 		}
 	})
 
-	if t.Failed() || len(secrets) != 3 {
+	t.Run("a superuser", func(t *testing.T) {
+		const become = "/projects/shop/databases/guarded/superuser-credentials"
+		w.server.Roles(t.Context(), w.kube)
+		for key, want := range map[string]int{"key-member": 403, "key-owner": 403, "key-viewer": 403} {
+			call(t, key, "POST", become, `{"database":"guarded"}`, want)
+		}
+		for asked, want := range map[string]string{`{"database":"garded"}`: `give the name of the database, \"guarded\"`, `{"database":"guarded","hours":25}`: "24", `{}`: "database"} {
+			if a := call(t, "key-admin", "POST", become, asked, 422); !strings.Contains(a.text, want) {
+				t.Errorf("%s: %s", asked, a.text)
+			}
+		}
+		token, _ := w.must(t, "key-admin", "POST", "/tokens", `{"name":"program","limits":{"project":"shop"},"expiresInDays":1}`, 201).at("secret").(string)
+		call(t, token, "POST", become, `{"database":"guarded"}`, 403)
+
+		login := func(user, password string) *pgx.Conn {
+			t.Helper()
+			conn, err := w.server.As(t.Context(), "guarded", user, password)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = conn.Close(context.WithoutCancel(t.Context())) })
+			return conn
+		}
+		super := func(conn *pgx.Conn) (is bool, err error) {
+			err = conn.QueryRow(t.Context(), "select current_setting('is_superuser')::bool").Scan(&is)
+			return is, err
+		}
+		a := w.must(t, "key-admin", "POST", become, `{"database":"guarded","hours":2}`, 201)
+		user, _ := a.at("user").(string)
+		shown, _ := a.at("password").(string)
+		secrets = append(secrets, shown)
+		if a.at("access") != "superuser" {
+			t.Errorf("the access is %v", a.at("access"))
+		}
+		conn := login(user, shown)
+		if is, err := super(conn); err != nil || !is {
+			t.Errorf("a superuser: %t, %v", is, err)
+		}
+		if _, err := conn.Exec(t.Context(), "create table made_by_a_superuser (x int)"); err != nil {
+			t.Error(err)
+		}
+		// Its end, before its time.
+		name, _ := a.at("name").(string)
+		call(t, "key-admin", "DELETE", all+"/"+name, "", 204)
+		eventually(t, "it to be gone", func() string {
+			if a := w.call(t, "key-admin", "GET", all+"/"+name, ""); a.status != 404 {
+				return "it is still there: " + a.text
+			}
+			return ""
+		})
+		if works(user, shown) || conn.Ping(t.Context()) == nil {
+			t.Error("the password or a session still works")
+		}
+
+		// And by its time, with a session that is open.
+		verifier, err := postgres.New().Verifier("by the clock")
+		if err != nil {
+			t.Fatal(err)
+		}
+		short := &v1alpha1.Credential{ObjectMeta: metav1.ObjectMeta{Namespace: "iso-shop", Name: "superuser-short"}, Spec: v1alpha1.CredentialSpec{Database: "guarded", Access: v1alpha1.AccessSuperuser,
+			Person: &v1alpha1.PersonTarget{UserID: "admin", ExpiresAt: metav1.NewTime(time.Now().Add(6 * time.Second)), Verifier: verifier}}}
+		create(short)
+		eventually(t, "it to work", func() string {
+			if err := w.kube.Get(t.Context(), client.ObjectKeyFromObject(short), short); err != nil || short.Status.Phase != v1alpha1.PhaseReady {
+				return fmt.Sprintf("%+v, %v", short.Status, err)
+			}
+			return ""
+		})
+		conn = login("cred_superuser-short", "by the clock")
+		eventually(t, "it to end", func() string {
+			if conn.Ping(t.Context()) == nil || works("cred_superuser-short", "by the clock") {
+				return "it goes on"
+			}
+			return ""
+		})
+		long := short.DeepCopy()
+		long.ObjectMeta = metav1.ObjectMeta{Namespace: "iso-shop", Name: "superuser-long"}
+		long.Spec.Person.ExpiresAt = metav1.NewTime(time.Now().Add(25 * time.Hour))
+		if err := w.kube.Create(t.Context(), long); err == nil || !strings.Contains(err.Error(), "within 24 hours") {
+			t.Errorf("for more than a day: %v", err)
+		}
+		long.Spec.Person, long.Spec.Application = nil, &v1alpha1.ApplicationTarget{Namespace: "web", SecretName: "root"}
+		if err := w.kube.Create(t.Context(), long); err == nil || !strings.Contains(err.Error(), "only a person can be a superuser") {
+			t.Errorf("for an application: %v", err)
+		}
+
+		// The history of the database and the audit trail have both, once.
+		eventually(t, "the records", func() string {
+			history, audit := w.must(t, "key-member", "GET", "/projects/shop/operations?database=guarded&limit=100", "", 200).text, w.must(t, "key-admin", "GET", "/audit?limit=200", "", 200).text
+			for text, in := range map[string]string{
+				`"type":"superuser"`: history, name + " ends at ": history, "superuser-short ends at ": history,
+				name + " was revoked before its time": history, "The time of the superuser credential superuser-short was over": history,
+				`"action":"issue-superuser-credential"`: audit, `"action":"end-superuser-credential"`: audit,
+			} {
+				if !strings.Contains(in, text) {
+					return "there is no " + text
+				}
+			}
+			if n := strings.Count(audit, `"action":"end-superuser-credential"`); n != 1 {
+				return fmt.Sprintf("the end is in the audit trail %d times", n)
+			}
+			return ""
+		})
+	})
+
+	if t.Failed() || len(secrets) != 4 {
 		t.Fatalf("there were %d passwords", len(secrets))
 	}
 	var kept v1alpha1.CredentialList

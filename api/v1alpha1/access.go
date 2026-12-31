@@ -10,7 +10,12 @@ const (
 	AccessReadOnly  Access = "read-only"
 	AccessReadWrite Access = "read-write"
 	AccessOwner     Access = "owner"
+	// AccessSuperuser has no limits inside the database. A person gets it for a short time.
+	AccessSuperuser Access = "superuser"
 )
+
+// MaxSuperuserHours is the longest that somebody can be a superuser (R-CONN-8).
+const MaxSuperuserHours = 24
 
 // Credential is a role of its own in one database, for one consumer. No password is ever in
 // it: an application's goes into a Secret, and a person's is shown once by the API.
@@ -35,12 +40,13 @@ type Credential struct {
 //
 // +kubebuilder:validation:XValidation:rule="has(self.application) != has(self.person)",message="a credential is for exactly one consumer: set either application or person"
 // +kubebuilder:validation:XValidation:rule="has(self.application) == has(oldSelf.application)",message="the consumer of a credential cannot change; issue another"
+// +kubebuilder:validation:XValidation:rule="self.access != 'superuser' || has(self.person)",message="only a person can be a superuser, for a limited time"
 type CredentialSpec struct {
 	// Database in the same project.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="the database of a credential cannot change; issue another"
 	Database string `json:"database"`
-	// +kubebuilder:validation:Enum=read-only;read-write;owner
+	// +kubebuilder:validation:Enum=read-only;read-write;owner;superuser
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="the access of a credential cannot change; issue another"
 	Access Access `json:"access"`
 	// Application receives the credential as a Secret in its namespace.

@@ -194,7 +194,11 @@ func TestAccess(t *testing.T) {
 	t.Run("a restored database has no credentials of its source", func(t *testing.T) {
 		give(t, "cred_app", v1alpha1.AccessOwner, "one", nil)
 		give(t, "cred_reader", v1alpha1.AccessReadOnly, "two", nil)
-		if err := clean(ctx, isotope, "my-app"); err != nil {
+		roles, err := credentialRoles(ctx, isotope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := clean(ctx, isotope, "my-app", roles); err != nil {
 			t.Fatal(err)
 		}
 		var left int

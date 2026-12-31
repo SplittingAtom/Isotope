@@ -248,6 +248,9 @@ func (p postgres) Grant(ctx context.Context, c client.Client, db *v1alpha1.Datab
 			return errors.New("the credentials that came with the restored data are not removed yet")
 		}
 	}
+	if login.Access == v1alpha1.AccessSuperuser {
+		return p.raise(ctx, c, db, login)
+	}
 	conn, err := p.open(ctx, c, db, "")
 	if err != nil {
 		return err
@@ -311,6 +314,10 @@ func grant(ctx context.Context, conn *pgx.Conn, database string, login engine.Lo
 			// It acts as the owner from the start, so what it makes is the owner's and stays when the
 			// credential goes.
 			statements = append(statements, "GRANT "+owner+" TO "+role, "ALTER ROLE "+role+" SET role TO "+literal(database))
+		case v1alpha1.AccessSuperuser:
+			// The rest of its rights come from the operator. It acts as itself, because acting as the
+			// owner would take them away.
+			statements = append(statements, "GRANT "+owner+" TO "+role)
 		default:
 			return fmt.Errorf("there is no access %q", login.Access)
 		}
@@ -333,6 +340,9 @@ func (p postgres) Revoke(ctx context.Context, c client.Client, db *v1alpha1.Data
 		return err
 	}
 	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
+	if err := p.lower(ctx, c, conn, db, role); err != nil {
+		return err
+	}
 	if err := revoke(ctx, conn, inside(db), role); err != nil {
 		return err
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	corev1 "k8s.io/api/core/v1"
@@ -135,4 +136,36 @@ func run(ctx context.Context, server, database string, statements []string) erro
 		}
 	}
 	return nil
+}
+
+// Roles has it look after the roles that Isotope gives and takes a superuser's rights, for as long
+// as the test. The client may write what the operator writes.
+func (o *Operator) Roles(ctx context.Context, c client.Client) {
+	go func() {
+		for ; ctx.Err() == nil; time.Sleep(100 * time.Millisecond) {
+			all := &unstructured.UnstructuredList{}
+			all.SetGroupVersionKind(schema.GroupVersionKind{Group: "postgresql.cnpg.io", Version: "v1", Kind: "DatabaseRoleList"})
+			if err := c.List(ctx, all); err != nil {
+				continue
+			}
+			for i := range all.Items {
+				role := &all.Items[i]
+				text := func(path ...string) string { s, _, _ := unstructured.NestedString(role.Object, path...); return s }
+				seen, _, _ := unstructured.NestedInt64(role.Object, "status", "observedGeneration")
+				o.mu.Lock()
+				server := o.servers[text("spec", "cluster", "name")]
+				o.mu.Unlock()
+				if server == "" || text("spec", "passwordSecret", "name") != "" || seen == role.GetGeneration() {
+					continue
+				}
+				rights := " nosuperuser nologin password null"
+				if super, _, _ := unstructured.NestedBool(role.Object, "spec", "superuser"); super {
+					rights = " superuser login valid until '" + text("spec", "validUntil") + "'"
+				}
+				applied := run(ctx, server, "postgres", []string{"alter role " + pgx.Identifier{text("spec", "name")}.Sanitize() + rights}) == nil
+				role.Object["status"] = map[string]any{"applied": applied, "observedGeneration": role.GetGeneration()}
+				_ = c.Status().Update(ctx, role) // It is looked at again.
+			}
+		}
+	}()
 }

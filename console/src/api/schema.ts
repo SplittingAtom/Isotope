@@ -529,6 +529,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project}/databases/{database}/superuser-credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Become a superuser of one database for at most a day, as a platform administrator, when nothing else will do. The answer has the password, once. Not for agents */
+        post: operations["issue-superuser-credential"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project}/databases/{database}/top-queries": {
         parameters: {
             query?: never;
@@ -915,7 +932,7 @@ export interface components {
         };
         Credential: {
             /** @enum {string} */
-            access: "read-only" | "read-write" | "owner";
+            access: "read-only" | "read-write" | "owner" | "superuser";
             /** @description The Secret an application reads it from. */
             application?: components["schemas"]["Application"];
             /** Format: date-time */
@@ -1438,6 +1455,16 @@ export interface components {
             /** @description One statement of SQL. */
             statement: string;
         };
+        NewSuperuserCredential: {
+            /** @description The name of the database once more, to confirm it. */
+            database: string;
+            /**
+             * Format: int64
+             * @description How long it lasts, 24 at most.
+             * @default 1
+             */
+            hours: number;
+        };
         NewToken: {
             /** Format: int64 */
             expiresInDays: number;
@@ -1548,7 +1575,7 @@ export interface components {
         };
         PersonalCredential: {
             /** @enum {string} */
-            access: "read-only" | "read-write" | "owner";
+            access: "read-only" | "read-write" | "owner" | "superuser";
             /** @description The Secret an application reads it from. */
             application?: components["schemas"]["Application"];
             /** Format: date-time */
@@ -5864,6 +5891,98 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SQLResult"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "issue-superuser-credential": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name of the project. */
+                project: string;
+                /** @description Name of the database. */
+                database: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewSuperuserCredential"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalCredential"];
                 };
             };
             /** @description Unauthorized */

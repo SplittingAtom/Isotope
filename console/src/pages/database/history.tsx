@@ -58,7 +58,7 @@ function Entry({ operation: o }: { operation: Operation }) {
     <tr>
       <th scope="row" className="font-medium">
         {operations[o.type] ?? capital(o.type)}
-        {o.message && o.phase !== "Succeeded" && <p className="mt-0.5 max-w-prose text-xs font-normal text-pretty text-muted-foreground">{o.message}</p>}
+        {o.message && (o.phase !== "Succeeded" || o.type.startsWith("superuser")) && <p className="mt-0.5 max-w-prose text-xs font-normal text-pretty text-muted-foreground">{o.message}</p>}
       </th>
       <td>
         <Status {...operationStatus(o.phase)} />

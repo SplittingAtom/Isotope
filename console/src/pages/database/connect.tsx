@@ -2,11 +2,11 @@ import { type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import { toast } from "sonner";
 import { type Credential, type Database, type PersonalCredential, said, saidOther } from "../../api/client";
-import { useAdmitted, useConnectionOptions, useCredentials, useIssue, useIssuePersonal, useRevoke, useRotate } from "../../api/connect";
+import { useAdmitted, useBecomeSuperuser, useConnectionOptions, useCredentials, useIssue, useIssuePersonal, useRevoke, useRotate } from "../../api/connect";
 import { isBusy, useChangeDatabase, useMe } from "../../api/queries";
 import { range, spoken } from "../../lib/range";
 import { thingStatus } from "../../lib/status";
-import { access, at } from "../../lib/words";
+import { access, accessLabel, at } from "../../lib/words";
 import { Address } from "../../ui/address";
 import { Button } from "../../ui/button";
 import { CopyButton } from "../../ui/copy";
@@ -20,7 +20,7 @@ import { Status } from "../../ui/status";
 import { Actions, Table } from "../../ui/table";
 import { useThis } from "./database";
 
-type Access = Credential["access"];
+type Access = Exclude<Credential["access"], "superuser">;
 const accesses = Object.entries(access).map(([value, { label, about }]) => ({ value, label, about }));
 
 /** How to get at a database: for applications in the cluster, and for a person's own computer. */
@@ -53,6 +53,7 @@ export function ConnectPage() {
       </Part>
       <Credentials db={db} />
       <Outside db={db} />
+      <Superuser db={db} />
     </div>
   );
 }
@@ -121,7 +122,7 @@ function Credentials({ db }: { db: Database }) {
                   </>
                 )}
               </td>
-              <td>{access[c.access].label}</td>
+              <td>{accessLabel(c.access)}</td>
               <td>
                 <Status {...thingStatus(c.status)} />
                 {c.status.phase === "Failed" && <p className="max-w-xs text-xs text-pretty text-muted-foreground">{c.status.message}</p>}
@@ -360,6 +361,65 @@ function Personal({ db, hours, most }: { db: Database; hours: number; most: numb
         </div>
       </Form>
     </div>
+  );
+}
+
+/** Break-glass: what no other access can do, for an administrator, one database and a short time. */
+function Superuser({ db }: { db: Database }) {
+  const { data: me } = useMe();
+  const [issued, setIssued] = useState<PersonalCredential>();
+  const [asking, setAsking] = useState(false);
+  const [life, setLife] = useState("1");
+  const become = useBecomeSuperuser(db);
+  const hours = Number(life);
+  if (!me?.administrator) return null;
+  return (
+    <Part title="Superuser access" about="For an emergency that no other access can solve. It is for you alone and this database only, lasts a day at most, and is in the database's history and the audit trail.">
+      <Panel className="p-5">
+        {issued ? (
+          <Shown credential={issued} onDone={() => setIssued(undefined)} />
+        ) : !db.endpoints?.external ? (
+          <p className="text-sm text-muted-foreground">It needs access from outside the cluster, which is off for this database.</p>
+        ) : (
+          <form
+            noValidate
+            className="flex flex-wrap items-end gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              become.reset();
+              setAsking(true);
+            }}
+          >
+            <Field label="Ends after, in hours" hint="24 at most." className="w-48">
+              <Input inputMode="numeric" value={life} onValueChange={setLife} className="tabular-nums" />
+            </Field>
+            <Button type="submit" intent="destructive" disabled={isBusy(db) || !Number.isInteger(hours) || hours < 1 || hours > 24}>
+              Become a superuser
+            </Button>
+          </form>
+        )}
+        <Confirm
+          open={asking}
+          onClose={() => setAsking(false)}
+          title={`Become a superuser of ${db.name}?`}
+          action="Become a superuser"
+          destructive
+          typing={db.name}
+          busy={become.isPending}
+          error={become.error?.message}
+          onConfirm={() =>
+            become.mutate(hours, {
+              onSuccess: (made) => {
+                setIssued(made);
+                setAsking(false);
+              },
+            })
+          }
+        >
+          A superuser can change and remove everything in the database, also what Isotope needs to look after it. What you change stays when the access ends.
+        </Confirm>
+      </Panel>
+    </Part>
   );
 }
 

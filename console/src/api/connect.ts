@@ -37,6 +37,15 @@ export function useIssuePersonal(db: Database) {
   });
 }
 
+export function useBecomeSuperuser(db: Database) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (hours: number) => body(api.POST("/api/v1/projects/{project}/databases/{database}/superuser-credentials", { params: { path: of(db) }, body: { database: db.name, hours } })),
+    gcTime: 0, // As above.
+    onSuccess: () => client.invalidateQueries({ queryKey: key(db) }),
+  });
+}
+
 export function useRotate(db: Database) {
   const client = useQueryClient();
   return useMutation({
