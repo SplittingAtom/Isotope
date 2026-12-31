@@ -258,6 +258,11 @@ func TestAccess(t *testing.T) {
 		if len(r.Columns) != 3 || r.Columns[0] != (engine.Column{Name: "id", Type: "int4"}) || r.Command != "SELECT 1" || r.Cut {
 			t.Errorf("%+v", r)
 		}
+		// Postgres logs none of it, neither whole nor in a message, and nobody can turn that on again.
+		for _, access := range []v1alpha1.Access{reads, writes, owns} {
+			works(access, "select current_setting('log_min_error_statement'), current_setting('log_min_messages'), current_setting('log_statement')", "panic,fatal,none", 1)
+			refused(access, "set log_min_error_statement to error", engine.NotAllowed, "42501")
+		}
 		if r := works(reads, "select id from shop order by id", "1,2,3", 3); !r.Cut {
 			t.Error("it does not say that there is more")
 		}

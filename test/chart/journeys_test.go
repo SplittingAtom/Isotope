@@ -3,6 +3,7 @@
 package chart
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -31,13 +32,14 @@ type journeys struct {
 	address string
 	mu      sync.Mutex
 	behind  map[string]*url.URL
+	*evidence
 }
 
 // front listens at that address, before there is anything behind it: the installation has to
 // be told its address.
 func (j *journeys) front(t *testing.T) {
 	t.Helper()
-	server := httptest.NewServer(&httputil.ReverseProxy{ErrorLog: log.New(io.Discard, "", 0), Rewrite: func(r *httputil.ProxyRequest) {
+	server := httptest.NewServer(&httputil.ReverseProxy{ErrorLog: log.New(io.Discard, "", 0), ModifyResponse: j.evidence.listen, Rewrite: func(r *httputil.ProxyRequest) {
 		part := "isotope-console"
 		if path := r.In.URL.Path; strings.HasPrefix(path, "/api/") {
 			part = "isotope-api"
@@ -51,6 +53,7 @@ func (j *journeys) front(t *testing.T) {
 		}
 		r.SetXForwarded()
 		r.Out.Host = r.In.Host
+		r.Out.Header.Set("Accept-Encoding", "identity")
 	}})
 	t.Cleanup(server.Close)
 	j.address = server.URL
@@ -172,7 +175,7 @@ func (a agent) follow(t *testing.T, tool string, in map[string]any) {
 // TestJourneys does what people and agents do with an installation. Nothing but the product takes
 // part, apart from Catalyst, which a stand-in plays.
 func TestJourneys(t *testing.T) {
-	j := &journeys{site: open(t, "isotope-chart-journeys")}
+	j := &journeys{site: open(t, "isotope-chart-journeys"), evidence: &evidence{secrets: map[string]string{}, said: map[string]*bytes.Buffer{}}}
 	j.front(t)
 	j.catalyst.Set(func(c *catalysttest.Catalyst) {
 		c.Resource = j.address
@@ -181,10 +184,11 @@ func TestJourneys(t *testing.T) {
 			c.Credentials["key-"+id] = catalysttest.Credential{TokenType: "personal_key", PersonID: id}
 		}
 	})
-	if out, err := j.helm(t, "one"); err != nil {
+	if out, err := j.helm(t, "one", "external.domain=db.example.com"); err != nil {
 		t.Fatalf("%v\n%s\n%s", err, out, j.kubectl(t, "", "get", "pods", "-A"))
 	}
 	j.enlarge(t)
+	j.watch(t)
 	j.serve(t)
 
 	j.kubectl(t, "", "create", "namespace", "web")
@@ -206,6 +210,7 @@ func TestJourneys(t *testing.T) {
 	t.Run("an agent with an MCP client and nothing else", j.agentAlone)
 	t.Run("without Catalyst, databases serve and nobody gets in", j.withoutCatalyst)
 	t.Run("without Isotope, databases serve, fail over and archive", j.withoutIsotope)
+	t.Run("no secret is anywhere it should not be", j.noSecrets)
 
 	if os.Getenv("HOLD") != "" {
 		t.Logf("the console is at %s, Catalyst at %s; accounts: admin, owner, member", j.address, j.catalyst.URL)
@@ -255,7 +260,7 @@ func (j *journeys) browserAlone(t *testing.T) {
 	t.Logf("people can sign in %s after the installation", time.Since(began).Round(time.Second))
 	run := exec.CommandContext(t.Context(), "npx", "playwright", "test", "--grep", "@journey", "--output", "test-results/journey")
 	run.Dir, run.Stdout, run.Stderr = "../../console", os.Stdout, os.Stderr
-	run.Env = append(os.Environ(), "CONSOLE_URL="+j.address, "STORE_ADDRESS="+j.storeAddress(t), "STORE_KEY="+j.id, "STORE_SECRET="+j.secret)
+	run.Env = append(os.Environ(), "CONSOLE_URL="+j.address, "STORE_ADDRESS="+j.storeAddress(t), "STORE_KEY="+j.id, "STORE_SECRET="+j.site.secret)
 	if err := run.Run(); err != nil {
 		t.Error(err)
 	}

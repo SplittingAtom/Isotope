@@ -212,7 +212,7 @@ func explained(err error, limit time.Duration) error {
 	if pg.Code == "25006" || pg.Code == "42501" {
 		kind = engine.NotAllowed
 	}
-	return &engine.SQLError{Kind: kind, Code: pg.Code, Message: pg.Message, Detail: pg.Detail, Hint: pg.Hint, Position: int(pg.Position)}
+	return &engine.SQLError{Kind: kind, Code: pg.Code, Message: hush(pg.Message), Detail: hush(pg.Detail), Hint: hush(pg.Hint), Position: int(pg.Position)}
 }
 
 func tooLong(limit time.Duration) error {

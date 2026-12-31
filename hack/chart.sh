@@ -30,6 +30,15 @@ nodes: [{role: control-plane}, {role: worker}, {role: worker}]
 Y
   "$bin/kind" load docker-image --name "$name" "${images[@]}" -q
 done
+if [ "${clusters[0]}" = isotope-chart-journeys ]; then
+  # Access from outside goes through Traefik. Its resource types are enough here, as nobody connects.
+  traefik=https://raw.githubusercontent.com/traefik/traefik/v3.8.1/docs/content/reference/dynamic-configuration/kubernetes-crd-definition-v1.yml
+  manifest=$(mktemp)
+  curl -fsSL --retry 3 "$traefik" -o "$manifest"
+  echo "bd5d1fe7fd51d2c16c03fb102b13c83f6e0286d76ab5d0d6d097445c4133a483  $manifest" | sha256sum -c --quiet
+  kubectl --kubeconfig "$bin/isotope-chart-journeys.kubeconfig" apply --server-side -f "$manifest" >/dev/null
+  rm "$manifest"
+fi
 # This machine, as pods see it. The stand-in for Catalyst listens there.
 CHART_HOST=$(docker network inspect kind -f '{{range .IPAM.Config}}{{println .Gateway}}{{end}}' | grep -m1 '^[0-9.]\+$')
 export CHART_HOST CHART_OPERATOR_BEFORE=${CHART_OPERATOR_BEFORE-1.30.2} CHART_PLUGIN_BEFORE=${CHART_PLUGIN_BEFORE-v0.15.1}
