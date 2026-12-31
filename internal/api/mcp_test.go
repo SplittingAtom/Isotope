@@ -213,12 +213,13 @@ func TestAgent(t *testing.T) {
 	}
 
 	// Its data, as far as the person may.
-	member.do(t, "run_sql_write", on(map[string]any{"statement": "create table notes (id int, body text)"}))
+	member.do(t, "run_sql_write", on(map[string]any{"statement": "create table notes (id int primary key, body text)"}))
+	member.do(t, "run_sql_write", on(map[string]any{"statement": "create index by_body on notes (body)"}))
 	member.do(t, "run_sql_write", on(map[string]any{"statement": "insert into notes values (1, 'one'), (2, 'two')"}))
-	if got := text(member.do(t, "run_sql", on(map[string]any{"statement": "select id from notes order by id", "maxRows": 1}))); !strings.Contains(got, `"rows":[["1"]]`) || !strings.Contains(got, `"truncated":true`) {
+	if got := text(member.do(t, "run_sql", on(map[string]any{"statement": "select id from notes order by id", "maxRows": 1}))); !strings.Contains(got, `"rows":[["1"]]`) || !strings.Contains(got, `"truncated":true`) || !strings.Contains(got, "cut short after 1 row") {
 		t.Error(got)
 	}
-	if got := text(member.do(t, "describe_schema", on(map[string]any{"table": "notes"}))); !strings.Contains(got, `"name":"body"`) {
+	if got := text(member.do(t, "describe_schema", on(map[string]any{"table": "notes"}))); !strings.Contains(got, `"name":"body"`) || !strings.Contains(got, `"primaryKey":["id"]`) || !strings.Contains(got, "CREATE INDEX by_body") {
 		t.Error(got)
 	}
 	if got := text(member.do(t, "list_statements", on(nil))); !strings.Contains(got, `"agent":"coding agent"`) || !strings.Contains(got, `insert into notes`) {
@@ -270,7 +271,7 @@ func TestAgent(t *testing.T) {
 	if _, refused := other.try(t, "run_sql", on(map[string]any{"statement": "delete from notes"})); !strings.Contains(refused, "you may only read") {
 		t.Error(refused)
 	}
-	if _, refused := other.try(t, "run_sql_write", on(map[string]any{"statement": "delete from notes"})); !strings.Contains(refused, "you may only read") {
+	if _, refused := other.try(t, "run_sql_write", on(map[string]any{"statement": "delete from notes"})); !strings.Contains(refused, "you may only read") || !strings.Contains(refused, "whoever manages it can let you change data") {
 		t.Error(refused)
 	}
 	if got := text(member.do(t, "list_operations", map[string]any{"project": "shop", "limit": 200})); strings.Contains(got, "Person member2") || !strings.Contains(got, `"agent":"coding agent"`) {
