@@ -191,17 +191,20 @@ func TestMinorUpgrades(t *testing.T) {
 
 	t.Run("pods are replaced only in the window", func(t *testing.T) {
 		until(t, "the pods to be let go", func(*v1alpha1.Database) bool { return !held(t) })
-		// The time it was let go is long past.
-		var running cnpgv1.Cluster
-		if err := c.Get(t.Context(), key, &running); err != nil {
-			t.Fatal(err)
-		}
-		running.Annotations["isotope.splittingatom.io/released-at"] = "2026-01-01T00:00:00Z"
-		if err := c.Update(t.Context(), &running); err != nil {
-			t.Fatal(err)
-		}
 		set(time.Date(2027, 1, 27, 12, 0, 0, 0, time.UTC))
-		until(t, "the pods to be held", func(*v1alpha1.Database) bool { return held(t) })
+		until(t, "the pods to be held", func(*v1alpha1.Database) bool {
+			// The time it was let go is long past. The controller may write back what it had read before.
+			const released, past = "isotope.splittingatom.io/released-at", "2026-01-01T00:00:00Z"
+			var running cnpgv1.Cluster
+			if err := c.Get(t.Context(), key, &running); err != nil {
+				t.Fatal(err)
+			}
+			if running.Annotations[released] != past {
+				running.Annotations[released] = past
+				_ = c.Update(t.Context(), &running) // It is looked at again.
+			}
+			return held(t)
+		})
 		set(time.Date(2027, 1, 30, 4, 45, 0, 0, time.UTC))
 		until(t, "the pods to be let go in the next window", func(*v1alpha1.Database) bool { return !held(t) })
 	})
