@@ -2,9 +2,11 @@
 # Runs the end-to-end tests: Isotope's controller and the real CloudNativePG on a throwaway
 # three-node cluster. Arguments go to "go test", such as -run TestDatabases.
 # KEEP=1 leaves the cluster for the next run, which then starts at once.
+# E2E_STORE_MANIFEST is another object store to make than RustFS. With E2E_BUCKET none is made, and
+# backups go to that bucket, below E2E_PREFIX, with the keys that are in the environment.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-name=isotope-e2e bin=$PWD/bin
+name=${E2E_CLUSTER:-isotope-e2e} bin=$PWD/bin
 node=${E2E_NODE_IMAGE:-kindest/node:v1.35.8}
 operator=https://github.com/cloudnative-pg/cloudnative-pg/releases/download/v1.31.0/cnpg-1.31.0.yaml
 operator_sha256=8c21ba315125dc9b32f7c7e91dd25afd417b13865d5d4b1fd924b3387a404520
@@ -14,7 +16,7 @@ traefik=https://raw.githubusercontent.com/traefik/traefik/v3.8.1/docs/content/re
 traefik_sha256=bd5d1fe7fd51d2c16c03fb102b13c83f6e0286d76ab5d0d6d097445c4133a483
 prometheus=https://github.com/prometheus-operator/prometheus-operator/releases/download/v0.95.2/bundle.yaml
 prometheus_sha256=4bc269572c7b0a6849a6933eef2843bf2a0eaa6e55eb5d7b185efe1d2dc44335
-export KUBECONFIG=$bin/e2e.kubeconfig
+export KUBECONFIG=$bin/${name#isotope-}.kubeconfig
 
 ready=''
 finish() {
@@ -69,7 +71,8 @@ kubectl label namespace isotope-system splittingatom.io/monitoring=true --overwr
 kubectl create namespace iso-store --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl -n iso-store get secret object-store >/dev/null 2>&1 || kubectl -n iso-store create secret generic object-store \
   --from-literal=ACCESS_KEY_ID="e2e$(openssl rand -hex 8)" --from-literal=SECRET_ACCESS_KEY="$(openssl rand -hex 20)" >/dev/null
-kubectl apply -f test/e2e/rustfs.yaml -f test/e2e/traefik.yaml -f test/e2e/prometheus.yaml >/dev/null
+[ -n "${E2E_BUCKET:-}" ] || kubectl apply -f "${E2E_STORE_MANIFEST:-test/e2e/rustfs.yaml}" >/dev/null
+kubectl apply -f test/e2e/traefik.yaml -f test/e2e/prometheus.yaml >/dev/null
 # The controller runs on this machine, which the pods reach as the gateway of their network.
 machine=$(docker network inspect kind -f '{{range .IPAM.Config}}{{println .Gateway}}{{end}}' | grep -m1 -F .)
 kubectl apply -f - >/dev/null <<Y
@@ -78,15 +81,19 @@ kind: ScrapeConfig
 metadata: {name: isotope-controller, namespace: iso-monitoring}
 spec: {staticConfigs: [{targets: ["$machine:18081"]}]}
 Y
-for deployment in cnpg-system/cnpg-controller-manager cnpg-system/barman-cloud iso-store/rustfs iso-traefik/traefik default/prometheus-operator; do
+for deployment in cnpg-system/cnpg-controller-manager cnpg-system/barman-cloud iso-traefik/traefik default/prometheus-operator; do
   kubectl -n "${deployment%/*}" rollout status "deploy/${deployment#*/}" --timeout=180s
 done
-kubectl -n iso-store wait --for=condition=complete job/create-bucket --timeout=120s >/dev/null
 # An address that both the pods and the tests on this machine can use.
 node_address=$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
-E2E_STORE=http://$node_address:30900 E2E_PROMETHEUS=http://$node_address:30909
+E2E_PROMETHEUS=http://$node_address:30909
 key() { kubectl -n iso-store get secret object-store -o jsonpath="{.data.$1}" | base64 -d; }
-E2E_ACCESS_KEY_ID=$(key ACCESS_KEY_ID) E2E_SECRET_ACCESS_KEY=$(key SECRET_ACCESS_KEY)
-export E2E_STORE E2E_PROMETHEUS E2E_ACCESS_KEY_ID E2E_SECRET_ACCESS_KEY
+if [ -z "${E2E_BUCKET:-}" ]; then
+  kubectl -n iso-store wait --for=condition=Available deployment --all --timeout=180s >/dev/null
+  kubectl -n iso-store wait --for=condition=complete job/create-bucket --timeout=120s >/dev/null
+  E2E_STORE=http://$node_address:30900 E2E_BUCKET=backups E2E_REGION=us-east-1
+  E2E_ACCESS_KEY_ID=$(key ACCESS_KEY_ID) E2E_SECRET_ACCESS_KEY=$(key SECRET_ACCESS_KEY)
+fi
+export E2E_STORE E2E_BUCKET E2E_REGION E2E_PROMETHEUS E2E_ACCESS_KEY_ID E2E_SECRET_ACCESS_KEY
 ready=1
 go test -tags e2e -count=1 -timeout 45m -v "$@" ./test/e2e

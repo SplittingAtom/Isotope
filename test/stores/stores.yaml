@@ -1,0 +1,18 @@
+# The object stores that Isotope is tested with (R-BKP-4). To add one, add it here, with a manifest
+# that runs it, and run "make test-stores". docs/object-stores.md is made from the results.
+#
+# A manifest makes the store in the namespace iso-store: a Service on the node port 30900, with the
+# keys ACCESS_KEY_ID and SECRET_ACCESS_KEY of the Secret object-store, and the bucket "backups",
+# made by a Job with the name create-bucket.
+#
+# A store without a manifest is somebody else's service. It is tested when the environment has a
+# bucket of its own for that: ISOTOPE_TEST_BUCKET, _REGION, _ACCESS_KEY_ID and _SECRET_ACCESS_KEY
+# with that beginning, and _ENDPOINT for one that is not AWS.
+- name: AWS S3
+  about: The service itself, in any region.
+- name: RustFS
+  version: 1.1.0
+  manifest: test/e2e/rustfs.yaml
+- name: SeaweedFS
+  version: "4.59"
+  manifest: test/stores/seaweedfs.yaml

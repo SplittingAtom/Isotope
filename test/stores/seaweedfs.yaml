@@ -1,0 +1,54 @@
+# A throwaway SeaweedFS for the tests of object stores.
+apiVersion: v1
+kind: Service
+metadata: {name: seaweedfs, namespace: iso-store}
+spec:
+  selector: {app: seaweedfs}
+  type: NodePort
+  ports: [{port: 9000, targetPort: 8333, nodePort: 30900}]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: seaweedfs, namespace: iso-store}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 5Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: seaweedfs, namespace: iso-store}
+spec:
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: seaweedfs}}
+  template:
+    metadata: {labels: {app: seaweedfs}}
+    spec:
+      containers:
+        - name: seaweedfs
+          image: docker.io/chrislusf/seaweedfs:4.59
+          args: [server, -dir=/data, -s3, -ip.bind=0.0.0.0, -master.volumeSizeLimitMB=256, -volume.max=40]
+          env:
+            - {name: AWS_ACCESS_KEY_ID, valueFrom: {secretKeyRef: {name: object-store, key: ACCESS_KEY_ID}}}
+            - {name: AWS_SECRET_ACCESS_KEY, valueFrom: {secretKeyRef: {name: object-store, key: SECRET_ACCESS_KEY}}}
+          readinessProbe: {tcpSocket: {port: 8333}, periodSeconds: 2}
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: seaweedfs}
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: create-bucket, namespace: iso-store}
+spec:
+  backoffLimit: 20
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: aws
+          image: docker.io/amazon/aws-cli:2.31.0
+          args: [--endpoint-url, "http://seaweedfs:9000", s3api, create-bucket, --bucket, backups]
+          env:
+            - {name: AWS_DEFAULT_REGION, value: us-east-1}
+            - {name: AWS_ACCESS_KEY_ID, valueFrom: {secretKeyRef: {name: object-store, key: ACCESS_KEY_ID}}}
+            - {name: AWS_SECRET_ACCESS_KEY, valueFrom: {secretKeyRef: {name: object-store, key: SECRET_ACCESS_KEY}}}

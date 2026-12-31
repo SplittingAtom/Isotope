@@ -9,7 +9,7 @@ ENVTEST_VERSION  := v0.25.3
 ENVTEST_K8S      := 1.35
 BIN              := $(CURDIR)/bin
 
-.PHONY: e2e test-browser test-chart test-journeys test test-go test-console lint lint-go lint-console licences chart tools build generate
+.PHONY: test-stores e2e test-browser test-chart test-journeys test test-go test-console lint lint-go lint-console licences chart tools build generate
 
 # make -j runs the parts side by side.
 test: test-go test-console
@@ -34,6 +34,10 @@ generate: $(BIN)/controller-gen console/node_modules
 
 test-console: console/node_modules
 	cd console && npm test
+
+# The release tests of object stores, each on a throwaway cluster, and the list made from them.
+test-stores: $(BIN)/kind
+	go run ./hack/stores $(ARGS)
 
 # The built console in a real browser, against the API server.
 test-browser: $(BIN)/setup-envtest console/node_modules

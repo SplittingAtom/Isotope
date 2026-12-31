@@ -6,6 +6,7 @@ package e2e
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -46,7 +47,21 @@ var storeKeys = objectstore.Keys{AccessKeyID: os.Getenv("E2E_ACCESS_KEY_ID"), Se
 
 // store is the address of the object store, for the tests and the pods alike.
 func store() v1alpha1.ObjectStoreSpec {
-	return v1alpha1.ObjectStoreSpec{EndpointURL: os.Getenv("E2E_STORE"), Bucket: "backups", Region: "us-east-1"}
+	return v1alpha1.ObjectStoreSpec{EndpointURL: os.Getenv("E2E_STORE"), Bucket: os.Getenv("E2E_BUCKET"), Region: os.Getenv("E2E_REGION"), Prefix: os.Getenv("E2E_PREFIX")}
+}
+
+// clearStore removes what the tests left in a store that outlasts them, all of it below their own prefix.
+func clearStore(ctx context.Context) error {
+	prefix := store().Prefix
+	if prefix == "" {
+		return nil // It goes with the cluster.
+	}
+	contents := objectstore.Open(store(), storeKeys)
+	left, err := contents.List(ctx, prefix+"/")
+	for _, o := range left {
+		err = errors.Join(err, contents.Delete(ctx, o.Key))
+	}
+	return err
 }
 
 // lines collects everything the controller logs.
@@ -136,6 +151,11 @@ func start(t *testing.T) (c client.Client, removeDatabases func(context.Context)
 		})
 	}
 	removeAll := func(ctx context.Context) {
+		defer func() {
+			if err := clearStore(ctx); err != nil {
+				t.Errorf("the tests left something in the object store: %v", err)
+			}
+		}()
 		for _, home := range []string{namespace, unluckyNamespace} {
 			_ = c.DeleteAllOf(ctx, &v1alpha1.UpgradeCheck{}, client.InNamespace(home))
 			_ = c.DeleteAllOf(ctx, &v1alpha1.Backup{}, client.InNamespace(home))
