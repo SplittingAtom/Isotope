@@ -51,6 +51,7 @@ decisions Chris took. Do not reopen them: if one is unworkable, stop and ask.
 | `internal/controller` | Turns resources into what they describe. Its permissions are markers beside the code; the tests run with exactly those. |
 | `internal/admission` | The check every write passes, served by the controller binary. |
 | `internal/project` | What both of these know about a project. |
+| `internal/settings` | The limits in force: what the administrator set in `PlatformSettings`, and for the rest the flags that the chart sets. |
 | `internal/engine` | The seam to the software that runs a database. Only `internal/engine/postgres` may import CloudNativePG, and only `cmd/` may import that package; a test checks both. |
 | `internal/objectstore` | Tests, registers and reads S3-compatible stores. The backups themselves are made by the Barman Cloud plugin. |
 | `internal/api` | The REST API: types, roles, errors. Its OpenAPI description, `docs/api/openapi.yaml`, is generated. |

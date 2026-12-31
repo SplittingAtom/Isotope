@@ -1,16 +1,17 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { Command } from "cmdk";
-import { Database as DatabaseIcon, Folder, Search } from "lucide-react";
+import { Database as DatabaseIcon, Folder, Search, Settings } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import type { Database, Project } from "../api/client";
+import { adminPages } from "../pages/admin/admin";
 import { Button } from "../ui/button";
 
 const item = "flex cursor-default items-center gap-2 rounded-md px-2.5 py-2 text-sm data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground [&_svg]:size-4";
 const group = "[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:text-muted-foreground";
 
 /** Goes anywhere from the keyboard: Ctrl K, or ⌘ K. */
-export function CommandMenu({ projects, databases }: { projects: Project[]; databases: Database[] }) {
+export function CommandMenu({ projects, databases, administrator }: { projects: Project[]; databases: Database[]; administrator: boolean }) {
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
   useEffect(() => {
@@ -66,6 +67,16 @@ export function CommandMenu({ projects, databases }: { projects: Project[]; data
                   </Command.Item>
                 ))}
               </Command.Group>
+              {administrator && (
+                <Command.Group heading="Administration" className={group}>
+                  {adminPages.map(({ to, label }) => (
+                    <Command.Item key={to} value={`administration ${label}`} className={item} onSelect={() => go(to)}>
+                      <Settings aria-hidden />
+                      {label}
+                    </Command.Item>
+                  ))}
+                </Command.Group>
+              )}
             </Command.List>
           </Command>
         </Dialog.Popup>

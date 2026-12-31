@@ -33,7 +33,7 @@ func TestCredentials(t *testing.T) {
 	startController(t, cluster.AsController(t), webhook.NewServer(webhook.Options{Host: cluster.Webhooks.LocalServingHost, Port: cluster.Webhooks.LocalServingPort, CertDir: cluster.Webhooks.LocalServingCertDir}),
 		func(o *controller.Options) {
 			o.Engines = engine.NewSet(postgres.New(postgres.WithConnection(server.Open)))
-			o.MaxCredentialLife = 24 * time.Hour
+			o.Limits.MaxCredentialHours = number(24)
 		})
 	quotaCounting(t, c)
 	waitForPresets(t, c)

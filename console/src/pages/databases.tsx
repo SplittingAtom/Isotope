@@ -36,7 +36,16 @@ export function DatabasesPage() {
   const shown = name ? databases.data.filter((db) => db.project === name) : databases.data;
   return (
     <>
-      <PageHeader title={name ?? "Databases"} actions={mayCreate && shown.length > 0 && <Create project={name} />}>
+      <PageHeader title={name ?? "Databases"} actions={
+          <>
+            {project && ["owner", "administrator"].includes(project.role) && (
+              <Link to={`/projects/${project.name}/settings`} className={buttonStyle()}>
+                Project settings
+              </Link>
+            )}
+            {mayCreate && shown.length > 0 && <Create project={name} />}
+          </>
+        }>
         {project ? `You are ${article(project.role)} in this project.` : "In every project you are in."}
       </PageHeader>
       {error && (

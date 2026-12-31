@@ -247,6 +247,15 @@ func TestAdmission(t *testing.T) {
 		negative := project("negative", "")
 		negative.Spec.Quota.Storage = amount("-1Gi")
 		refused(t, c.Create(t.Context(), negative), "cannot be less than 0")
+		refused(t, c.Create(t.Context(), &v1alpha1.PlatformSettings{ObjectMeta: metav1.ObjectMeta{Name: "second"}}), "there is one PlatformSettings, and its name is default")
+		var limits v1alpha1.PlatformSettings
+		if err := c.Get(t.Context(), client.ObjectKey{Name: "default"}, &limits); err != nil {
+			t.Fatal(err)
+		}
+		limits.Spec = v1alpha1.PlatformSettingsSpec{DefaultQuota: v1alpha1.Quota{Memory: amount("-1Gi")}}
+		refused(t, c.Update(t.Context(), &limits), "cannot be less than 0")
+		limits.Spec = v1alpha1.PlatformSettingsSpec{MaxCredentialHours: number(4)}
+		refused(t, c.Update(t.Context(), &limits), "lasts 8 hours when they do not say, which is more than the most of 4 hours")
 		var store v1alpha1.ObjectStore
 		if err := c.Get(t.Context(), client.ObjectKey{Name: "main"}, &store); err != nil {
 			t.Fatal(err)

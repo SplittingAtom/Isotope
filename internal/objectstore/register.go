@@ -46,7 +46,8 @@ func Register(ctx context.Context, c client.Client, open Opener, namespace, name
 	if err := SetKeys(ctx, c, namespace, store, keys); err != nil {
 		return nil, errors.Join(err, c.Delete(context.WithoutCancel(ctx), store))
 	}
-	return store, nil
+	// The controller may have looked before there were keys.
+	return store, useNewKeys(ctx, c, store)
 }
 
 // keysChanged says when the keys last changed, which has the controller use the new ones at once.
@@ -60,6 +61,10 @@ func ReplaceKeys(ctx context.Context, c client.Client, open Opener, namespace st
 	if err := SetKeys(ctx, c, namespace, store, keys); err != nil {
 		return err
 	}
+	return useNewKeys(ctx, c, store)
+}
+
+func useNewKeys(ctx context.Context, c client.Client, store *v1alpha1.ObjectStore) error {
 	before := store.DeepCopy()
 	metav1.SetMetaDataAnnotation(&store.ObjectMeta, keysChanged, time.Now().UTC().Format(time.RFC3339Nano))
 	return c.Patch(ctx, store, client.MergeFrom(before))

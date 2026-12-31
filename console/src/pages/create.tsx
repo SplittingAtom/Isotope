@@ -10,6 +10,7 @@ import { Cards } from "../ui/cards";
 import { Choice, Field, Input } from "../ui/field";
 import { Empty, PageHeader, Panel } from "../ui/panel";
 import { Problem } from "../ui/problem";
+import { Refused } from "../ui/refused";
 
 const flavors = [
   { value: "standard", label: "Standard", about: "Postgres as it comes. Extensions can be added later." },
@@ -130,16 +131,6 @@ function Form({ projects, presets, versions }: { projects: Project[]; presets: P
         </form>
       </Panel>
     </div>
-  );
-}
-
-/** Why something was refused, when it is not about one field. */
-export function Refused({ children }: { children?: string }) {
-  if (!children) return null;
-  return (
-    <p role="alert" className="rounded-md border border-destructive px-3 py-2 text-sm text-pretty">
-      {children}
-    </p>
   );
 }
 

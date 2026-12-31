@@ -36,6 +36,12 @@ func TestConsole(t *testing.T) {
 	go w.operate(t)
 
 	w.must(t, "key-admin", "POST", "/object-stores", goodStore, 201)
+	eventually(t, "the store", func() string {
+		if a := w.must(t, "key-admin", "GET", "/object-stores", "", 200); !strings.Contains(a.text, `"phase":"Ready"`) {
+			return a.text
+		}
+		return ""
+	})
 	const shopping = `{"owners":["Shop Leads"],"members":["Shop"],"viewers":["Support"]}`
 	for name, groups := range map[string]string{
 		"new":     shopping,
@@ -43,6 +49,8 @@ func TestConsole(t *testing.T) {
 		"tune":    shopping,
 		"shop":    `{"owners":["Shop Leads"],"members":["Shop"],"viewers":["Support"]}`,
 		"finance": `{"owners":["Finance"]}`,
+		"people":  `{"owners":["Shop Leads"]}`,
+		"spare":   `{}`,
 		"empty":   `{"members":["Shop"],"viewers":["Support"]}`,
 	} {
 		w.must(t, "key-admin", "POST", "/projects", `{"name":"`+name+`","objectStore":"main","groups":`+groups+`}`, 201)

@@ -32,7 +32,7 @@ func TestOperations(t *testing.T) {
 	}
 	t.Cleanup(records.Close)
 	startController(t, cluster.AsController(t), webhook.NewServer(webhook.Options{Host: cluster.Webhooks.LocalServingHost, Port: cluster.Webhooks.LocalServingPort, CertDir: cluster.Webhooks.LocalServingCertDir}),
-		func(o *controller.Options) { o.History, o.AuditDays, o.OperationsDays = records, 730, 365 })
+		func(o *controller.Options) { o.History = records })
 	quotaCounting(t, c)
 	waitForPresets(t, c)
 	workingStore(t, c)

@@ -94,6 +94,7 @@ rules:
   - deleteddatabases/status
   - objectstores/status
   - operations/status
+  - platformsettings/status
   - projects/status
   - restores/status
   verbs:
@@ -104,6 +105,7 @@ rules:
   resources:
   - computepresets
   - parameterpolicies
+  - platformsettings
   - postgrescatalogs
   verbs:
   - create

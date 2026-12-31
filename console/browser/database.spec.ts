@@ -50,6 +50,7 @@ test("more than the quota is refused with what was requested and what is availab
 });
 
 test("every setting can be changed, and a restart is asked about first", async ({ page }) => {
+  test.slow(); // Eight changes, one after the other.
   await signIn(page, "owner", "/projects/tune/databases/tuned");
   await expect(page.getByRole("status").filter({ hasText: "Ready" })).toBeVisible();
   await page.getByRole("link", { name: "Settings" }).click();

@@ -23,6 +23,7 @@ import (
 	"github.com/splittingatom/isotope/internal/engine/postgres"
 	"github.com/splittingatom/isotope/internal/history"
 	"github.com/splittingatom/isotope/internal/process"
+	"github.com/splittingatom/isotope/internal/settings"
 )
 
 func main() {
@@ -31,7 +32,6 @@ func main() {
 	var port int
 	own := postgres.History{Instances: 2, Storage: resource.MustParse("5Gi")}
 	var makeHistory bool
-	var credentialHours, deferralDays *int32
 	os.Exit(process.Main("isotope-controller", process.Binary{
 		Flags: func(flags *flag.FlagSet) {
 			flags.StringVar(&options.Namespace, "namespace", cmp.Or(os.Getenv("POD_NAMESPACE"), "isotope-system"), "namespace Isotope runs in")
@@ -45,25 +45,22 @@ func main() {
 				own.Storage, err = resource.ParseQuantity(value)
 				return err
 			})
-			options.MaxRetentionDays = 35
-			number(flags, "max-retention-days", 1, &options.MaxRetentionDays, "most days a database's backups can be kept")
-			hours := int32(controller.DefaultMaxCredentialLife / time.Hour)
-			number(flags, "max-credential-hours", 1, &hours, "most hours a person's credential can last")
-			credentialHours = &hours
-			days := int32(controller.DefaultMaxUpgradeDeferral / (24 * time.Hour))
-			number(flags, "max-upgrade-deferral-days", 0, &days, "most days that a minor upgrade can be put off")
-			deferralDays = &days
-			options.AuditDays, options.OperationsDays = 730, 365
-			number(flags, "keep-audit-days", 1, &options.AuditDays, "days that audit entries are kept")
-			number(flags, "keep-operations-days", 1, &options.OperationsDays, "days that finished operations are kept")
+			options.Limits = settings.Installed()
+			limits := &options.Limits
+			number(flags, "max-retention-days", 1, limits.MaxRetentionDays, "most days a database's backups can be kept, until an administrator sets it")
+			number(flags, "max-upgrade-deferral-days", 0, limits.MaxUpgradeDeferralDays, "most days that a minor upgrade can be put off, until an administrator sets it")
+			number(flags, "credential-hours", 1, limits.CredentialHours, "hours a person's credential lasts when they do not say, until an administrator sets it")
+			number(flags, "max-credential-hours", 1, limits.MaxCredentialHours, "most hours a person's credential can last, until an administrator sets it")
+			number(flags, "keep-audit-days", 1, limits.KeepAuditDays, "days that audit entries are kept, until an administrator sets it")
+			number(flags, "keep-operations-days", 1, limits.KeepOperationsDays, "days that finished operations are kept, until an administrator sets it")
 			flags.BoolVar(&options.LogOperations, "log-operations", false, "write finished operations to the log too, for a log system to collect")
 			for _, limit := range []struct {
 				name, value string
 				to          **resource.Quantity
 			}{
-				{"cpu", "8", &options.DefaultQuota.CPU},
-				{"memory", "16Gi", &options.DefaultQuota.Memory},
-				{"storage", "200Gi", &options.DefaultQuota.Storage},
+				{"cpu", "8", &limits.DefaultQuota.CPU},
+				{"memory", "16Gi", &limits.DefaultQuota.Memory},
+				{"storage", "200Gi", &limits.DefaultQuota.Storage},
 			} {
 				quantity := resource.MustParse(limit.value)
 				*limit.to = &quantity
@@ -77,13 +74,11 @@ func main() {
 				})
 			}
 			databases := int32(10)
-			options.DefaultQuota.Databases = &databases
+			limits.DefaultQuota.Databases = &databases
 			number(flags, "default-quota-databases", 0, &databases, "limit of a project that sets none")
 		},
 		Setup: func(ctx context.Context, log *slog.Logger, _ *http.ServeMux) (process.Work, error) {
 			options.Log = log
-			options.MaxCredentialLife = time.Duration(*credentialHours) * time.Hour
-			options.MaxUpgradeDeferral = max(time.Duration(*deferralDays)*24*time.Hour, time.Second)
 			cluster, err := ctrl.GetConfig()
 			if err != nil {
 				return process.Work{}, fmt.Errorf("no access to a Kubernetes cluster: %w", err)

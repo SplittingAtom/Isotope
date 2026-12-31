@@ -21,30 +21,18 @@ import (
 	"github.com/splittingatom/isotope/internal/admission"
 	"github.com/splittingatom/isotope/internal/engine"
 	"github.com/splittingatom/isotope/internal/objectstore"
+	"github.com/splittingatom/isotope/internal/settings"
 )
-
-// DefaultMaxCredentialLife is the longest a person's credential lasts unless the installation
-// says otherwise.
-const DefaultMaxCredentialLife = 7 * 24 * time.Hour
-
-// DefaultMaxUpgradeDeferral is the longest a minor upgrade can be put off unless the installation
-// says otherwise.
-const DefaultMaxUpgradeDeferral = 28 * 24 * time.Hour
 
 // Options are the settings of an installation.
 type Options struct {
 	// Namespace the control plane runs in. Its replicas agree there on which one acts.
 	Namespace string
-	// DefaultQuota applies where a project sets no limit. All four are needed.
-	DefaultQuota v1alpha1.Quota
-	// MaxRetentionDays is the most a database's backups are kept.
-	MaxRetentionDays int32
-	// MaxUpgradeDeferral is the longest a minor upgrade can be put off; left out, four weeks.
-	MaxUpgradeDeferral time.Duration
+	// Limits that apply until the administrator sets others. The four of the default quota are
+	// needed; the rest, left out, are those of settings.Installed.
+	Limits v1alpha1.PlatformSettingsSpec
 	// Clock is for tests.
 	Clock func() time.Time
-	// MaxCredentialLife is the longest a person's credential lasts.
-	MaxCredentialLife time.Duration
 	// DefaultProject is created in a new installation, or none when empty.
 	DefaultProject string
 	// Engines that run databases.
@@ -55,8 +43,6 @@ type Options struct {
 	Webhook webhook.Server
 	// History keeps finished operations, or nil to leave them where they are.
 	History History
-	// AuditDays and OperationsDays are how long the history keeps its records.
-	AuditDays, OperationsDays int32
 	// LogOperations writes finished operations to the log too.
 	LogOperations bool
 	// Settle is how long a changed database has to look right; left out, 15 seconds.
@@ -106,6 +92,10 @@ func New(cluster *rest.Config, options Options) (ctrl.Manager, error) {
 	if options.OpenStore == nil {
 		options.OpenStore = objectstore.Open
 	}
+	limits := settings.Source{Reader: manager.GetClient(), Defaults: settings.Fill(options.Limits, settings.Installed())}
+	if err := (&settingsReconciler{Client: manager.GetClient(), defaults: limits.Defaults}).setup(manager); err != nil {
+		return nil, err
+	}
 	stores := stores{reader: manager.GetClient(), live: manager.GetAPIReader(), namespace: options.Namespace, open: options.OpenStore}
 	operations := operations{Client: manager.GetClient(), live: manager.GetAPIReader(), settle: cmp.Or(options.Settle, defaultSettle), kept: options.History != nil}
 	if options.History != nil {
@@ -116,7 +106,7 @@ func New(cluster *rest.Config, options Options) (ctrl.Manager, error) {
 		if err := keeper.setup(manager); err != nil {
 			return nil, err
 		}
-		if err := manager.Add(&pruner{options.History, options.AuditDays, options.OperationsDays, options.Log}); err != nil {
+		if err := manager.Add(&pruner{options.History, limits, options.Log}); err != nil {
 			return nil, err
 		}
 	}
@@ -135,19 +125,19 @@ func New(cluster *rest.Config, options Options) (ctrl.Manager, error) {
 	if err := (&restoreReconciler{Client: manager.GetClient(), engines: options.Engines, stores: stores}).setup(manager); err != nil {
 		return nil, err
 	}
-	if err := (&projectReconciler{Client: manager.GetClient(), live: manager.GetAPIReader(), namespace: options.Namespace, defaults: options.DefaultQuota}).setup(manager); err != nil {
+	if err := (&projectReconciler{Client: manager.GetClient(), live: manager.GetAPIReader(), namespace: options.Namespace, settings: limits}).setup(manager); err != nil {
 		return nil, err
 	}
 	if err := (&databaseReconciler{Client: manager.GetClient(), engines: options.Engines, stores: stores, operations: operations,
-		maxDeferral: cmp.Or(options.MaxUpgradeDeferral, DefaultMaxUpgradeDeferral), clock: options.Clock}).setup(manager); err != nil {
+		settings: limits, clock: options.Clock}).setup(manager); err != nil {
 		return nil, err
 	}
 	if err := manager.Add(&firstInstall{client: manager.GetClient(), live: manager.GetAPIReader(), project: options.DefaultProject, engines: options.Engines, log: options.Log}); err != nil {
 		return nil, err
 	}
 	if options.Webhook != nil {
-		if err := (&admission.Check{Reader: manager.GetAPIReader(), Engines: options.Engines, DefaultQuota: options.DefaultQuota,
-			MaxRetentionDays: options.MaxRetentionDays, MaxCredentialLife: cmp.Or(options.MaxCredentialLife, DefaultMaxCredentialLife)}).Register(manager); err != nil {
+		if err := (&admission.Check{Reader: manager.GetAPIReader(), Engines: options.Engines,
+			Settings: settings.Source{Reader: manager.GetAPIReader(), Defaults: limits.Defaults}}).Register(manager); err != nil {
 			return nil, err
 		}
 	}

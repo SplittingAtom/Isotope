@@ -86,7 +86,7 @@ func newWorld(t *testing.T) *world {
 	ten := int32(10)
 	hook := webhook.NewServer(webhook.Options{Host: cluster.Webhooks.LocalServingHost, Port: cluster.Webhooks.LocalServingPort, CertDir: cluster.Webhooks.LocalServingCertDir})
 	manager, err := controller.New(cluster.AsController(t), controller.Options{Namespace: "isotope-system", DefaultProject: "default", Webhook: hook, Engines: engine.NewSet(postgres.New(postgres.WithConnection(w.server.Open))),
-		MaxRetentionDays: 35, OpenStore: stores.Open, History: records, AuditDays: 730, OperationsDays: 365, LogOperations: true, Settle: time.Millisecond, DefaultQuota: v1alpha1.Quota{CPU: q("4"), Memory: q("8Gi"), Storage: q("100Gi"), Databases: &ten}, Log: log})
+		OpenStore: stores.Open, History: records, LogOperations: true, Settle: time.Millisecond, Limits: v1alpha1.PlatformSettingsSpec{DefaultQuota: v1alpha1.Quota{CPU: q("4"), Memory: q("8Gi"), Storage: q("100Gi"), Databases: &ten}}, Log: log})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,6 +312,19 @@ func TestAPI(t *testing.T) {
 		w.must(t, "key-admin", "PUT", "/object-stores/main/keys", `{"accessKeyId":"good","secretAccessKey":"wr0ng-secret"}`, 422)
 		w.must(t, "key-admin", "PUT", "/object-stores/main/keys", `{"accessKeyId":"good","secretAccessKey":"good"}`, 204)
 		w.must(t, "key-admin", "POST", "/projects", `{"name":"shop","objectStore":"main","groups":{"owners":["Shop Leads"],"members":["Shop"],"viewers":["Support"]}}`, 201)
+		// Its namespace takes a moment.
+		early := w.call(t, "key-owner", "POST", "/projects/shop/databases", `{"name":"early",`+small+`,"deletionProtection":false}`)
+		switch {
+		case early.status == 201: // Everything was there already.
+			eventually(t, "early to be deleted", func() string {
+				if a := w.call(t, "key-owner", "DELETE", "/projects/shop/databases/early", ""); a.status != 404 {
+					return a.text
+				}
+				return ""
+			})
+		case strings.Contains(early.text, "does not exist") || !strings.Contains(early.text, "still being") && !strings.Contains(early.text, "is not working"):
+			t.Errorf("got %d %s", early.status, early.text)
+		}
 		if a := w.must(t, "key-admin", "POST", "/projects", `{"name":"shop"}`, 409); a.at("error.code") != "conflict" {
 			t.Error(a.text)
 		}
@@ -365,6 +378,8 @@ func TestAPI(t *testing.T) {
 			{"PUT", "/presets/tiny", `{"cpu":"100m","memory":"512Mi","postgres":{"sharedBuffers":"64Mi","effectiveCacheSize":"256Mi","workMem":"2Mi","maintenanceWorkMem":"16Mi","maxConnections":50}}`, []int{200, 403, 403, 403, 403, 403}},
 			{"GET", "/parameters", "", []int{200, 200, 200, 200, 200, 200}},
 			{"PUT", "/parameters", `{"items":[{"name":"statement_timeout","type":"duration","max":"1h"},{"name":"jit","type":"boolean"},{"name":"max_worker_processes","type":"integer","restartRequired":true}]}`, []int{200, 403, 403, 403, 403, 403}},
+			{"GET", "/settings", "", []int{200, 200, 200, 200, 200, 200}},
+			{"PUT", "/settings", `{}`, []int{200, 403, 403, 403, 403, 403}},
 			{"PUT", "/catalog", `{"versions":[]}`, []int{0, 403, 403, 403, 403, 403}},
 			{"DELETE", "/presets/tiny", "", []int{204, 403, 403, 403, 403, 403}},
 			{"GET", "/object-stores", "", []int{200, 403, 403, 403, 403, 403}},
@@ -419,6 +434,57 @@ func TestAPI(t *testing.T) {
 				t.Errorf("it speaks of Kubernetes: %s", a.text)
 			}
 		}
+	})
+
+	t.Run("an administrator sets the limits of the installation", func(t *testing.T) {
+		w.finish(t)
+		inForce := func(retention, databases float64) {
+			t.Helper()
+			eventually(t, "the limits", func() string {
+				a, p := w.must(t, "key-viewer", "GET", "/settings", "", 200), w.must(t, "key-owner", "GET", "/projects/shop", "", 200)
+				if a.at("inForce.maxRetentionDays") != retention || a.at("inForce.keepAuditDays") != 730.0 || p.at("quota.databases") != databases || p.at("quota.cpu") != "5" {
+					return a.text + p.text
+				}
+				return ""
+			})
+		}
+		inForce(35, 10)
+		a := w.must(t, "key-admin", "PUT", "/settings", `{"maxRetentionDays":5,"credentialHours":2,"defaultQuota":{"databases":6}}`, 200)
+		if a.at("own.maxRetentionDays") != 5.0 || a.at("own.keepAuditDays") != nil {
+			t.Error(a.text)
+		}
+		inForce(5, 6)
+		if p := w.must(t, "key-owner", "GET", "/projects/shop", "", 200); p.at("ownQuota.cpu") != "5" || p.at("ownQuota.databases") != nil {
+			t.Error(p.text)
+		}
+		// What it has already may stay, and a new one is within the limit without being asked.
+		if a := w.must(t, "key-owner", "PATCH", "/projects/shop/databases/mine", `{"backup":{"retentionDays":9}}`, 422); !strings.Contains(a.text, "at most 5 days") {
+			t.Error(a.text)
+		}
+		if a := w.must(t, "key-owner", "POST", "/projects/shop/databases", `{"name":"brief",`+small+`}`, 201); a.at("backup.retentionDays") != 5.0 {
+			t.Error(a.text)
+		}
+		for body, says := range map[string]string{
+			`{"credentialHours":200}`:                 "lower the first or raise the second",
+			`{"maxRetentionDays":0}`:                  "",
+			`{"defaultQuota":{"memory":"a lot"}}`:     "give an amount such as 10Gi",
+			`{"maxCredentialHours":4,"colour":"red"}`: "unexpected property",
+		} {
+			if a := w.must(t, "key-admin", "PUT", "/settings", body, 422); !strings.Contains(a.text, says) || a.fields() == "" {
+				t.Errorf("%s: %s", body, a.text)
+			}
+		}
+		w.must(t, "key-admin", "PUT", "/settings", `{}`, 200)
+		inForce(35, 10)
+		if a := w.must(t, "key-admin", "GET", "/audit?limit=20", "", 200); !strings.Contains(a.text, "maxRetentionDays: 5; credentialHours: 2; quota:") {
+			t.Error(a.text)
+		}
+		eventually(t, "brief to be deleted", func() string {
+			if a := w.call(t, "key-owner", "DELETE", "/projects/shop/databases/brief", ""); a.status != 202 && a.status != 404 {
+				return a.text
+			}
+			return ""
+		})
 	})
 
 	t.Run("a preview says whether the database restarts, and changes nothing", func(t *testing.T) {

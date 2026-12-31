@@ -547,6 +547,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The limits of the installation */
+        get: operations["get-settings"];
+        /** Set the limits of the installation, as a platform administrator. One left out is as Isotope was installed with */
+        put: operations["put-settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tokens": {
         parameters: {
             query?: never;
@@ -852,6 +870,40 @@ export interface components {
             name: string;
             /** @description The token itself. It is shown once and cannot be had again. */
             secret: string;
+        };
+        Limits: {
+            /**
+             * Format: int32
+             * @description How long a person's credential lasts when they do not say.
+             */
+            credentialHours?: number;
+            /** @description Limits of a project that has none of its own. */
+            defaultQuota?: components["schemas"]["Quota"];
+            /**
+             * Format: int32
+             * @description How long audit entries are kept. Older ones are removed within the hour.
+             */
+            keepAuditDays?: number;
+            /**
+             * Format: int32
+             * @description How long finished operations are kept. Older ones are removed within the hour.
+             */
+            keepOperationsDays?: number;
+            /**
+             * Format: int32
+             * @description The longest that a person's credential can last.
+             */
+            maxCredentialHours?: number;
+            /**
+             * Format: int32
+             * @description The most days that a database's backups can be kept.
+             */
+            maxRetentionDays?: number;
+            /**
+             * Format: int32
+             * @description The most days that a minor upgrade can be put off.
+             */
+            maxUpgradeDeferralDays?: number;
         };
         ListBackup: {
             items: components["schemas"]["Backup"][];
@@ -1203,6 +1255,8 @@ export interface components {
             name: string;
             /** @description Where the backups go. Without one, the project cannot have databases. */
             objectStore?: string;
+            /** @description The limits that were set for this project. The rest are the installation's defaults. */
+            ownQuota: components["schemas"]["Quota"];
             /** @description The limits in force. */
             quota: components["schemas"]["Quota"];
             /**
@@ -1280,6 +1334,13 @@ export interface components {
              * @description The time the new database starts from.
              */
             restoredTo?: string;
+            status: components["schemas"]["Status"];
+        };
+        Settings: {
+            /** @description Every limit, with the rest filled in. */
+            inForce: components["schemas"]["Limits"];
+            /** @description What a platform administrator set. The rest is as Isotope was installed with. */
+            own: components["schemas"]["Limits"];
             status: components["schemas"]["Status"];
         };
         Status: {
@@ -5382,6 +5443,176 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Restore"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "get-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Settings"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "put-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Limits"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Settings"];
                 };
             };
             /** @description Unauthorized */

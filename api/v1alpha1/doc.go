@@ -25,7 +25,7 @@ func AddToScheme(scheme *runtime.Scheme) error {
 		&Project{}, &ProjectList{}, &Database{}, &DatabaseList{}, &DeletedDatabase{}, &DeletedDatabaseList{}, &Credential{}, &CredentialList{},
 		&Backup{}, &BackupList{}, &Restore{}, &RestoreList{}, &Operation{}, &OperationList{},
 		&PostgresCatalog{}, &PostgresCatalogList{}, &ComputePreset{}, &ComputePresetList{},
-		&ObjectStore{}, &ObjectStoreList{}, &ParameterPolicy{}, &ParameterPolicyList{})
+		&ObjectStore{}, &ObjectStoreList{}, &ParameterPolicy{}, &ParameterPolicyList{}, &PlatformSettings{}, &PlatformSettingsList{})
 	metav1.AddToGroupVersion(scheme, GroupVersion)
 	return nil
 }
