@@ -134,7 +134,7 @@ func TestAdmission(t *testing.T) {
 		refused(t, change(t, "pair", func(db *v1alpha1.Database) { db.Spec.Storage = *amount("10Gi") }), "storage cannot shrink: it is 20Gi, and 10Gi was requested")
 		refused(t, change(t, "pair", func(db *v1alpha1.Database) { db.Spec.Storage = *amount("50Gi") }), "storage: 60Gi requested, 40Gi available of 100Gi")
 		refused(t, change(t, "pair", func(db *v1alpha1.Database) { db.Spec.ReadReplicas = 3 }), "CPU: 3 requested, 2 available of 4")
-		refused(t, change(t, "pair", func(db *v1alpha1.Database) { db.Spec.Postgres.Version = "19" }), "major upgrade")
+		refused(t, change(t, "pair", func(db *v1alpha1.Database) { db.Spec.Postgres.Version = "19" }), "cannot be upgraded to Postgres 19: it is not running as it should")
 		// Starting needs the compute that being stopped gave back: 2 CPU are there, and then not.
 		if err := change(t, "pair", func(db *v1alpha1.Database) { db.Spec.ReadReplicas = 1 }); err != nil {
 			t.Fatal(err)

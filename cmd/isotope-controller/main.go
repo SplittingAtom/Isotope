@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"k8s.io/apimachinery/pkg/api/resource"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
@@ -86,11 +87,15 @@ func main() {
 			if err := external.Check(); err != nil {
 				return process.Work{}, err
 			}
-			options.Engines = engine.NewSet(postgres.New(postgres.WithExternal(external)))
 			cluster, err := ctrl.GetConfig()
 			if err != nil {
 				return process.Work{}, fmt.Errorf("no access to a Kubernetes cluster: %w", err)
 			}
+			pods, err := kubernetes.NewForConfig(cluster)
+			if err != nil {
+				return process.Work{}, err
+			}
+			options.Engines = engine.NewSet(postgres.New(postgres.WithExternal(external), postgres.WithLogs(postgres.PodLogs(pods))))
 			var records *history.Store
 			connection := os.Getenv("ISOTOPE_HISTORY_DATABASE_URL")
 			if makeHistory {

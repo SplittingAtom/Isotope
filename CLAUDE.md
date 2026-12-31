@@ -57,6 +57,7 @@ decisions Chris took. Do not reopen them: if one is unworkable, stop and ask.
 | `internal/api` | The REST API: types, roles, errors. Its OpenAPI description, `docs/api/openapi.yaml`, is generated. |
 | `internal/invalid` | A refusal that names the field at fault, kept through Kubernetes. |
 | `internal/maintenance` | When a database's weekly window is, and when work in it may start. |
+| `internal/engine/postgres/major.go` | A major upgrade, step by step: check, backup, stop, switch, and back again if it fails. Each major version of a database has a backup folder of its own, and the state before an upgrade is kept as a `DeletedDatabase`. |
 | `internal/apply` | Writes what Isotope makes for a resource, by server-side apply. |
 | `internal/identity` | Who a caller is and what they may do: the `Provider` seam with Catalyst behind it, access tokens, roles. Every check of rights goes through `Principal.May`. `catalysttest` stands in for Catalyst in tests only. |
 | `internal/operation` | What an operation is called, who asked for it, and when another may start. The rule for each type is in its package comment. |

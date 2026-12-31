@@ -155,5 +155,7 @@ func (c *Cluster) as(t *testing.T, user, roles string) *rest.Config {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return added.Config()
+	config := added.Config()
+	config.QPS = -1 // As the programs have it. The default is five requests a second.
+	return config
 }

@@ -326,8 +326,10 @@ spec:
                         maxLength: 30
                         type: string
                       version:
-                        description: Version is the major version, such as "18". The
-                          catalog says which are on offer.
+                        description: |-
+                          Version is the major version, such as "18". The catalog says which are on offer. A higher one
+                          upgrades the database, which does not serve meanwhile. When that fails, it runs the version it
+                          had, and this says so again.
                         pattern: ^[1-9][0-9]$
                         type: string
                     required:

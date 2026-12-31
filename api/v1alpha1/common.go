@@ -8,6 +8,9 @@ const (
 	AnnotationCreatedBy = "isotope.splittingatom.io/created-by"
 	// AnnotationCreatedByName is that person's name at the time, for showing.
 	AnnotationCreatedByName = "isotope.splittingatom.io/created-by-name"
+	// AnnotationRehearsal is on a copy of a database that is there for the rehearsal of an upgrade,
+	// and names the check it belongs to. Its backups are of no use to anybody.
+	AnnotationRehearsal = "isotope.splittingatom.io/rehearsal"
 )
 
 // ConditionReady is the condition every kind reports. Its reason and message say what is

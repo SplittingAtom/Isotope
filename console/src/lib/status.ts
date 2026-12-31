@@ -21,6 +21,7 @@ const doing: Record<string, string> = {
   restore: "Restoring",
   "minor-upgrade": "Upgrading",
   "major-upgrade": "Upgrading",
+  "upgrade-rehearsal": "Rehearsing an upgrade",
 };
 
 /** What to call the state of a database. */

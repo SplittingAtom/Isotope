@@ -308,6 +308,9 @@ components:
         maintenanceWindow:
           $ref: "#/components/schemas/Window"
           description: Left out, the project's applies.
+        majorUpgrade:
+          $ref: "#/components/schemas/MajorUpgrade"
+          description: The last upgrade to another major version, or the one that is running.
         name:
           type: string
         operation:
@@ -327,6 +330,9 @@ components:
           type: integer
         recovery:
           $ref: "#/components/schemas/Recovery"
+        rehearsal:
+          description: Set on the copy that an upgrade is rehearsed on. It is removed when that is over.
+          type: boolean
         runningVersion:
           examples:
             - "18.7"
@@ -435,7 +441,11 @@ components:
     DeletedDatabase:
       additionalProperties: false
       properties:
+        database:
+          description: Set when this is no deleted database, but this one as it was before an upgrade to another major version.
+          type: string
         deletedAt:
+          description: When it was deleted or upgraded.
           format: date-time
           type: string
         earliestPoint:
@@ -452,6 +462,11 @@ components:
           description: The name it had. No other database can have it until the backups expire.
           type: string
         project:
+          type: string
+        upgradedTo:
+          description: That version.
+          examples:
+            - "19"
           type: string
         version:
           type: string
@@ -756,6 +771,43 @@ components:
       required:
         - items
       type: object
+    ListUpgradeCheck:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/UpgradeCheck"
+          type: array
+      required:
+        - items
+      type: object
+    MajorUpgrade:
+      additionalProperties: false
+      properties:
+        failure:
+          description: Why it failed, when it did. The database runs the version it had, with its data as it was.
+          type: string
+        from:
+          description: The version before.
+          examples:
+            - "18.7"
+          type: string
+        servingAt:
+          description: When it served again.
+          format: date-time
+          type: string
+        stoppedAt:
+          description: When it stopped serving.
+          format: date-time
+          type: string
+        to:
+          examples:
+            - "19"
+          type: string
+      required:
+        - from
+        - to
+      type: object
     Me:
       additionalProperties: false
       properties:
@@ -924,6 +976,19 @@ components:
         - storage
         - postgres
       type: object
+    NewMajorUpgrade:
+      additionalProperties: false
+      properties:
+        version:
+          description: The major version to upgrade to.
+          examples:
+            - "19"
+          pattern: ^[1-9][0-9]$
+          patternDescription: a major version, such as 19
+          type: string
+      required:
+        - version
+      type: object
     NewObjectStore:
       additionalProperties: false
       properties:
@@ -1054,6 +1119,22 @@ components:
         - name
         - limits
         - expiresInDays
+      type: object
+    NewUpgradeCheck:
+      additionalProperties: false
+      properties:
+        rehearse:
+          description: Upgrade a copy of the database too, made from its backups and removed afterwards. The copy counts against the quota while it is there.
+          type: boolean
+        version:
+          description: The major version to upgrade to.
+          examples:
+            - "19"
+          pattern: ^[1-9][0-9]$
+          patternDescription: a major version, such as 19
+          type: string
+      required:
+        - version
       type: object
     ObjectStore:
       additionalProperties: false
@@ -1562,6 +1643,20 @@ components:
           format: date-time
           type: string
       type: object
+    Rehearsal:
+      additionalProperties: false
+      properties:
+        message:
+          description: Why it failed.
+          type: string
+        outageSeconds:
+          description: How long the copy did not serve. The database will take about as long.
+          format: int64
+          type: integer
+        outcome:
+          description: Succeeded or Failed, once it is known.
+          type: string
+      type: object
     Requester:
       additionalProperties: false
       properties:
@@ -1719,6 +1814,47 @@ components:
         - since
         - dueAt
         - deferrableUntil
+      type: object
+    UpgradeCheck:
+      additionalProperties: false
+      properties:
+        blockers:
+          description: What has to be put right first. Nothing was changed.
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+        createdAt:
+          format: date-time
+          type: string
+        database:
+          type: string
+        from:
+          description: The version it runs.
+          type: string
+        id:
+          type: string
+        operation:
+          $ref: "#/components/schemas/OperationSummary"
+          description: Of a rehearsal.
+        rehearsal:
+          $ref: "#/components/schemas/Rehearsal"
+        rehearse:
+          type: boolean
+        status:
+          $ref: "#/components/schemas/Status"
+          description: Ready when nothing stands in the way, and Failed when something does.
+        to:
+          type: string
+      required:
+        - id
+        - database
+        - to
+        - rehearse
+        - blockers
+        - createdAt
+        - status
       type: object
     Usage:
       additionalProperties: false
@@ -4217,6 +4353,82 @@ paths:
       summary: Replace the password in the role and in the Secret. The application uses it from its next start
       tags:
         - credentials
+  /api/v1/projects/{project}/databases/{database}/major-upgrade:
+    post:
+      operationId: upgrade-database
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+        - description: Name of the database.
+          in: path
+          name: database
+          required: true
+          schema:
+            description: Name of the database.
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewMajorUpgrade"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Database"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: "Upgrade a database to another major version. It is backed up, and then does not serve until the upgrade is over. If that fails, it runs the version it had, with its data as it was. There is no way back in place after it succeeded: the database as it was before can be restored as a new one, without what was written since, until those backups expire"
+      tags:
+        - databases
   /api/v1/projects/{project}/databases/{database}/personal-credentials:
     post:
       operationId: issue-personal-credential
@@ -4439,6 +4651,228 @@ paths:
       summary: Apply a waiting minor upgrade now, and not in the maintenance window. It restarts the database
       tags:
         - databases
+  /api/v1/projects/{project}/databases/{database}/upgrade-checks:
+    get:
+      operationId: list-upgrade-checks
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+        - description: Name of the database.
+          in: path
+          name: database
+          required: true
+          schema:
+            description: Name of the database.
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListUpgradeCheck"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: The last check and the last rehearsal of a major upgrade, latest first
+      tags:
+        - databases
+    post:
+      operationId: check-major-upgrade
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+        - description: Name of the database.
+          in: path
+          name: database
+          required: true
+          schema:
+            description: Name of the database.
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewUpgradeCheck"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeCheck"
+          description: Created
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: See what stands in the way of an upgrade to another major version, and rehearse it on a copy if asked. The database is not changed
+      tags:
+        - databases
+  /api/v1/projects/{project}/databases/{database}/upgrade-checks/{check}:
+    get:
+      operationId: get-upgrade-check
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+        - description: Name of the database.
+          in: path
+          name: database
+          required: true
+          schema:
+            description: Name of the database.
+            type: string
+        - description: The id of the check.
+          in: path
+          name: check
+          required: true
+          schema:
+            description: The id of the check.
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpgradeCheck"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: What a check found, or how far a rehearsal is
+      tags:
+        - databases
   /api/v1/projects/{project}/databases/{database}/upgrade/deferral:
     post:
       operationId: defer-upgrade
@@ -4575,7 +5009,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
           description: Service Unavailable
-      summary: The deleted databases of a project that can still be restored
+      summary: What can still be restored of a project's deleted databases, and of others from before a major upgrade
       tags:
         - databases
   /api/v1/projects/{project}/operations:

@@ -164,7 +164,9 @@ type Exposure struct {
 
 // PostgresSpec holds what only Postgres has.
 type PostgresSpec struct {
-	// Version is the major version, such as "18". The catalog says which are on offer.
+	// Version is the major version, such as "18". The catalog says which are on offer. A higher one
+	// upgrades the database, which does not serve meanwhile. When that fails, it runs the version it
+	// had, and this says so again.
 	// +kubebuilder:validation:Pattern=`^[1-9][0-9]$`
 	Version string `json:"version"`
 	// Release is the published release that the database was last upgraded to, as its status names
@@ -206,6 +208,26 @@ type DatabaseStatus struct {
 	// Upgrade is the minor upgrade that waits for its maintenance window.
 	// +optional
 	Upgrade *UpgradeStatus `json:"upgrade,omitempty"`
+	// MajorUpgrade is the last upgrade to another major version, or the one that is running.
+	// +optional
+	MajorUpgrade *MajorUpgradeStatus `json:"majorUpgrade,omitempty"`
+}
+
+// MajorUpgradeStatus says between which versions, and when the database did not serve.
+type MajorUpgradeStatus struct {
+	// From is the version it ran before, such as "18.7".
+	From string `json:"from"`
+	// To is the major version, such as "19".
+	To string `json:"to"`
+	// StoppedAt is when it stopped serving.
+	// +optional
+	StoppedAt *metav1.Time `json:"stoppedAt,omitempty"`
+	// ServingAt is when it served again, with the new version.
+	// +optional
+	ServingAt *metav1.Time `json:"servingAt,omitempty"`
+	// Failure says why it failed, when it did. The database runs the version it had.
+	// +optional
+	Failure string `json:"failure,omitempty"`
 }
 
 // UpgradeStatus is a minor upgrade that was published and not applied yet.

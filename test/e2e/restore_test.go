@@ -46,6 +46,7 @@ func restores(t *testing.T, c client.Client) {
 		t.Helper()
 		from.Database = source
 		r := &v1alpha1.Restore{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name}, Spec: v1alpha1.RestoreSpec{Source: from, Target: v1alpha1.RestoreTarget{Name: name, Preset: preset}}}
+		removeAfter(t, c, name)
 		start := time.Now()
 		if err := c.Create(t.Context(), r); err != nil {
 			t.Fatal(err)

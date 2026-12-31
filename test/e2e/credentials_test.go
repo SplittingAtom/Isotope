@@ -97,6 +97,7 @@ func credentials(t *testing.T, c client.Client) {
 		t.Run(major, func(t *testing.T) {
 			t.Parallel()
 			name := "guarded-" + major
+			removeAfter(t, c, name)
 			if err := c.Create(t.Context(), &v1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name}, Spec: v1alpha1.DatabaseSpec{
 				Preset: "tiny", ReadReplicas: 1, Storage: resource.MustParse("1Gi"), Postgres: &v1alpha1.PostgresSpec{Version: major,
 					Parameters: map[string]string{"log_statement": "all", "log_min_duration_statement": "0"}}}}); err != nil {

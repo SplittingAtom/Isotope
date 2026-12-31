@@ -93,7 +93,7 @@ func TestPublishingDoesNotChangeWhatRuns(t *testing.T) {
 	if kept, problem := describe(database(vector), small, catalog, running, nil); problem != nil || images(kept) != images(running) {
 		t.Errorf("after pgvector was taken off the list: %+v", problem)
 	}
-	if _, problem := describe(database(func(db *v1alpha1.Database) { db.Spec.Postgres.Version = "19" }), small, catalog, running, nil); problem == nil || !strings.Contains(problem.Message, "major upgrade") {
+	if _, problem := describe(database(func(db *v1alpha1.Database) { db.Spec.Postgres.Version = "19" }), small, catalog, running, nil); problem == nil || !strings.Contains(problem.Message, "runs Postgres 18, and not 19") {
 		t.Errorf("a changed major version: %+v", problem)
 	}
 }

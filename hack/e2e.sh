@@ -25,10 +25,16 @@ finish() {
 }
 trap finish EXIT
 if ! "$bin/kind" get clusters 2>/dev/null | grep -qx $name; then
-  "$bin/kind" create cluster --name $name --image "$node" -q --wait 90s --config - <<'Y'
+  # Each node has room for what the runners of CI have, however large this machine is.
+  spare=$(($(nproc) > 4 ? $(nproc) - 4 : 0))
+  "$bin/kind" create cluster --name $name --image "$node" -q --wait 90s --config - <<Y
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 nodes: [{role: control-plane}, {role: worker}, {role: worker}]
+kubeadmConfigPatches:
+  - |
+    kind: KubeletConfiguration
+    systemReserved: {cpu: "$spare"}
 Y
 fi
 install() { # url sha256

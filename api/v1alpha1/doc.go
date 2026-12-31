@@ -23,7 +23,7 @@ const AcceptCredentialsLabel = "isotope.splittingatom.io/accept-credentials"
 func AddToScheme(scheme *runtime.Scheme) error {
 	scheme.AddKnownTypes(GroupVersion,
 		&Project{}, &ProjectList{}, &Database{}, &DatabaseList{}, &DeletedDatabase{}, &DeletedDatabaseList{}, &Credential{}, &CredentialList{},
-		&Backup{}, &BackupList{}, &Restore{}, &RestoreList{}, &Operation{}, &OperationList{},
+		&Backup{}, &BackupList{}, &Restore{}, &RestoreList{}, &UpgradeCheck{}, &UpgradeCheckList{}, &Operation{}, &OperationList{},
 		&PostgresCatalog{}, &PostgresCatalogList{}, &ComputePreset{}, &ComputePresetList{},
 		&ObjectStore{}, &ObjectStoreList{}, &ParameterPolicy{}, &ParameterPolicyList{}, &PlatformSettings{}, &PlatformSettingsList{})
 	metav1.AddToGroupVersion(scheme, GroupVersion)

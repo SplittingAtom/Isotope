@@ -114,6 +114,7 @@ func differences(before, after *v1alpha1.DatabaseSpec) string {
 	add("exposure.external", before.Exposure.External, after.Exposure.External)
 	add("exposure.allowedAddresses", listed(before.Exposure.AllowedAddresses), listed(after.Exposure.AllowedAddresses))
 	if b, a := before.Postgres, after.Postgres; b != nil && a != nil {
+		add("postgres.version", b.Version, a.Version)
 		add("postgres.release", cmp.Or(b.Release, "none"), cmp.Or(a.Release, "none"))
 		add("postgres.extensions", listed(b.Extensions), listed(a.Extensions))
 		// The names only: a value is whatever somebody typed.

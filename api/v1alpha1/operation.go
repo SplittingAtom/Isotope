@@ -7,16 +7,18 @@ type OperationType string
 
 // The operation types.
 const (
-	OperationCreate           OperationType = "create"
-	OperationUpdate           OperationType = "update"
-	OperationResize           OperationType = "resize"
-	OperationStop             OperationType = "stop"
-	OperationStart            OperationType = "start"
-	OperationDelete           OperationType = "delete"
-	OperationBackup           OperationType = "backup"
-	OperationRestore          OperationType = "restore"
-	OperationMinorUpgrade     OperationType = "minor-upgrade"
-	OperationMajorUpgrade     OperationType = "major-upgrade"
+	OperationCreate       OperationType = "create"
+	OperationUpdate       OperationType = "update"
+	OperationResize       OperationType = "resize"
+	OperationStop         OperationType = "stop"
+	OperationStart        OperationType = "start"
+	OperationDelete       OperationType = "delete"
+	OperationBackup       OperationType = "backup"
+	OperationRestore      OperationType = "restore"
+	OperationMinorUpgrade OperationType = "minor-upgrade"
+	OperationMajorUpgrade OperationType = "major-upgrade"
+	// OperationUpgradeRehearsal upgrades a copy, and leaves the database itself alone.
+	OperationUpgradeRehearsal OperationType = "upgrade-rehearsal"
 	OperationIssueCredential  OperationType = "issue-credential"  //nolint:gosec // The name of an operation, not a credential.
 	OperationRotateCredential OperationType = "rotate-credential" //nolint:gosec // The name of an operation, not a credential.
 	OperationRevokeCredential OperationType = "revoke-credential" //nolint:gosec // The name of an operation, not a credential.

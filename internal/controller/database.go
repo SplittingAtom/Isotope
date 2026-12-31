@@ -89,6 +89,9 @@ func (r *databaseReconciler) Reconcile(ctx context.Context, request ctrl.Request
 	if seen.Phase == v1alpha1.PhasePending && before.Version != "" && before.Phase != v1alpha1.PhasePending {
 		seen.Phase = v1alpha1.PhaseChanging
 	}
+	if keepErr := r.keepEarlier(ctx, &db, seen.Version); keepErr != nil {
+		return ctrl.Result{}, keepErr
+	}
 	if followErr := r.operations.follow(ctx, &db, &seen); apierrors.IsConflict(followErr) || apierrors.IsAlreadyExists(followErr) {
 		return ctrl.Result{RequeueAfter: conflictRetry}, nil
 	} else if followErr != nil {
@@ -101,6 +104,9 @@ func (r *databaseReconciler) Reconcile(ctx context.Context, request ctrl.Request
 	}
 	if seen.Endpoints != nil {
 		db.Status.Endpoints = seen.Endpoints
+	}
+	if err == nil {
+		noteMajor(&db, seen.MajorUpgrade)
 	}
 	r.measure(ctx, &db, seen)
 	if seen.Phase != v1alpha1.PhaseFailed || seen.Upgrade != nil { // A failure may not know.
@@ -121,8 +127,13 @@ func (r *databaseReconciler) Reconcile(ctx context.Context, request ctrl.Request
 		return ctrl.Result{}, err
 	}
 	generation := db.Generation
-	if err := r.grow(ctx, &db); err != nil {
+	if err := r.goBack(ctx, &db); err != nil {
 		return ctrl.Result{}, err
+	}
+	if db.Generation == generation {
+		if err := r.grow(ctx, &db); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 	if db.Generation == generation {
 		if err := r.upgrade(ctx, &db); err != nil {
@@ -169,7 +180,11 @@ func (r *databaseReconciler) delete(ctx context.Context, db *v1alpha1.Database) 
 			return client.IgnoreNotFound(err)
 		}
 	}
-	if e, err := r.engines.For(db); err == nil { // Nothing runs a database of an unknown engine.
+	if db.Annotations[v1alpha1.AnnotationRehearsal] != "" {
+		if gone, err := r.discard(ctx, db); err != nil || !gone {
+			return err
+		}
+	} else if e, err := r.engines.For(db); err == nil { // Nothing runs a database of an unknown engine.
 		store, problem, err := r.stores.of(ctx, db.Namespace)
 		if err != nil {
 			return err

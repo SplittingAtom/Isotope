@@ -84,6 +84,8 @@ type Database struct {
 	CanManage          bool              `json:"canManage" doc:"Whether you may change it."`
 	RunningVersion     string            `json:"runningVersion,omitempty" example:"18.7"`
 	Upgrade            *Upgrade          `json:"upgrade,omitempty" doc:"The minor upgrade that waits for the maintenance window."`
+	MajorUpgrade       *MajorUpgrade     `json:"majorUpgrade,omitempty" doc:"The last upgrade to another major version, or the one that is running."`
+	Rehearsal          bool              `json:"rehearsal,omitempty" doc:"Set on the copy that an upgrade is rehearsed on. It is removed when that is over."`
 	UpgradeNotBefore   *time.Time        `json:"upgradeNotBefore,omitempty" doc:"Until when it was put off."`
 	Instances          int32             `json:"instances"`
 	ReadyInstances     int32             `json:"readyInstances"`
@@ -159,6 +161,7 @@ func databaseOf(who identity.Principal, p *v1alpha1.Project, db *v1alpha1.Databa
 	if spec.Postgres != nil {
 		out.Postgres = Postgres{spec.Postgres.Version, spec.Postgres.Extensions, spec.Postgres.Parameters}
 	}
+	out.MajorUpgrade, out.Rehearsal = majorUpgradeOf(db.Status.MajorUpgrade), db.Annotations[v1alpha1.AnnotationRehearsal] != ""
 	if id := db.Annotations[AnnotationCreatedBy]; id != "" {
 		out.CreatedBy = &Owner{id, db.Annotations[AnnotationCreatedByName]}
 	}
@@ -345,7 +348,7 @@ func (s *server) databases(api huma.API) {
 			}
 			return &body[OperationSummary]{*pending(operation.Request{Type: v1alpha1.OperationDelete}, name)}, nil
 		})
-	add(api, s, "databases", "list-deleted-databases", http.MethodGet, "/projects/{project}/deleted-databases", "The deleted databases of a project that can still be restored", http.StatusOK,
+	add(api, s, "databases", "list-deleted-databases", http.MethodGet, "/projects/{project}/deleted-databases", "What can still be restored of a project's deleted databases, and of others from before a major upgrade", http.StatusOK,
 		func(ctx context.Context, in *InProject) (*body[list[DeletedDatabase]], error) {
 			p, err := s.in(ctx, in.Project, identity.View, nil)
 			if err != nil {
@@ -361,7 +364,7 @@ func (s *server) databases(api huma.API) {
 				if !caller(ctx).May(identity.View, identity.Target{Project: p.Name, Groups: p.Spec.Groups, Database: d.Name}) {
 					continue
 				}
-				out = append(out, DeletedDatabase{Project: p.Name, Name: d.Name, Version: d.Spec.Version, DeletedAt: d.Spec.DeletedAt.UTC(), ExpiresAt: d.Spec.ExpiresAt.UTC(),
+				out = append(out, DeletedDatabase{Project: p.Name, Name: d.Name, Database: d.Spec.Name, UpgradedTo: d.Spec.UpgradedTo, Version: d.Spec.Version, DeletedAt: d.Spec.DeletedAt.UTC(), ExpiresAt: d.Spec.ExpiresAt.UTC(),
 					EarliestPoint: timeOf(d.Spec.EarliestPoint), LatestPoint: timeOf(d.Spec.LatestPoint)})
 			}
 			return listed(out), nil
@@ -420,8 +423,10 @@ func (s *server) alter(ctx context.Context, in OnDatabase, change func(*v1alpha1
 type DeletedDatabase struct {
 	Project       string     `json:"project"`
 	Name          string     `json:"name" doc:"The name it had. No other database can have it until the backups expire."`
+	Database      string     `json:"database,omitempty" doc:"Set when this is no deleted database, but this one as it was before an upgrade to another major version."`
+	UpgradedTo    string     `json:"upgradedTo,omitempty" doc:"That version." example:"19"`
 	Version       string     `json:"version"`
-	DeletedAt     time.Time  `json:"deletedAt"`
+	DeletedAt     time.Time  `json:"deletedAt" doc:"When it was deleted or upgraded."`
 	ExpiresAt     time.Time  `json:"expiresAt" doc:"When its backups go. Until then it can be restored."`
 	EarliestPoint *time.Time `json:"earliestPoint,omitempty"`
 	LatestPoint   *time.Time `json:"latestPoint,omitempty"`

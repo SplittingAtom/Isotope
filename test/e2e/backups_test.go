@@ -40,6 +40,7 @@ func backups(t *testing.T, c client.Client) {
 	})
 
 	const name = "kept"
+	removeAfter(t, c, name)
 	db := &v1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name}, Spec: v1alpha1.DatabaseSpec{
 		Preset: "tiny", Storage: resource.MustParse("1Gi"), Postgres: &v1alpha1.PostgresSpec{Version: "18"}}}
 	if err := c.Create(t.Context(), db); err != nil {
@@ -47,7 +48,7 @@ func backups(t *testing.T, c client.Client) {
 	}
 	waitReady(t, c, name)
 	contents := objectstore.Open(store(), storeKeys)
-	path := objectstore.Path(project, name+"-"+string(db.UID)[:8])
+	path := objectstore.Path(project, name+"-"+string(db.UID)[:8]+"-"+db.Spec.Postgres.Version)
 	inStore := func(t *testing.T) []string {
 		t.Helper()
 		ids, err := contents.Folders(t.Context(), path+"/base/")

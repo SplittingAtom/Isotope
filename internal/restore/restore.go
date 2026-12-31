@@ -3,11 +3,13 @@
 package restore
 
 import (
+	"cmp"
 	"context"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/splittingatom/isotope/api/v1alpha1"
@@ -97,6 +99,7 @@ func ofDatabase(ctx context.Context, reader client.Reader, engines engine.Set, s
 	var path string
 	var earliest *metav1.Time
 	var source v1alpha1.Database
+	inside, uid := from.Database, types.UID("")
 	err := reader.Get(ctx, key, &source)
 	if client.IgnoreNotFound(err) != nil {
 		return nil, err
@@ -109,7 +112,7 @@ func ofDatabase(ctx context.Context, reader client.Reader, engines engine.Set, s
 		if err != nil {
 			return nil, err
 		}
-		settings, path = source.Spec, e.BackupPath(&source, store)
+		settings, path, uid = source.Spec, e.BackupPath(&source, store), source.UID
 		if points := source.Status.Recovery; points != nil {
 			earliest, plan.Latest = points.EarliestPoint, points.LatestPoint
 		}
@@ -124,6 +127,20 @@ func ofDatabase(ctx context.Context, reader client.Reader, engines engine.Set, s
 			return nil, err
 		}
 		settings, path, earliest, plan.Latest = gone.Spec.Database, gone.Spec.Path, gone.Spec.EarliestPoint, gone.Spec.LatestPoint
+		inside, uid = cmp.Or(gone.Spec.Name, from.Database), gone.Spec.UID
+	}
+	if at := from.PointInTime; at != nil && (earliest == nil || at.Before(earliest)) {
+		// Before an upgrade to another major version, its backups went to another folder.
+		var records v1alpha1.DeletedDatabaseList
+		if err := reader.List(ctx, &records, client.InNamespace(r.Namespace)); err != nil {
+			return nil, err
+		}
+		for _, was := range records.Items {
+			s := was.Spec
+			if s.UID == uid && s.Name != "" && was.DeletionTimestamp.IsZero() && s.EarliestPoint != nil && s.LatestPoint != nil && !at.Before(s.EarliestPoint) && !at.After(s.LatestPoint.Time) {
+				settings, path, earliest, plan.Latest, plan.Running = s.Database, s.Path, s.EarliestPoint, s.LatestPoint, nil
+			}
+		}
 	}
 	if earliest == nil {
 		return nil, invalid.At("spec.source.database", "the database %q has no complete backup yet", from.Database)
@@ -139,6 +156,6 @@ func ofDatabase(ctx context.Context, reader client.Reader, engines engine.Set, s
 		}
 	}
 	plan.Target = &v1alpha1.Database{Spec: *settings.DeepCopy()}
-	plan.Target.Spec.Origin = &v1alpha1.Origin{From: from.Database, Database: v1alpha1.Inside(from.Database, &settings), Path: path, PointInTime: from.PointInTime}
+	plan.Target.Spec.Origin = &v1alpha1.Origin{From: from.Database, Database: v1alpha1.Inside(inside, &settings), Path: path, PointInTime: from.PointInTime}
 	return &plan, nil
 }

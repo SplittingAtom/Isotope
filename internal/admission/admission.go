@@ -38,12 +38,13 @@ type Check struct {
 	Settings settings.Source
 }
 
-// +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=objectstores;parameterpolicies;platformsettings;projects;databases;backups;operations,verbs=get;list
+// +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=objectstores;parameterpolicies;platformsettings;projects;databases;backups;operations;upgradechecks,verbs=get;list
 // +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-project,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=projects,verbs=create;update;delete,versions=v1alpha1,name=project.isotope.splittingatom.io,admissionReviewVersions=v1
 // +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-database,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=databases,verbs=create;update;delete,versions=v1alpha1,name=database.isotope.splittingatom.io,admissionReviewVersions=v1
 // +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-credential,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=credentials,verbs=create;update,versions=v1alpha1,name=credential.isotope.splittingatom.io,admissionReviewVersions=v1
 // +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-backup,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=backups,verbs=create,versions=v1alpha1,name=backup.isotope.splittingatom.io,admissionReviewVersions=v1
 // +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-restore,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=restores,verbs=create,versions=v1alpha1,name=restore.isotope.splittingatom.io,admissionReviewVersions=v1
+// +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-upgradecheck,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=upgradechecks,verbs=create,versions=v1alpha1,name=upgradecheck.isotope.splittingatom.io,admissionReviewVersions=v1
 // +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-computepreset,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=computepresets,verbs=create;update;delete,versions=v1alpha1,name=computepreset.isotope.splittingatom.io,admissionReviewVersions=v1
 // +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-objectstore,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=objectstores,verbs=update;delete,versions=v1alpha1,name=objectstore.isotope.splittingatom.io,admissionReviewVersions=v1
 // +kubebuilder:webhook:path=/validate-isotope-splittingatom-io-v1alpha1-parameterpolicy,mutating=false,failurePolicy=fail,sideEffects=None,groups=isotope.splittingatom.io,resources=parameterpolicies,verbs=create;update,versions=v1alpha1,name=parameterpolicy.isotope.splittingatom.io,admissionReviewVersions=v1
@@ -62,6 +63,7 @@ func (c *Check) Register(manager ctrl.Manager) error {
 			return c.databaseExists(ctx, o, o.Spec.Database)
 		}}),
 		serve(manager, &v1alpha1.Restore{}, validator[*v1alpha1.Restore]{write: c.restore}),
+		serve(manager, &v1alpha1.UpgradeCheck{}, validator[*v1alpha1.UpgradeCheck]{write: c.upgradeCheck}),
 		serve(manager, &v1alpha1.ComputePreset{}, validator[*v1alpha1.ComputePreset]{write: c.preset, remove: c.deletePreset}),
 		serve(manager, &v1alpha1.ObjectStore{}, validator[*v1alpha1.ObjectStore]{write: c.store, remove: c.deleteStore}),
 		serve(manager, &v1alpha1.ParameterPolicy{}, validator[*v1alpha1.ParameterPolicy]{write: c.policy}),
@@ -402,6 +404,26 @@ func (c *Check) restore(ctx context.Context, before, r *v1alpha1.Restore) error 
 	}
 	// The same checks as for any new database, before anything is made.
 	return c.database(ctx, nil, plan.Target)
+}
+
+// upgradeCheck refuses a second rehearsal beside the first, which would take the quota twice.
+func (c *Check) upgradeCheck(ctx context.Context, before, u *v1alpha1.UpgradeCheck) error {
+	if before != nil {
+		return nil // Its spec cannot change.
+	}
+	if err := c.databaseExists(ctx, u, u.Spec.Database); err != nil || !u.Spec.Rehearse {
+		return err
+	}
+	var all v1alpha1.UpgradeCheckList
+	if err := c.Reader.List(ctx, &all, client.InNamespace(u.Namespace)); err != nil {
+		return err
+	}
+	for _, other := range all.Items {
+		if s := other.Status.Phase; other.Spec.Rehearse && other.Spec.Database == u.Spec.Database && s != v1alpha1.PhaseReady && s != v1alpha1.PhaseFailed {
+			return &invalid.Busy{Message: fmt.Sprintf("an upgrade of the database %q is being rehearsed already; try again when that is over", u.Spec.Database)}
+		}
+	}
+	return nil
 }
 
 func (c *Check) storeOf(ctx context.Context, p *v1alpha1.Project) (engine.Store, error) {

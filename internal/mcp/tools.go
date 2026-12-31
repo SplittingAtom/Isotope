@@ -97,6 +97,11 @@ type clone struct {
 	Storage string `json:"storage,omitempty" jsonschema:"storage of each instance; left out, that of the source, and never less"`
 }
 
+type majorUpgrade struct {
+	onDatabase
+	Version string `json:"version" jsonschema:"the major version to upgrade to, such as 19; list_catalog has those on offer"`
+}
+
 type restore struct {
 	clone
 	PointInTime string `json:"pointInTime,omitempty" jsonschema:"time to go back to, with its zone, such as 2027-01-31T09:30:00Z; give this or a backup"`
@@ -196,7 +201,7 @@ var tools = []tool{
 			operation, err := c.send(ctx, http.MethodDelete, in.path(), nil)
 			return object{"operation": operation}, err
 		}),
-	define("list_deleted_databases", reads, "The deleted databases of a project that can still be restored, and until when.",
+	define("list_deleted_databases", reads, "The deleted databases of a project that can still be restored, and until when. Those with upgradedTo are not deleted: they are a database as it was before that major upgrade.",
 		func(ctx context.Context, c *call, in inProject) (any, error) {
 			return c.get(ctx, to("projects", in.Project, "deleted-databases"))
 		}),
@@ -269,6 +274,19 @@ var tools = []tool{
 	define("apply_upgrade", changes, "Apply a waiting minor upgrade now and not in the maintenance window. It restarts the database, or switches over when it is highly available."+follow,
 		func(ctx context.Context, c *call, in onDatabase) (any, error) {
 			return c.send(ctx, http.MethodPost, in.path("upgrade"), nil)
+		}),
+
+	define("check_upgrade", adds, "See what stands in the way of upgrading a database to another major version of Postgres, such as an extension without an image for it. Changes nothing. blockers is empty when nothing does; rehearse_upgrade then finds what only an upgrade shows.",
+		func(ctx context.Context, c *call, in majorUpgrade) (any, error) {
+			return c.send(ctx, http.MethodPost, in.path("upgrade-checks"), object{"version": in.Version})
+		}),
+	define("rehearse_upgrade", adds, "Upgrade a copy of a database to another major version, to see whether it works and how long the database will not serve. The copy is made from the backups, counts against the project's quota, and is removed afterwards. The database itself is not touched."+follow,
+		func(ctx context.Context, c *call, in majorUpgrade) (any, error) {
+			return c.send(ctx, http.MethodPost, in.path("upgrade-checks"), object{"version": in.Version, "rehearse": true})
+		}),
+	define("upgrade_database", destroys, "Upgrade a database to another major version. It is backed up first, and then does not serve until the upgrade is over; rehearse_upgrade says how long that takes. If the upgrade fails, the database runs the version it had, with its data as it was. After it succeeded there is no way back in place: list_deleted_databases has the database as it was before, and restore_database can make a new one from that, without what was written since. Ask the person before you do this."+follow,
+		func(ctx context.Context, c *call, in majorUpgrade) (any, error) {
+			return c.send(ctx, http.MethodPost, in.path("major-upgrade"), object{"version": in.Version})
 		}),
 
 	define("get_operation", reads, "How far an operation is, step by step. Its phase ends as Succeeded or Failed, and message says why it failed.",

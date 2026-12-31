@@ -235,6 +235,9 @@ func (s *server) operations(api huma.API) {
 				if _, err := s.narrow(ctx, in.Project, o.Database); err != nil {
 					return nil, missing
 				}
+				if operation.Finished(v1alpha1.OperationPhase(o.Phase)) {
+					s.settled(ctx, in.Project, o)
+				}
 				return &body[Operation]{o}, nil
 			}
 			var live v1alpha1.Operation
@@ -281,4 +284,21 @@ func (s *server) audit(ctx context.Context, p Paging, in, database string) (*bod
 		return nil, s.noHistory(err)
 	}
 	return &body[page[AuditEntry]]{paged(p, entries, func(e history.Entry) int64 { return e.Seq }, entryOf)}, nil
+}
+
+// settled waits until the database knows of the end of its operation too, which the controller
+// writes a moment later. Who hears that one is over can then make the next change.
+func (s *server) settled(ctx context.Context, inProject string, o Operation) {
+	for until := time.Now().Add(3 * time.Second); time.Now().Before(until); {
+		var db v1alpha1.Database
+		if err := s.Client.Get(ctx, client.ObjectKey{Namespace: project.Namespace(inProject), Name: o.Database}, &db); err != nil ||
+			!db.DeletionTimestamp.IsZero() || operation.Change(&db, db.Generation) != o.Name || operation.Busy(&db, time.Now()) == "" {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 }

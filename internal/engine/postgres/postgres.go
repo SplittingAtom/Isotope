@@ -3,6 +3,7 @@
 package postgres
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -57,6 +58,8 @@ const (
 type postgres struct {
 	dial func(ctx context.Context, network, address string) (net.Conn, error)
 	open func(ctx context.Context, c client.Client, db *v1alpha1.Database, address string) (*pgx.Conn, error)
+	// logs reads the log of a container, or is nil. Only that of an upgrade is read.
+	logs func(ctx context.Context, namespace, pod, container string) (string, error)
 	// external is how databases are reached from outside, if at all.
 	external External
 }
@@ -72,6 +75,11 @@ func WithDialer(dial func(ctx context.Context, network, address string) (net.Con
 // WithConnection logs in as Isotope's role in another way, at an address or at the primary.
 func WithConnection(open func(ctx context.Context, c client.Client, db *v1alpha1.Database, address string) (*pgx.Conn, error)) Option {
 	return func(p *postgres) { p.open = open }
+}
+
+// WithLogs lets the engine say why an upgrade failed, in the words of Postgres.
+func WithLogs(read func(ctx context.Context, namespace, pod, container string) (string, error)) Option {
+	return func(p *postgres) { p.logs = read }
 }
 
 // New returns the Postgres engine.
@@ -112,7 +120,7 @@ func (p postgres) Validate(ctx context.Context, reader client.Reader, before, af
 	}
 	major := after.Spec.Postgres.Version
 	if before != nil && before.Spec.Postgres.Version != major {
-		return invalid.At("spec.postgres.version", "this database runs Postgres %s; a change to %s is a major upgrade, which is not made by changing the version", before.Spec.Postgres.Version, major)
+		return checkMajor(&catalog, before, after)
 	}
 	had := func(string) bool { return false }
 	if before != nil {
@@ -181,6 +189,22 @@ func offered(published v1alpha1.PostgresVersion, name string) (v1alpha1.CatalogE
 }
 
 func (p postgres) Reconcile(ctx context.Context, c client.Client, db *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, store engine.Store, renew bool) (engine.Observed, error) {
+	var running cnpgv1.Cluster
+	if err := c.Get(ctx, client.ObjectKeyFromObject(db), &running); client.IgnoreNotFound(err) != nil {
+		return engine.Observed{}, err
+	}
+	do := func(db *v1alpha1.Database, base *cnpgv1.Cluster, j *journey) (engine.Observed, error) {
+		return p.run(ctx, c, db, preset, store, renew, base, j)
+	}
+	if running.UID == "" {
+		return do(db, nil, nil)
+	}
+	return p.travel(ctx, c, db, &running, do)
+}
+
+// run makes a database what it has to be at one version. With base, it starts from that and not
+// from what runs. The journey is noted on the cluster.
+func (p postgres) run(ctx context.Context, c client.Client, db *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, store engine.Store, renew bool, base *cnpgv1.Cluster, j *journey) (engine.Observed, error) {
 	var catalog v1alpha1.PostgresCatalog
 	if err := c.Get(ctx, client.ObjectKey{Name: catalogName}, &catalog); client.IgnoreNotFound(err) != nil {
 		return engine.Observed{}, err
@@ -199,7 +223,7 @@ func (p postgres) Reconcile(ctx context.Context, c client.Client, db *v1alpha1.D
 		return engine.Observed{}, err
 	}
 	leaving := leaving(db, logical)
-	cluster, problem := describe(db, preset, &catalog, running, leaving)
+	cluster, problem := describe(db, preset, &catalog, cmp.Or(base, running), leaving)
 	if problem != nil {
 		if running != nil {
 			problem.Version, problem.Instances, problem.ReadyInstances = running.Annotations[versionAnnotation], count(running.Spec.Instances), count(running.Status.ReadyInstances)
@@ -210,6 +234,9 @@ func (p postgres) Reconcile(ctx context.Context, c client.Client, db *v1alpha1.D
 		// In every database, so that opening one does not change its certificate.
 		names := &cluster.Spec.Certificates.ServerAltDNSNames
 		*names = append(*names, p.external.host(db))
+	}
+	if j != nil {
+		cluster.Annotations[journeyAnnotation] = j.text()
 	}
 	connections := pooler(db, preset)
 	hold(cluster, running, connections, renew, time.Now())
@@ -282,7 +309,7 @@ func (p postgres) Reconcile(ctx context.Context, c client.Client, db *v1alpha1.D
 		return o, nil
 	}
 	if err == nil && o.Phase == v1alpha1.PhaseReady {
-		if err := first(ctx, c, db); err != nil {
+		if err := first(ctx, c, db, cluster); err != nil {
 			return o, err
 		}
 		o.Recovery, err = recovery(ctx, c, db, running, store)
@@ -334,12 +361,12 @@ func describe(db *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, catalog 
 	image, version, upgrades := published.Image, published.Version, false
 	if running != nil {
 		// A published minor version arrives when the database is told to take it, and a major one by
-		// an upgrade (ISO-35).
+		// an upgrade, which starts from another base.
 		if upgrades = message == "" && told(db, published, running); !upgrades {
 			image, version = running.Spec.ImageName, running.Annotations[versionAnnotation]
 		}
 		if now, _, _ := strings.Cut(version, "."); now != major {
-			return refuse("MajorVersionChanged", "This database runs Postgres %s. A change to %s is a major upgrade, which is not made by changing the version.", now, major)
+			return refuse("MajorVersionChanged", "This database runs Postgres %s, and not %s.", now, major)
 		}
 	}
 

@@ -190,31 +190,34 @@ func (s *server) projects(api huma.API) {
 			note(ctx, func(e *history.Entry) {
 				e.Detail = projectDetail(in.Body.Groups, in.Body.MaintenanceWindow, in.Body.Quota, in.Body.ObjectStore)
 			})
-			p, err := s.in(ctx, in.Project, identity.ManageProject, nil)
+			var p *v1alpha1.Project
+			err := s.retried(func() (err error) {
+				if p, err = s.in(ctx, in.Project, identity.ManageProject, nil); err != nil {
+					return err
+				}
+				if in.Body.Quota != nil || in.Body.ObjectStore != nil {
+					if err := s.administer(ctx); err != nil {
+						return err
+					}
+				}
+				before := p.DeepCopy()
+				if g := in.Body.Groups; g != nil {
+					p.Spec.Groups = v1alpha1.GroupBindings{Owners: g.Owners, Members: g.Members, Viewers: g.Viewers}
+				}
+				if in.Body.MaintenanceWindow != nil {
+					p.Spec.MaintenanceWindow = in.Body.MaintenanceWindow.spec()
+				}
+				if in.Body.Quota != nil {
+					if p.Spec.Quota, err = in.Body.Quota.spec("quota"); err != nil {
+						return err
+					}
+				}
+				if in.Body.ObjectStore != nil {
+					p.Spec.ObjectStore = *in.Body.ObjectStore
+				}
+				return s.change(ctx, p, before)
+			})
 			if err != nil {
-				return nil, err
-			}
-			if in.Body.Quota != nil || in.Body.ObjectStore != nil {
-				if err := s.administer(ctx); err != nil {
-					return nil, err
-				}
-			}
-			before := p.DeepCopy()
-			if g := in.Body.Groups; g != nil {
-				p.Spec.Groups = v1alpha1.GroupBindings{Owners: g.Owners, Members: g.Members, Viewers: g.Viewers}
-			}
-			if in.Body.MaintenanceWindow != nil {
-				p.Spec.MaintenanceWindow = in.Body.MaintenanceWindow.spec()
-			}
-			if in.Body.Quota != nil {
-				if p.Spec.Quota, err = in.Body.Quota.spec("quota"); err != nil {
-					return nil, err
-				}
-			}
-			if in.Body.ObjectStore != nil {
-				p.Spec.ObjectStore = *in.Body.ObjectStore
-			}
-			if err := s.change(ctx, p, before); err != nil {
 				return nil, err
 			}
 			return &body[Project]{projectOf(caller(ctx), p)}, nil

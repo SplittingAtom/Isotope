@@ -36,6 +36,9 @@ const (
 	// failsAfter is how long a database has to have failed before its operation has. Before that
 	// it may be a hiccup.
 	failsAfter = 5 * time.Minute
+	// lingers is how long a finished operation stays. What it is about hears of its end a moment
+	// later, and would make it again if it were gone by then.
+	lingers = 5 * time.Second
 
 	conditionSettled = "Settled"
 	conditionFailing = "Failing"
@@ -158,6 +161,8 @@ func (r operations) follow(ctx context.Context, db *v1alpha1.Database, seen *eng
 	kind := v1alpha1.OperationUpdate
 	if db.Generation == 1 {
 		kind = v1alpha1.OperationCreate
+	} else if operation.Between(db) {
+		kind = v1alpha1.OperationMajorUpgrade
 	}
 	last, err := r.record(ctx, db.Namespace, name, db.Name, operation.RequestOf(db, name, db.Generation == 1, kind), func(s *v1alpha1.OperationStatus) {
 		looksRight, failing := seen.Phase == v1alpha1.PhaseReady, seen.Phase == v1alpha1.PhaseFailed
@@ -230,6 +235,14 @@ func (r *keeper) Reconcile(ctx context.Context, request ctrl.Request) (ctrl.Resu
 		Phase: op.Status.Phase, Message: op.Status.Message, Steps: op.Status.Steps, StartedAt: at(op.Status.StartedAt), Finish: at(op.Status.FinishedAt)}); err != nil {
 		return ctrl.Result{}, err
 	}
+	if op.DeletionTimestamp.IsZero() {
+		if wait := lingers - time.Since(op.Status.FinishedAt.Time); wait > 0 {
+			return ctrl.Result{RequeueAfter: wait}, nil
+		}
+		if known, err := r.known(ctx, &op); err != nil || !known {
+			return ctrl.Result{RequeueAfter: lingers}, err
+		}
+	}
 	if r.log != nil && op.DeletionTimestamp.IsZero() {
 		by := op.Spec.Requester
 		r.log.InfoContext(ctx, "operation finished", "record", "operation", "operation", op.Name, "project", inProject, "database", op.Spec.Database, "type", op.Spec.Type, "phase", op.Status.Phase,
@@ -247,6 +260,16 @@ func (r *keeper) Reconcile(ctx context.Context, request ctrl.Request) (ctrl.Resu
 		return ctrl.Result{RequeueAfter: conflictRetry}, nil
 	}
 	return ctrl.Result{}, client.IgnoreNotFound(err)
+}
+
+// known says whether the database has the end of its latest operation in its status.
+func (r *keeper) known(ctx context.Context, op *v1alpha1.Operation) (bool, error) {
+	var db v1alpha1.Database
+	if err := r.Get(ctx, client.ObjectKey{Namespace: op.Namespace, Name: op.Spec.Database}, &db); err != nil {
+		return true, client.IgnoreNotFound(err)
+	}
+	last := db.Status.LastOperation
+	return !db.DeletionTimestamp.IsZero() || op.Name != operation.Change(&db, db.Generation) || last != nil && last.Name == op.Name && operation.Finished(last.Phase), nil
 }
 
 // pruner removes records that are older than the administrator keeps them.

@@ -21,6 +21,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kruntime "k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -80,7 +81,11 @@ func start(t *testing.T) (c client.Client, removeDatabases func(context.Context)
 	}
 	q := func(s string) *resource.Quantity { v := resource.MustParse(s); return &v }
 	databases := int32(50)
-	manager, err := controller.New(config, controller.Options{Namespace: "isotope-system", Engines: engine.NewSet(postgres.New(postgres.WithDialer(forward), postgres.WithExternal(postgres.External{Domain: externalDomain, Port: 30443, EntryPoint: "websecure"}))),
+	pods, err := kubernetes.NewForConfig(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager, err := controller.New(config, controller.Options{Namespace: "isotope-system", Engines: engine.NewSet(postgres.New(postgres.WithDialer(forward), postgres.WithLogs(postgres.PodLogs(pods)), postgres.WithExternal(postgres.External{Domain: externalDomain, Port: 30443, EntryPoint: "websecure"}))),
 		Limits: v1alpha1.PlatformSettingsSpec{DefaultQuota: v1alpha1.Quota{CPU: q("50"), Memory: q("100Gi"), Storage: q("500Gi"), Databases: &databases}},
 		Log:    slog.New(slog.NewTextHandler(io.Writer(&logged), &slog.HandlerOptions{Level: slog.LevelDebug}))})
 	if err != nil {
@@ -121,18 +126,14 @@ func start(t *testing.T) (c client.Client, removeDatabases func(context.Context)
 			var waits []string
 			for i := range left.Items {
 				db := &left.Items[i]
-				if off := false; db.Spec.Protected() {
-					before := db.DeepCopy()
-					db.Spec.DeletionProtection = &off
-					_ = c.Patch(ctx, db, client.MergeFrom(before))
-				}
-				_ = c.Delete(ctx, db)
+				remove(ctx, c, db)
 				waits = append(waits, db.Name)
 			}
 			return strings.Join(waits, ", ")
 		})
 	}
-	remove := func(ctx context.Context) {
+	removeAll := func(ctx context.Context) {
+		_ = c.DeleteAllOf(ctx, &v1alpha1.UpgradeCheck{}, client.InNamespace(namespace))
 		_ = c.DeleteAllOf(ctx, &v1alpha1.Backup{}, client.InNamespace(namespace))
 		removeDatabases(ctx)
 		_ = c.DeleteAllOf(ctx, &v1alpha1.DeletedDatabase{}, client.InNamespace(namespace))
@@ -145,8 +146,8 @@ func start(t *testing.T) (c client.Client, removeDatabases func(context.Context)
 			return ""
 		})
 	}
-	remove(t.Context()) // What an earlier run left.
-	t.Cleanup(func() { remove(ctx) })
+	removeAll(t.Context()) // What an earlier run left.
+	t.Cleanup(func() { removeAll(ctx) })
 	t.Cleanup(func() {
 		if t.Failed() {
 			explain(t)
@@ -190,6 +191,41 @@ func start(t *testing.T) (c client.Client, removeDatabases func(context.Context)
 		return isReady(&p.Status.Status, p.Generation)
 	})
 	return c, removeDatabases
+}
+
+func remove(ctx context.Context, c client.Client, db *v1alpha1.Database) {
+	if off := false; db.Spec.Protected() {
+		before := db.DeepCopy()
+		db.Spec.DeletionProtection = &off
+		_ = c.Patch(ctx, db, client.MergeFrom(before))
+	}
+	_ = c.Delete(ctx, db)
+}
+
+// removeAfter removes databases when the test that uses them has passed. The parts together make
+// more of them than a small machine has room for. After a failure they stay, to look at.
+func removeAfter(t *testing.T, c client.Client, names ...string) {
+	t.Helper()
+	t.Cleanup(func() {
+		if t.Failed() {
+			return
+		}
+		ctx := context.WithoutCancel(t.Context())
+		within(t, 5*time.Minute, strings.Join(names, " and ")+" to be gone", func() string {
+			var left []string
+			for _, name := range names {
+				var db v1alpha1.Database
+				if err := c.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &db); apierrors.IsNotFound(err) {
+					continue
+				} else if err != nil {
+					return err.Error()
+				}
+				remove(ctx, c, &db)
+				left = append(left, name)
+			}
+			return strings.Join(left, ", ")
+		})
+	})
 }
 
 // explain logs what a failure may have left stuck, before it is removed.
@@ -298,6 +334,7 @@ func TestIsotope(t *testing.T) {
 		t.Run("backups", func(t *testing.T) { t.Parallel(); backups(t, c) })
 		t.Run("parameters", func(t *testing.T) { t.Parallel(); parameters(t, c) })
 		t.Run("extensions", func(t *testing.T) { t.Parallel(); extensions(t, c) })
+		t.Run("majors", func(t *testing.T) { t.Parallel(); majors(t, c) })
 	})
 	// The next parts measure how long a database is away. What the others left would share the
 	// machine with it, and is kept only to look at after a failure.
@@ -332,6 +369,9 @@ func databases(t *testing.T, c client.Client) {
 		for _, w := range all {
 			t.Run(name(w), func(t *testing.T) {
 				t.Parallel()
+				if w != all[0] { // The next test removes that one.
+					removeAfter(t, c, name(w))
+				}
 				name, began := name(w), time.Now()
 				db := waitReady(t, c, name)
 				t.Logf("ready after %s", time.Since(began).Round(time.Second))

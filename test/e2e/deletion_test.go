@@ -27,7 +27,7 @@ func deletion(t *testing.T, c client.Client) {
 	}
 	waitReady(t, c, name)
 	contents := objectstore.Open(store(), storeKeys)
-	path := objectstore.Path(project, name+"-"+string(db.UID)[:8])
+	path := objectstore.Path(project, name+"-"+string(db.UID)[:8]+"-"+db.Spec.Postgres.Version)
 	set := func(t *testing.T, state string) {
 		t.Helper()
 		within(t, time.Minute, "the change", func() string {

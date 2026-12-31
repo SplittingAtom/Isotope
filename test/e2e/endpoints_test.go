@@ -56,6 +56,7 @@ func endpoints(t *testing.T, c client.Client) {
 	const name = "stable"
 	create := func(name, shape string) {
 		t.Helper()
+		removeAfter(t, c, name)
 		if err := c.Create(t.Context(), &v1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name}, Spec: v1alpha1.DatabaseSpec{
 			Shape: shape, Preset: "tiny", Storage: resource.MustParse("1Gi"), Postgres: &v1alpha1.PostgresSpec{Version: "18"}}}); err != nil {
 			t.Fatal(err)

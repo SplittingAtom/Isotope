@@ -30,7 +30,7 @@ import (
 	"github.com/splittingatom/isotope/internal/version"
 )
 
-// +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=projects;databases;backups;restores;objectstores;computepresets;postgrescatalogs;parameterpolicies;platformsettings;credentials,verbs=get;list;create;update;patch;delete
+// +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=projects;databases;backups;restores;upgradechecks;objectstores;computepresets;postgrescatalogs;parameterpolicies;platformsettings;credentials,verbs=get;list;create;update;patch;delete
 // To admit a namespace is to set a label on it.
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;patch
 // +kubebuilder:rbac:groups=isotope.splittingatom.io,resources=objectstores/finalizers,verbs=update
@@ -136,6 +136,7 @@ func describe(mux *http.ServeMux, options Options) huma.API {
 	s.credentials(api)
 	s.backups(api)
 	s.restores(api)
+	s.majorUpgrades(api)
 	s.operations(api)
 	s.platform(api)
 	s.settings(api)

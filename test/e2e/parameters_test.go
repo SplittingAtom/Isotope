@@ -44,6 +44,7 @@ func parameters(t *testing.T, c client.Client) {
 		t.Run(major, func(t *testing.T) {
 			t.Parallel()
 			name := "tuned-" + major
+			removeAfter(t, c, name)
 			if err := c.Create(t.Context(), &v1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name},
 				Spec: v1alpha1.DatabaseSpec{Preset: "bigger", Storage: resource.MustParse("1Gi"), Postgres: &v1alpha1.PostgresSpec{Version: major,
 					Extensions: []string{"pg_trgm", "pgaudit", "vector"}, Parameters: low}}}); err != nil {

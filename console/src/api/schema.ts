@@ -410,6 +410,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project}/databases/{database}/major-upgrade": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upgrade a database to another major version. It is backed up, and then does not serve until the upgrade is over. If that fails, it runs the version it had, with its data as it was. There is no way back in place after it succeeded: the database as it was before can be restored as a new one, without what was written since, until those backups expire */
+        post: operations["upgrade-database"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project}/databases/{database}/personal-credentials": {
         parameters: {
             query?: never;
@@ -461,6 +478,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project}/databases/{database}/upgrade-checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The last check and the last rehearsal of a major upgrade, latest first */
+        get: operations["list-upgrade-checks"];
+        put?: never;
+        /** See what stands in the way of an upgrade to another major version, and rehearse it on a copy if asked. The database is not changed */
+        post: operations["check-major-upgrade"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project}/databases/{database}/upgrade-checks/{check}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What a check found, or how far a rehearsal is */
+        get: operations["get-upgrade-check"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project}/databases/{database}/upgrade/deferral": {
         parameters: {
             query?: never;
@@ -485,7 +537,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The deleted databases of a project that can still be restored */
+        /** What can still be restored of a project's deleted databases, and of others from before a major upgrade */
         get: operations["list-deleted-databases"];
         put?: never;
         post?: never;
@@ -799,6 +851,8 @@ export interface components {
             instances: number;
             /** @description Left out, the project's applies. */
             maintenanceWindow?: components["schemas"]["Window"];
+            /** @description The last upgrade to another major version, or the one that is running. */
+            majorUpgrade?: components["schemas"]["MajorUpgrade"];
             name: string;
             /** @description The change that is running, or the last one. Only one runs at a time. */
             operation?: components["schemas"]["OperationSummary"];
@@ -810,6 +864,8 @@ export interface components {
             /** Format: int32 */
             readyInstances: number;
             recovery?: components["schemas"]["Recovery"];
+            /** @description Set on the copy that an upgrade is rehearsed on. It is removed when that is over. */
+            rehearsal?: boolean;
             /** @example 18.7 */
             runningVersion?: string;
             /** @enum {string} */
@@ -865,7 +921,12 @@ export interface components {
             until: string;
         };
         DeletedDatabase: {
-            /** Format: date-time */
+            /** @description Set when this is no deleted database, but this one as it was before an upgrade to another major version. */
+            database?: string;
+            /**
+             * Format: date-time
+             * @description When it was deleted or upgraded.
+             */
             deletedAt: string;
             /** Format: date-time */
             earliestPoint?: string;
@@ -879,6 +940,11 @@ export interface components {
             /** @description The name it had. No other database can have it until the backups expire. */
             name: string;
             project: string;
+            /**
+             * @description That version.
+             * @example 19
+             */
+            upgradedTo?: string;
             version: string;
         };
         Endpoints: {
@@ -1006,6 +1072,30 @@ export interface components {
         ListToken: {
             items: components["schemas"]["Token"][];
         };
+        ListUpgradeCheck: {
+            items: components["schemas"]["UpgradeCheck"][];
+        };
+        MajorUpgrade: {
+            /** @description Why it failed, when it did. The database runs the version it had, with its data as it was. */
+            failure?: string;
+            /**
+             * @description The version before.
+             * @example 18.7
+             */
+            from: string;
+            /**
+             * Format: date-time
+             * @description When it served again.
+             */
+            servingAt?: string;
+            /**
+             * Format: date-time
+             * @description When it stopped serving.
+             */
+            stoppedAt?: string;
+            /** @example 19 */
+            to: string;
+        };
         Me: {
             /** @description Whether this caller may do what is reserved to platform administrators. */
             administrator: boolean;
@@ -1091,6 +1181,13 @@ export interface components {
              */
             storageGrowthLimit?: string;
         };
+        NewMajorUpgrade: {
+            /**
+             * @description The major version to upgrade to.
+             * @example 19
+             */
+            version: string;
+        };
         NewObjectStore: {
             bucket: string;
             /**
@@ -1155,6 +1252,15 @@ export interface components {
             limits: components["schemas"]["TokenLimits"];
             /** @example coding agent */
             name: string;
+        };
+        NewUpgradeCheck: {
+            /** @description Upgrade a copy of the database too, made from its backups and removed afterwards. The copy counts against the quota while it is there. */
+            rehearse?: boolean;
+            /**
+             * @description The major version to upgrade to.
+             * @example 19
+             */
+            version: string;
         };
         ObjectStore: {
             bucket: string;
@@ -1405,6 +1511,17 @@ export interface components {
             /** Format: date-time */
             latestPoint?: string;
         };
+        Rehearsal: {
+            /** @description Why it failed. */
+            message?: string;
+            /**
+             * Format: int64
+             * @description How long the copy did not serve. The database will take about as long.
+             */
+            outageSeconds?: number;
+            /** @description Succeeded or Failed, once it is known. */
+            outcome?: string;
+        };
         Requester: {
             /** @description The agent that acted for the person, when one did. */
             agent?: string;
@@ -1487,6 +1604,23 @@ export interface components {
              * @example 18.8
              */
             version: string;
+        };
+        UpgradeCheck: {
+            /** @description What has to be put right first. Nothing was changed. */
+            blockers: string[] | null;
+            /** Format: date-time */
+            createdAt: string;
+            database: string;
+            /** @description The version it runs. */
+            from?: string;
+            id: string;
+            /** @description Of a rehearsal. */
+            operation?: components["schemas"]["OperationSummary"];
+            rehearsal?: components["schemas"]["Rehearsal"];
+            rehearse: boolean;
+            /** @description Ready when nothing stands in the way, and Failed when something does. */
+            status: components["schemas"]["Status"];
+            to: string;
         };
         Usage: {
             /** @description Added up once an hour. */
@@ -4802,6 +4936,98 @@ export interface operations {
             };
         };
     };
+    "upgrade-database": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name of the project. */
+                project: string;
+                /** @description Name of the database. */
+                database: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewMajorUpgrade"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Database"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "issue-personal-credential": {
         parameters: {
             query?: never;
@@ -5007,6 +5233,276 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Database"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "list-upgrade-checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name of the project. */
+                project: string;
+                /** @description Name of the database. */
+                database: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListUpgradeCheck"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "check-major-upgrade": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name of the project. */
+                project: string;
+                /** @description Name of the database. */
+                database: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewUpgradeCheck"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeCheck"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "get-upgrade-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name of the project. */
+                project: string;
+                /** @description Name of the database. */
+                database: string;
+                /** @description The id of the check. */
+                check: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeCheck"];
                 };
             };
             /** @description Unauthorized */
