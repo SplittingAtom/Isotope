@@ -240,5 +240,9 @@ func (r *databaseReconciler) run(ctx context.Context, db *v1alpha1.Database) (en
 		return engine.Observed{Phase: v1alpha1.PhaseFailed, Reason: "NoObjectStore", Message: "Every database is backed up, and this one cannot be: " + problem + ".",
 			Version: db.Status.Version, Instances: db.Status.Instances, ReadyInstances: db.Status.ReadyInstances}, nil
 	}
-	return e.Reconcile(ctx, r.Client, db, preset.Spec, store)
+	open, err := r.windowOpen(ctx, db)
+	if err != nil {
+		return engine.Observed{}, err
+	}
+	return e.Reconcile(ctx, r.Client, db, preset.Spec, store, open)
 }

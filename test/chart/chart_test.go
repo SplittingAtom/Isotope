@@ -176,8 +176,15 @@ func (s *site) use(t *testing.T, shape string) {
 		}
 		return ""
 	})
-	within(t, 3*time.Minute, "its first backup", func() string {
-		if _, _, text := s.ask(t, key, "GET", "/projects/apps/databases/notes/backups", ""); !strings.Contains(text, `"Ready"`) && !strings.Contains(text, `"Succeeded"`) {
+	within(t, time.Minute, "a backup to be accepted", func() string {
+		if status, _, text := s.ask(t, key, "POST", "/projects/apps/backups", `{"name":"kept","database":"notes"}`); status != http.StatusCreated {
+			return fmt.Sprintf("%d %s", status, text)
+		}
+		return ""
+	})
+	within(t, 5*time.Minute, "the backup", func() string {
+		_, fields, text := s.ask(t, key, "GET", "/projects/apps/backups/kept", "")
+		if status, _ := fields["status"].(map[string]any); status["phase"] != "Ready" {
 			return text
 		}
 		return ""
@@ -302,6 +309,22 @@ func TestInstall(t *testing.T) {
 		if after := look(t); after != before {
 			t.Errorf("before:\n%s\nafter:\n%s", before, after)
 		}
+		sidecars := func(t *testing.T) string {
+			t.Helper()
+			var all []string
+			for _, pod := range s.pods(t, "iso-apps") {
+				for _, container := range pod.Spec.InitContainers {
+					if strings.Contains(container.Image, "sidecar") {
+						all = append(all, regexp.MustCompile(`[^:]*$`).FindString(container.Image))
+					}
+				}
+			}
+			return strings.Join(all, " ")
+		}
+		was := os.Getenv("CHART_PLUGIN_BEFORE")
+		if now := sidecars(t); now != was+" "+was {
+			t.Errorf("outside the maintenance window the plugin's containers are %s", now)
+		}
 		if certificates() != had {
 			t.Error("the certificates were replaced")
 		}
@@ -309,6 +332,24 @@ func TestInstall(t *testing.T) {
 		within(t, 2*time.Minute, "a change after the upgrade", func() string {
 			if status, _, text := s.ask(t, key, "PATCH", "/projects/apps/databases/notes", `{"backup":{"retentionDays":8}}`); status != http.StatusOK {
 				return fmt.Sprintf("%d %s", status, text)
+			}
+			return ""
+		})
+		// A window that is open now, and past the first half hour over which databases begin.
+		opened := time.Now().UTC().Add(-40 * time.Minute)
+		window := fmt.Sprintf(`{"maintenanceWindow":{"day":%q,"startUTC":%q}}`, strings.ToLower(opened.Weekday().String()), opened.Format("15:04"))
+		within(t, 2*time.Minute, "the window", func() string {
+			if status, _, text := s.ask(t, key, "PATCH", "/projects/apps/databases/notes", window); status != http.StatusOK {
+				return fmt.Sprintf("%d %s", status, text)
+			}
+			return ""
+		})
+		within(t, 8*time.Minute, "the plugin's new version, in the window", func() string {
+			if now := sidecars(t); strings.Contains(now, was) || strings.Count(now, "v") != 2 {
+				return now
+			}
+			if _, fields, text := s.ask(t, key, "GET", "/projects/apps/databases/notes", ""); fields["status"].(map[string]any)["phase"] != "Ready" {
+				return text
 			}
 			return ""
 		})

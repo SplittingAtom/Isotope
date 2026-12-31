@@ -106,6 +106,14 @@ func TestMinorUpgrades(t *testing.T) {
 		}
 		return running.Spec.ImageName
 	}
+	held := func(t *testing.T) bool {
+		t.Helper()
+		var running cnpgv1.Cluster
+		if err := c.Get(t.Context(), key, &running); err != nil {
+			t.Fatal(err)
+		}
+		return running.Annotations["cnpg.io/reconcilePodSpec"] == "disabled"
+	}
 	until(t, "the database to run", func(db *v1alpha1.Database) bool {
 		return db.Status.Phase == v1alpha1.PhaseReady && db.Status.LastOperation.Phase == v1alpha1.OperationSucceeded
 	})
@@ -161,6 +169,23 @@ func TestMinorUpgrades(t *testing.T) {
 		if now := image(t); now != "example.com/postgres:18.91" {
 			t.Errorf("it runs %s", now)
 		}
+	})
+
+	t.Run("pods are replaced only in the window", func(t *testing.T) {
+		until(t, "the pods to be let go", func(*v1alpha1.Database) bool { return !held(t) })
+		// The time it was let go is long past.
+		var running cnpgv1.Cluster
+		if err := c.Get(t.Context(), key, &running); err != nil {
+			t.Fatal(err)
+		}
+		running.Annotations["isotope.splittingatom.io/released-at"] = "2026-01-01T00:00:00Z"
+		if err := c.Update(t.Context(), &running); err != nil {
+			t.Fatal(err)
+		}
+		set(time.Date(2027, 1, 27, 12, 0, 0, 0, time.UTC))
+		until(t, "the pods to be held", func(*v1alpha1.Database) bool { return held(t) })
+		set(time.Date(2027, 1, 30, 4, 45, 0, 0, time.UTC))
+		until(t, "the pods to be let go in the next window", func(*v1alpha1.Database) bool { return !held(t) })
 	})
 
 	t.Run("it can be applied at once", func(t *testing.T) {
