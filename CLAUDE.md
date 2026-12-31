@@ -47,7 +47,7 @@ decisions Chris took. Do not reopen them: if one is unworkable, stop and ask.
 |---|---|
 | `cmd/isotope-controller`, `cmd/isotope-api`, `cmd/isotope-mcp` | The three binaries, one Go module. Entry points only; logic goes in `internal/`. |
 | `api/v1alpha1` | The resources, as Go types. After changing one, run `make generate`. |
-| `config/` | Generated: the resource definitions (`crd`), the controller's permissions (`rbac`) and the admission check's registration (`webhook`). ISO-25 puts them in the chart. |
+| `config/` | Generated: the resource definitions (`crd`), the controller's permissions (`rbac`) and the admission check's registration (`webhook`). The chart installs them. |
 | `internal/controller` | Turns resources into what they describe. Its permissions are markers beside the code; the tests run with exactly those. |
 | `internal/admission` | The check every write passes, served by the controller binary. |
 | `internal/project` | What both of these know about a project. |
@@ -65,7 +65,8 @@ decisions Chris took. Do not reopen them: if one is unworkable, stop and ask.
 | `internal/process` | What every binary shares: `version` command, JSON logs, `/healthz`, `/readyz`, clean shutdown. |
 | `internal/version` | Version and commit, set by CI at link time. |
 | `console/` | Web console: TypeScript, React, Vite, Vitest. Follow the vault's `LLM-notes/ui-library-choices.md` for libraries. |
-| `charts/isotope/` | The Helm chart. A skeleton until ISO-25. |
+| `charts/isotope/` | The Helm chart, with CloudNativePG and its backup plugin as pinned dependencies kept in `charts/`. `make generate` copies `config/` into its `files/`. |
+| `test/chart`, `hack/chart.sh` | Install and upgrade the chart on throwaway clusters, with the build tag `chart`. |
 | `build/` | `Dockerfile` for the Go binaries (`--build-arg BINARY=`), `console.Dockerfile`, `nginx.conf`. |
 | `hack/licencecheck` | The licence check. Add a licence to its accepted list only after reading its terms. |
 | `hack/smoke-image.sh` | Runs an image non-root with a read-only root filesystem. |
@@ -80,6 +81,7 @@ Keep this table and the commands below true as the repository grows.
 make -j test    # Go tests with the race detector, console tests
 make -j lint    # go vet, golangci-lint, console lint and build, chart lint, licences
 make e2e        # the real CloudNativePG, backup plugin and an object store on a throwaway cluster, about seven minutes; KEEP=1 keeps it
+make test-chart # the chart, installed and upgraded on two throwaway clusters, about ten minutes
 make build      # binaries into bin/
 make generate   # config/, docs/api and generated Go, from the types and markers in api/ and internal/
 ```

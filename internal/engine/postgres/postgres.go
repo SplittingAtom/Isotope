@@ -175,7 +175,7 @@ func offered(published v1alpha1.PostgresVersion, name string) (v1alpha1.CatalogE
 	return v1alpha1.CatalogExtension{}, fmt.Sprintf("the extension %q is not on offer for Postgres %s; on offer are: %s", name, published.Major, strings.Join(names, ", "))
 }
 
-func (p postgres) Reconcile(ctx context.Context, c client.Client, db *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, store engine.Store) (engine.Observed, error) {
+func (p postgres) Reconcile(ctx context.Context, c client.Client, db *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, store engine.Store, renew bool) (engine.Observed, error) {
 	var catalog v1alpha1.PostgresCatalog
 	if err := c.Get(ctx, client.ObjectKey{Name: catalogName}, &catalog); client.IgnoreNotFound(err) != nil {
 		return engine.Observed{}, err
@@ -201,6 +201,8 @@ func (p postgres) Reconcile(ctx context.Context, c client.Client, db *v1alpha1.D
 		}
 		return *problem, nil
 	}
+	connections := pooler(db, preset)
+	hold(cluster, running, connections, renew, time.Now())
 	waiting := imageFirst(cluster, running)
 	if err := own(ctx, c, db, db.Name, archive(db, store)); err != nil {
 		return engine.Observed{}, err
@@ -241,7 +243,7 @@ func (p postgres) Reconcile(ctx context.Context, c client.Client, db *v1alpha1.D
 	if err := own(ctx, c, db, db.Name, daily(db)); err != nil {
 		return engine.Observed{}, err
 	}
-	if err := own(ctx, c, db, db.Name, pooler(db, preset)); err != nil {
+	if err := own(ctx, c, db, db.Name, connections); err != nil {
 		return engine.Observed{}, err
 	}
 	o, err := observe(ctx, c, db, cluster, running)
@@ -387,7 +389,8 @@ func describe(db *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, catalog 
 		hibernation = "on"
 	}
 	resources := corev1.ResourceList{corev1.ResourceCPU: preset.CPU, corev1.ResourceMemory: preset.Memory}
-	annotations := map[string]string{versionAnnotation: version, extensionsAnnotation: string(definitions), hibernationAnnotation: hibernation}
+	annotations := map[string]string{versionAnnotation: version, extensionsAnnotation: string(definitions), hibernationAnnotation: hibernation,
+		podsAnnotation: podsAsked(image, string(definitions), preset)}
 	if cleaned(running) {
 		annotations[cleanedAnnotation] = "true"
 	}

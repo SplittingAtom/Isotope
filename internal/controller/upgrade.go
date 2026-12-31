@@ -16,18 +16,38 @@ import (
 	"github.com/splittingatom/isotope/internal/operation"
 )
 
+// window is the maintenance window of a database.
+func (r *databaseReconciler) window(ctx context.Context, db *v1alpha1.Database) (v1alpha1.MaintenanceWindow, error) {
+	var namespace corev1.Namespace
+	if err := r.Get(ctx, client.ObjectKey{Name: db.Namespace}, &namespace); err != nil {
+		return v1alpha1.MaintenanceWindow{}, err
+	}
+	var p v1alpha1.Project
+	if err := r.Get(ctx, client.ObjectKey{Name: namespace.Labels[LabelProject]}, &p); client.IgnoreNotFound(err) != nil {
+		return v1alpha1.MaintenanceWindow{}, err
+	}
+	return maintenance.Window(db, &p), nil
+}
+
+// windowOpen says whether a database may restart now for a new version of what it runs on. With
+// a minor upgrade due it does not: that restarts it too, and once is enough.
+func (r *databaseReconciler) windowOpen(ctx context.Context, db *v1alpha1.Database) (bool, error) {
+	window, err := r.window(ctx, db)
+	now := r.now()
+	if err != nil || !maintenance.Next(window, db, now).Equal(now.UTC()) {
+		return false, err
+	}
+	return db.Status.Upgrade == nil || db.Status.Upgrade.DueAt.After(now), nil
+}
+
 // plan notes the upgrade a database could have, and when it gets it.
 func (r *databaseReconciler) plan(ctx context.Context, db *v1alpha1.Database, available *engine.Upgrade) error {
 	if available == nil {
 		db.Status.Upgrade = nil
 		return nil
 	}
-	var namespace corev1.Namespace
-	if err := r.Get(ctx, client.ObjectKey{Name: db.Namespace}, &namespace); err != nil {
-		return err
-	}
-	var p v1alpha1.Project
-	if err := r.Get(ctx, client.ObjectKey{Name: namespace.Labels[LabelProject]}, &p); client.IgnoreNotFound(err) != nil {
+	window, err := r.window(ctx, db)
+	if err != nil {
 		return err
 	}
 	now := r.now()
@@ -37,7 +57,6 @@ func (r *databaseReconciler) plan(ctx context.Context, db *v1alpha1.Database, av
 	if last := db.Status.Upgrade; last != nil {
 		since = last.Since
 	}
-	window := maintenance.Window(db, &p)
 	// The last window within the limit, so that waiting for one does not go beyond it.
 	last := maintenance.Next(window, db, since.Add(r.maxDeferral-7*24*time.Hour))
 	from := now

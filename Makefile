@@ -8,7 +8,7 @@ ENVTEST_VERSION  := v0.25.3
 ENVTEST_K8S      := 1.35
 BIN              := $(CURDIR)/bin
 
-.PHONY: e2e test test-go test-console lint lint-go lint-console licences chart tools build generate
+.PHONY: e2e test-chart test test-go test-console lint lint-go lint-console licences chart tools build generate
 
 # make -j runs the parts side by side.
 test: test-go test-console
@@ -28,6 +28,7 @@ generate: $(BIN)/controller-gen
 	$(BIN)/controller-gen rbac:roleName=isotope-controller webhook paths=./internal/controller/... paths=./internal/admission/... paths=./internal/engine/... output:rbac:dir=config/rbac output:webhook:dir=config/webhook
 	$(BIN)/controller-gen rbac:roleName=isotope-api,fileName=api.yaml paths=./internal/api/... output:rbac:dir=config/rbac
 	go run ./hack/apidescription docs/api/openapi.yaml
+	rm -rf charts/isotope/files && mkdir -p charts/isotope/files && cp -r config/crd config/rbac config/webhook charts/isotope/files/
 
 test-console: console/node_modules
 	cd console && npm test
@@ -42,9 +43,13 @@ lint-console: console/node_modules
 licences:
 	go run ./hack/licencecheck -npm console/package-lock.json
 
+# Installs the chart on throwaway clusters.
+test-chart: $(BIN)/helm $(BIN)/kind
+	hack/chart.sh
+
 chart: $(BIN)/helm
-	$(BIN)/helm lint --strict charts/isotope
-	$(BIN)/helm template isotope charts/isotope --kube-version 1.35.0 >/dev/null
+	$(BIN)/helm lint --strict charts/isotope -f test/chart/values.yaml
+	$(BIN)/helm template isotope charts/isotope --kube-version 1.35.0 -f test/chart/values.yaml >/dev/null
 
 build:
 	go build -o $(BIN)/ ./cmd/...

@@ -1,0 +1,21 @@
+{{- /* The definitions stay when Isotope is uninstalled: without them every database would go. */}}
+{{- range $path, $_ := .Files.Glob "files/crd/*.yaml" }}
+{{- $crd := $.Files.Get $path | fromYaml }}
+{{- $_ := set $crd.metadata.annotations "helm.sh/resource-policy" "keep" }}
+{{- $_ := set $crd.metadata "labels" (include "isotope.labels" $ | fromYaml) }}
+---
+{{ toYaml $crd }}
+{{- end }}
+---
+# On every database pod. The compute quota of a project counts what has it. Databases are
+# scheduled before other work, and push nothing out. It stays, because no database pod could be
+# made without it.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: isotope-database
+  labels: {{- include "isotope.labels" . | nindent 4 }}
+  annotations: {helm.sh/resource-policy: keep}
+value: 1000000
+preemptionPolicy: Never
+description: Databases that Isotope runs.

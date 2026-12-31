@@ -1,6 +1,89 @@
-# The chart is a skeleton: ISO-25 adds the control plane, the history database and
-# the pinned CloudNativePG.
 image:
   registry: ghcr.io/splittingatom
   # The commit on main the images were built from. Defaults to the chart's appVersion.
   tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Where people and agents reach Isotope, as registered with Catalyst, such as
+# https://isotope.example.com. Needed.
+publicURL: ""
+
+# Catalyst signs people in. All of these are needed.
+catalyst:
+  # Address of its API, as pods in this cluster reach it.
+  url: ""
+  # The OAuth client the console signs people in with.
+  consoleClientID: ""
+  # A Secret in this namespace, made beforehand, with Isotope's key for Catalyst's directory.
+  # The key itself does not go in these values.
+  directoryKeySecret:
+    name: ""
+    key: directory-key
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  # A Secret of type kubernetes.io/tls for the host in publicURL.
+  tlsSecret: ""
+
+controller:
+  replicas: 2
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 512Mi}
+  # The project that a new installation starts with. Empty for none.
+  defaultProject: default
+  # Limits of a project that sets none.
+  defaultQuota: {cpu: "8", memory: 16Gi, storage: 200Gi, databases: 10}
+  maxRetentionDays: 35
+  maxCredentialHours: 168
+  maxUpgradeDeferralDays: 28
+  keepAuditDays: 730
+  keepOperationsDays: 365
+  # Write finished operations to the log too, for a log system to collect.
+  logOperations: false
+
+api:
+  replicas: 2
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 512Mi}
+  # How long a person's credential lasts when they do not say.
+  credentialLife: 8h
+  # Write audit entries to the log too, for a log system to collect.
+  logAudit: false
+
+mcp:
+  replicas: 2
+  resources:
+    requests: {cpu: 20m, memory: 64Mi}
+    limits: {memory: 256Mi}
+
+# Isotope's own Postgres, with audit entries and finished operations. It stays when Isotope is
+# uninstalled.
+history:
+  instances: 2
+  storage: 5Gi
+  # Empty for the cluster's default.
+  storageClass: ""
+
+# CloudNativePG runs the databases. Set enabled to false where a supported version is installed
+# already; Isotope then uses that one.
+cloudnative-pg:
+  enabled: true
+  config:
+    data:
+      # A new version of the operator does not restart the databases.
+      ENABLE_INSTANCE_MANAGER_INPLACE_UPDATES: "true"
+
+# The plugin that makes the backups. It has to be in the operator's namespace: where that is
+# another one, name it in namespaceOverride, or set enabled to false if the plugin is there.
+plugin-barman-cloud:
+  enabled: true
+  certificate:
+    # This chart makes its certificates, so that it does not need cert-manager.
+    createClientCertificate: false
+    createServerCertificate: false
+    createIssuer: false

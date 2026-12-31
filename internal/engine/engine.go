@@ -101,8 +101,9 @@ type Engine interface {
 	Restarts(ctx context.Context, reader client.Reader, before, after *v1alpha1.Database) ([]string, error)
 	// Reconcile makes the database what its spec says, as far as is possible now, and says how
 	// far that is. Something wrong that a person has to put right is a Failed phase and not an
-	// error.
-	Reconcile(ctx context.Context, c client.Client, database *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, store Store) (Observed, error)
+	// error. Pods that only a new version of Isotope or of what it runs on would make otherwise are
+	// replaced with renew, and left alone without.
+	Reconcile(ctx context.Context, c client.Client, database *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, store Store, renew bool) (Observed, error)
 	// StorageUsed is how many bytes of its storage a running database uses.
 	StorageUsed(ctx context.Context, c client.Client, database *v1alpha1.Database) (int64, error)
 	// Role is the name that a credential has in the database.

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"k8s.io/apimachinery/pkg/api/resource"
+	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
@@ -28,6 +29,8 @@ func main() {
 	options := controller.Options{Engines: engine.NewSet(postgres.New())}
 	var certificates string
 	var port int
+	own := postgres.History{Instances: 2, Storage: resource.MustParse("5Gi")}
+	var makeHistory bool
 	var credentialHours, deferralDays *int32
 	os.Exit(process.Main("isotope-controller", process.Binary{
 		Flags: func(flags *flag.FlagSet) {
@@ -35,6 +38,13 @@ func main() {
 			flags.StringVar(&options.DefaultProject, "default-project", "default", "project to create when there is none, or empty for none")
 			flags.StringVar(&certificates, "admission-certificates", "", "folder with tls.crt and tls.key to serve the admission check with; without it the check is off")
 			flags.IntVar(&port, "admission-port", 9443, "port of the admission check")
+			flags.BoolVar(&makeHistory, "history-database", false, "make and keep the history database; without it, ISOTOPE_HISTORY_DATABASE_URL says where it is")
+			number(flags, "history-instances", 1, &own.Instances, "servers of the history database")
+			flags.StringVar(&own.StorageClass, "history-storage-class", "", "storage class of the history database, or empty for the cluster's default")
+			flags.Func("history-storage", "storage of the history database (default 5Gi)", func(value string) (err error) {
+				own.Storage, err = resource.ParseQuantity(value)
+				return err
+			})
 			options.MaxRetentionDays = 35
 			number(flags, "max-retention-days", 1, &options.MaxRetentionDays, "most days a database's backups can be kept")
 			hours := int32(controller.DefaultMaxCredentialLife / time.Hour)
@@ -79,7 +89,14 @@ func main() {
 				return process.Work{}, fmt.Errorf("no access to a Kubernetes cluster: %w", err)
 			}
 			var records *history.Store
-			if connection := os.Getenv("ISOTOPE_HISTORY_DATABASE_URL"); connection != "" {
+			connection := os.Getenv("ISOTOPE_HISTORY_DATABASE_URL")
+			if makeHistory {
+				own.Namespace = options.Namespace
+				if connection, err = ensure(ctx, log, own, cluster); err != nil {
+					return process.Work{}, err
+				}
+			}
+			if connection != "" {
 				if records, err = history.New(ctx, connection); err != nil {
 					return process.Work{}, err
 				}
@@ -102,6 +119,23 @@ func main() {
 			return process.Work{Run: manager.Start, Ready: ready}, nil
 		},
 	}))
+}
+
+// ensure waits until the history database is there. In a new installation that takes as long as the
+// operator needs to start and to make it.
+func ensure(ctx context.Context, log *slog.Logger, own postgres.History, cluster *rest.Config) (string, error) {
+	for {
+		connection, err := own.Ensure(ctx, cluster)
+		if err == nil || !errors.Is(err, postgres.ErrNotYet) {
+			return connection, err
+		}
+		log.InfoContext(ctx, "waiting for the history database", "reason", err.Error())
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(3 * time.Second):
+		}
+	}
 }
 
 // number adds a flag for a whole number of at least least. The value is its default.

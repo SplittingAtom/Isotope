@@ -1,0 +1,237 @@
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: isotope-controller
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - namespaces
+  - resourcequotas
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - update
+  - watch
+- apiGroups:
+  - ""
+  resources:
+  - persistentvolumeclaims
+  - pods
+  verbs:
+  - delete
+  - get
+  - list
+  - watch
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - create
+  - delete
+  - get
+  - update
+- apiGroups:
+  - ""
+  resourceNames:
+  - isotope-object-store
+  resources:
+  - secrets
+  verbs:
+  - patch
+- apiGroups:
+  - apps
+  resources:
+  - deployments
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - barmancloud.cnpg.io
+  resources:
+  - objectstores
+  verbs:
+  - create
+  - patch
+- apiGroups:
+  - batch
+  resources:
+  - jobs
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - isotope.splittingatom.io
+  resources:
+  - backups
+  verbs:
+  - get
+  - list
+  - update
+  - watch
+- apiGroups:
+  - isotope.splittingatom.io
+  resources:
+  - backups/finalizers
+  - credentials/finalizers
+  - databases/finalizers
+  - operations/finalizers
+  - projects/finalizers
+  verbs:
+  - update
+- apiGroups:
+  - isotope.splittingatom.io
+  resources:
+  - backups/status
+  - credentials/status
+  - databases/status
+  - deleteddatabases/status
+  - objectstores/status
+  - operations/status
+  - projects/status
+  - restores/status
+  verbs:
+  - patch
+  - update
+- apiGroups:
+  - isotope.splittingatom.io
+  resources:
+  - computepresets
+  - parameterpolicies
+  - postgrescatalogs
+  verbs:
+  - create
+  - get
+  - list
+  - watch
+- apiGroups:
+  - isotope.splittingatom.io
+  resources:
+  - credentials
+  verbs:
+  - delete
+  - get
+  - list
+  - patch
+  - watch
+- apiGroups:
+  - isotope.splittingatom.io
+  resources:
+  - databases
+  verbs:
+  - create
+  - get
+  - list
+  - patch
+  - watch
+- apiGroups:
+  - isotope.splittingatom.io
+  resources:
+  - deleteddatabases
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - watch
+- apiGroups:
+  - isotope.splittingatom.io
+  resources:
+  - objectstores
+  - restores
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - isotope.splittingatom.io
+  resources:
+  - operations
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - update
+  - watch
+- apiGroups:
+  - isotope.splittingatom.io
+  resources:
+  - projects
+  verbs:
+  - create
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - postgresql.cnpg.io
+  resources:
+  - backups
+  - scheduledbackups
+  verbs:
+  - create
+  - get
+  - list
+  - patch
+  - watch
+- apiGroups:
+  - postgresql.cnpg.io
+  resources:
+  - clusters
+  - databaseroles
+  - databases
+  - poolers
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - storage.k8s.io
+  resources:
+  - storageclasses
+  verbs:
+  - get
+  - list
+  - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: isotope-controller
+  namespace: isotope-system
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - get
+- apiGroups:
+  - ""
+  - events.k8s.io
+  resources:
+  - events
+  verbs:
+  - create
+  - patch
+- apiGroups:
+  - coordination.k8s.io
+  resources:
+  - leases
+  verbs:
+  - create
+  - get
+  - update

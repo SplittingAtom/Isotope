@@ -1,0 +1,6 @@
+Isotope is starting. In a new installation it first makes its history database, which takes a few minutes.
+
+It answers at {{ .Values.publicURL }}{{ if not .Values.ingress.enabled }} once your ingress sends that address to the service isotope-api in {{ .Release.Namespace }}{{ end }}.
+
+Uninstalling Isotope leaves the databases, the history database and the resource definitions in place.
+{{- if index .Values "cloudnative-pg" "enabled" }} The operator goes with it: databases then keep serving, and do not fail over or back up until one is installed again.{{ end }}

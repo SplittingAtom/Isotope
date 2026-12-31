@@ -1,0 +1,26 @@
+{{- if .Values.ingress.enabled }}
+{{- $host := (urlParse .Values.publicURL).hostname }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: isotope
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "isotope.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  tls:
+    - hosts: [{{ $host }}]
+      secretName: {{ required "ingress.tlsSecret is needed with ingress.enabled" .Values.ingress.tlsSecret }}
+  rules:
+    - host: {{ $host }}
+      http:
+        paths:
+          {{- range $path, $to := dict "/api" "api" "/mcp" "mcp" }}
+          - {path: {{ $path }}, pathType: Prefix, backend: {service: {name: isotope-{{ $to }}, port: {name: http}}}}
+          {{- end }}
+{{- end }}

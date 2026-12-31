@@ -1,0 +1,16 @@
+{{- $plugin := index .Values "plugin-barman-cloud" }}
+{{- if and $plugin.enabled (not $plugin.certificate.createServerCertificate) }}
+{{- $namespace := $plugin.namespaceOverride | default .Release.Namespace }}
+{{- range $secret, $host := dict "barman-cloud-server-tls" "barman-cloud" "barman-cloud-client-tls" "barman-cloud-client" }}
+---
+# The operator and the plugin know each other by these.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $secret }}
+  namespace: {{ $namespace }}
+  labels: {{- include "isotope.labels" $ | nindent 4 }}
+type: kubernetes.io/tls
+data: {{- include "isotope.certificate" (dict "namespace" $namespace "name" $secret "hosts" (list $host)) | nindent 2 }}
+{{- end }}
+{{- end }}

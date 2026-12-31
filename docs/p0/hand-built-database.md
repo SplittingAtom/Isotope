@@ -41,6 +41,11 @@ removes everything.
 
 ## What was awkward or surprising
 
+- **A highly available database can stay without its standby for good** (seen once in CI, in about
+  forty). CloudNativePG 1.31 makes the role `streaming_replica` once, when the first server starts,
+  and another part of it changes the grants of the database `postgres` at the same time. Postgres
+  refuses one of the two with "tuple concurrently updated", and the role is not tried again. Isotope
+  makes the role itself, in `postInitSQL`, so that nothing is left to collide.
 - **TLS is not required by default.** The operator ends `pg_hba` with a rule that also accepts
   plain connections. `hostnossl all all all reject` closes it. The pooler needs its own setting,
   `client_tls_sslmode: require`.

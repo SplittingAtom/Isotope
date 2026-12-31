@@ -53,6 +53,17 @@ func TestAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, statement := range replicaSQL() {
+		do(t, root, statement, "")
+	}
+	// What the operator looks for before it makes the role itself.
+	var there bool
+	if err := root.QueryRow(ctx, `select rolcanlogin and rolreplication and has_database_privilege(rolname, 'postgres', 'connect')
+		and has_function_privilege(rolname, 'pg_catalog.pg_ls_dir(text, boolean, boolean)', 'execute') and has_function_privilege(rolname, 'pg_catalog.pg_stat_file(text, boolean)', 'execute')
+		and has_function_privilege(rolname, 'pg_catalog.pg_read_binary_file(text)', 'execute') and has_function_privilege(rolname, 'pg_catalog.pg_read_binary_file(text, bigint, bigint, boolean)', 'execute')
+		from pg_roles where rolname = 'streaming_replica'`).Scan(&there); err != nil || !there {
+		t.Errorf("the role for standbys is not complete: %v", err)
+	}
 	do(t, root, `create role "my-app" login password 'owner'`, "")
 	do(t, root, `create database "my-app" owner "my-app"`, "")
 	do(t, root, `revoke all on database "my-app" from public`, "") // The operator does this too.

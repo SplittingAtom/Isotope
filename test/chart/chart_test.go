@@ -1,0 +1,398 @@
+//go:build chart
+
+// Package chart installs Isotope as its users do, and uses it through its API alone. Run it
+// with: make test-chart
+package chart
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+
+	"github.com/splittingatom/isotope/internal/identity"
+	"github.com/splittingatom/isotope/internal/identity/catalysttest"
+)
+
+const (
+	system = "isotope-system"
+	key    = "key-admin"
+)
+
+// site is a cluster with the tools to work on it.
+type site struct {
+	kubeconfig string
+	catalyst   *catalysttest.Catalyst
+	api        string
+	// Keys of the object store.
+	id, secret string
+}
+
+func (s *site) run(t *testing.T, stdin, name string, args ...string) (string, error) {
+	t.Helper()
+	command := exec.CommandContext(t.Context(), name, args...)
+	command.Env = append(os.Environ(), "KUBECONFIG="+s.kubeconfig)
+	command.Stdin = strings.NewReader(stdin)
+	out, err := command.CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
+func (s *site) kubectl(t *testing.T, stdin string, args ...string) string {
+	t.Helper()
+	out, err := s.run(t, stdin, "kubectl", args...)
+	if err != nil {
+		t.Fatalf("kubectl %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+	return out
+}
+
+// helm installs or upgrades the chart.
+func (s *site) helm(t *testing.T, tag string, settings ...string) (string, error) {
+	t.Helper()
+	args := []string{"upgrade", "--install", "isotope", "../../charts/isotope", "-n", system, "--create-namespace", "--wait", "--timeout", "10m",
+		"--set", "image.registry=example.com/chart-test,image.tag=" + tag + ",image.pullPolicy=Never,history.storage=1Gi",
+		"--set", "publicURL=" + catalysttest.Resource + ",catalyst.url=" + s.catalyst.URL + ",catalyst.consoleClientID=" + catalysttest.ConsoleClientID + ",catalyst.directoryKeySecret.name=catalyst"}
+	for _, setting := range settings {
+		args = append(args, "--set", setting)
+	}
+	return s.run(t, "", "../../bin/helm", args...)
+}
+
+func within(t *testing.T, limit time.Duration, what string, check func() string) {
+	t.Helper()
+	deadline := time.Now().Add(limit)
+	for {
+		problem := check()
+		if problem == "" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("waited %s for %s: %s", limit, what, problem)
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+func open(t *testing.T, name string) *site {
+	t.Helper()
+	s := &site{kubeconfig: "../../bin/" + name + ".kubeconfig", catalyst: catalysttest.NewAt(t, os.Getenv("CHART_HOST")), id: "chart" + rand.Text()[:12], secret: rand.Text()}
+	s.catalyst.Set(func(c *catalysttest.Catalyst) {
+		c.People["admin"] = &catalysttest.Person{ID: "admin", Name: "Person admin", Email: "admin@example.com", Groups: []string{identity.AdministratorsGroup}}
+		c.Credentials[key] = catalysttest.Credential{TokenType: "personal_key", PersonID: "admin"}
+	})
+	s.kubectl(t, "", "create", "namespace", system)
+	s.kubectl(t, "", "-n", system, "create", "secret", "generic", "catalyst", "--from-literal=directory-key="+catalysttest.DirectoryKey)
+	s.kubectl(t, "", "create", "namespace", "iso-store")
+	s.kubectl(t, "", "-n", "iso-store", "create", "secret", "generic", "object-store", "--from-literal=ACCESS_KEY_ID="+s.id, "--from-literal=SECRET_ACCESS_KEY="+s.secret)
+	s.kubectl(t, "", "apply", "-f", "../e2e/rustfs.yaml")
+	return s
+}
+
+// ask sends a request to the API, as the administrator unless the credential is another.
+func (s *site) ask(t *testing.T, credential, method, path, body string) (int, map[string]any, string) {
+	t.Helper()
+	request, err := http.NewRequestWithContext(t.Context(), method, s.api+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Authorization", "Bearer "+credential)
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return 0, nil, err.Error()
+	}
+	defer func() { _ = response.Body.Close() }()
+	text, _ := io.ReadAll(response.Body)
+	var fields map[string]any
+	_ = json.Unmarshal(text, &fields)
+	return response.StatusCode, fields, string(text)
+}
+
+// forward opens a way to the API, as an ingress would.
+func (s *site) forward(t *testing.T) {
+	t.Helper()
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := listener.Addr().String()
+	_ = listener.Close()
+	command := exec.CommandContext(t.Context(), "kubectl", "-n", system, "port-forward", "service/isotope-api", strings.Split(address, ":")[1]+":80")
+	command.Env = append(os.Environ(), "KUBECONFIG="+s.kubeconfig)
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = command.Process.Kill(); _ = command.Wait() })
+	s.api = "http://" + address + "/api/v1"
+	within(t, 30*time.Second, "the API", func() string {
+		if status, _, text := s.ask(t, "nobody", "GET", "/me", ""); status != http.StatusUnauthorized {
+			return fmt.Sprintf("%d %s", status, text)
+		}
+		return ""
+	})
+}
+
+// use does what a new installation is for: it registers a store and runs a database.
+func (s *site) use(t *testing.T, shape string) {
+	t.Helper()
+	s.forward(t)
+	node := s.kubectl(t, "", "get", "nodes", "-o", `jsonpath={.items[0].status.addresses[?(@.type=="InternalIP")].address}`)
+	// The admission check, the API and the history database all take part in each of these.
+	store := fmt.Sprintf(`{"name":"main","endpointURL":"http://%s:30900","bucket":"backups","region":"us-east-1","keys":{"accessKeyID":%q,"secretAccessKey":%q}}`, node, s.id, s.secret)
+	within(t, 3*time.Minute, "the object store", func() string {
+		if status, _, text := s.ask(t, key, "POST", "/object-stores", store); status != http.StatusCreated {
+			return fmt.Sprintf("%d %s", status, text)
+		}
+		return ""
+	})
+	within(t, time.Minute, "a project", func() string {
+		if status, _, text := s.ask(t, key, "POST", "/projects", `{"name":"apps","objectStore":"main"}`); status != http.StatusCreated {
+			return fmt.Sprintf("%d %s", status, text)
+		}
+		return ""
+	})
+	within(t, time.Minute, "a database to be accepted", func() string {
+		if status, _, text := s.ask(t, key, "POST", "/projects/apps/databases", `{"name":"notes","preset":"small","storage":"1Gi","shape":"`+shape+`","postgres":{"version":"18"}}`); status != http.StatusCreated {
+			return fmt.Sprintf("%d %s", status, text)
+		}
+		return ""
+	})
+	within(t, 8*time.Minute, "the database", func() string {
+		_, fields, text := s.ask(t, key, "GET", "/projects/apps/databases/notes", "")
+		if status, _ := fields["status"].(map[string]any); status["phase"] != "Ready" {
+			return text
+		}
+		return ""
+	})
+	within(t, time.Minute, "a backup to be accepted", func() string {
+		if status, _, text := s.ask(t, key, "POST", "/projects/apps/backups", `{"name":"kept","database":"notes"}`); status != http.StatusCreated {
+			return fmt.Sprintf("%d %s", status, text)
+		}
+		return ""
+	})
+	within(t, 5*time.Minute, "the backup", func() string {
+		_, fields, text := s.ask(t, key, "GET", "/projects/apps/backups/kept", "")
+		if status, _ := fields["status"].(map[string]any); status["phase"] != "Ready" {
+			return text
+		}
+		return ""
+	})
+	// Finished operations are kept in the history database, by the controller.
+	within(t, 2*time.Minute, "the operation in the history", func() string {
+		if status, _, text := s.ask(t, key, "GET", "/projects/apps/operations", ""); status != http.StatusOK || !strings.Contains(text, `"create"`) {
+			return fmt.Sprintf("%d %s", status, text)
+		}
+		return ""
+	})
+}
+
+func (s *site) pods(t *testing.T, namespace string) []corev1.Pod {
+	t.Helper()
+	var pods corev1.PodList
+	if err := json.Unmarshal([]byte(s.kubectl(t, "", "-n", namespace, "get", "pods", "-o", "json")), &pods); err != nil {
+		t.Fatal(err)
+	}
+	return pods.Items
+}
+
+func TestInstall(t *testing.T) {
+	s := open(t, "isotope-chart-empty")
+
+	t.Run("an unsupported CloudNativePG is refused", func(t *testing.T) {
+		s.kubectl(t, "", "create", "namespace", "old")
+		s.kubectl(t, `{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"namespace":"old","name":"cnpg","labels":{"app.kubernetes.io/name":"cloudnative-pg"}},"spec":{"replicas":0,"selector":{"matchLabels":{"a":"b"}},
+			"template":{"metadata":{"labels":{"a":"b"}},"spec":{"containers":[{"name":"manager","image":"example.com/cloudnative-pg/cloudnative-pg:1.28.1"}]}}}}`, "apply", "-f", "-")
+		for _, enabled := range []string{"true", "false"} {
+			if out, err := s.helm(t, "one", "cloudnative-pg.enabled="+enabled); err == nil || !strings.Contains(out, "CloudNativePG 1.28.1 is installed in the namespace old; Isotope supports 1.31") {
+				t.Errorf("got %v, %s", err, out)
+			}
+		}
+		s.kubectl(t, "", "delete", "namespace", "old")
+	})
+	t.Run("without any, it cannot be left out", func(t *testing.T) {
+		if out, err := s.helm(t, "one", "cloudnative-pg.enabled=false"); err == nil || !strings.Contains(out, "CloudNativePG is not installed") {
+			t.Errorf("got %v, %s", err, out)
+		}
+		if out := s.kubectl(t, "", "-n", system, "get", "deployments", "-o", "name"); out != "" {
+			t.Errorf("something was made: %s", out)
+		}
+	})
+
+	// Earlier versions of the operator and the plugin, for the upgrade below.
+	began := time.Now()
+	if out, err := s.helm(t, "one", "cloudnative-pg.image.tag="+os.Getenv("CHART_OPERATOR_BEFORE"), "plugin-barman-cloud.image.tag="+os.Getenv("CHART_PLUGIN_BEFORE"), "plugin-barman-cloud.sidecarImage.tag="+os.Getenv("CHART_PLUGIN_BEFORE")); err != nil {
+		t.Fatalf("%v\n%s\n%s", err, out, s.kubectl(t, "", "get", "pods", "-A"))
+	}
+	t.Logf("installed in %s", time.Since(began).Round(time.Second))
+	s.use(t, "highly-available")
+
+	t.Run("nothing runs as root or writes to its image", func(t *testing.T) {
+		replicas := map[string]int{}
+		for _, pod := range append(s.pods(t, system), s.pods(t, "iso-apps")...) {
+			replicas[pod.Labels["app.kubernetes.io/name"]]++
+			replicas[pod.Labels["cnpg.io/cluster"]+pod.Labels["cnpg.io/podRole"]]++
+			for _, container := range slices.Concat(pod.Spec.InitContainers, pod.Spec.Containers) {
+				context, whole := container.SecurityContext, pod.Spec.SecurityContext
+				if context == nil || context.ReadOnlyRootFilesystem == nil || !*context.ReadOnlyRootFilesystem {
+					t.Errorf("%s/%s, container %s: its root filesystem is writable", pod.Namespace, pod.Name, container.Name)
+				}
+				if own := context != nil && context.RunAsNonRoot != nil && *context.RunAsNonRoot; !own && (whole == nil || whole.RunAsNonRoot == nil || !*whole.RunAsNonRoot) {
+					t.Errorf("%s/%s, container %s: it may run as root", pod.Namespace, pod.Name, container.Name)
+				}
+			}
+		}
+		for _, name := range []string{"isotope-controller", "isotope-api", "isotope-mcp", "isotope-historyinstance"} {
+			if replicas[name] != 2 {
+				t.Errorf("%s has %d replicas, want 2", name, replicas[name])
+			}
+		}
+	})
+
+	t.Run("Helm knows no password", func(t *testing.T) {
+		values, err := s.run(t, "", "../../bin/helm", "-n", system, "get", "all", "isotope")
+		if err != nil {
+			t.Fatal(err)
+		}
+		password := s.kubectl(t, "", "-n", system, "get", "secret", "isotope-history-app", "-o", `go-template={{.data.password | base64decode}}`)
+		for what, secret := range map[string]string{"the history database's password": password, "the directory key": catalysttest.DirectoryKey, "the store's key": s.secret} {
+			if secret == "" || strings.Contains(values, secret) {
+				t.Errorf("%s is in Helm's record, or empty", what)
+			}
+		}
+	})
+
+	t.Run("an upgrade does not restart databases", func(t *testing.T) {
+		look := func(t *testing.T) string {
+			t.Helper()
+			var all []string
+			for _, pod := range s.pods(t, "iso-apps") {
+				if pod.Status.Phase == corev1.PodSucceeded {
+					continue
+				}
+				var restarts int32
+				for _, status := range slices.Concat(pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses) {
+					restarts += status.RestartCount
+				}
+				line := fmt.Sprintf("%s %s, %d restarts", pod.Name, pod.UID, restarts)
+				if pod.Labels["cnpg.io/podRole"] == "instance" {
+					line += ", since " + s.kubectl(t, "", "-n", "iso-apps", "exec", pod.Name, "-c", "postgres", "--", "psql", "-qAt", "-c", "select pg_postmaster_start_time(), pg_is_in_recovery()")
+				}
+				all = append(all, line)
+			}
+			slices.Sort(all)
+			return strings.Join(all, "\n")
+		}
+		before := look(t)
+		certificates := func() string {
+			return s.kubectl(t, "", "-n", system, "get", "secrets", "isotope-admission-tls", "barman-cloud-server-tls", "barman-cloud-client-tls", "-o", "jsonpath={.items[*].data}")
+		}
+		had := certificates()
+		if out, err := s.helm(t, "two"); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		if out := s.kubectl(t, "", "-n", system, "get", "deployments", "-o", "jsonpath={..image}"); strings.Contains(out, ":one") || !regexp.MustCompile(`cloudnative-pg:1\.31\.0`).MatchString(out) {
+			t.Errorf("it runs %s", out)
+		}
+		time.Sleep(2 * time.Minute) // Time for the operator to do what it should not.
+		if after := look(t); after != before {
+			t.Errorf("before:\n%s\nafter:\n%s", before, after)
+		}
+		sidecars := func(t *testing.T) string {
+			t.Helper()
+			var all []string
+			for _, pod := range s.pods(t, "iso-apps") {
+				for _, container := range pod.Spec.InitContainers {
+					if strings.Contains(container.Image, "sidecar") {
+						all = append(all, regexp.MustCompile(`[^:]*$`).FindString(container.Image))
+					}
+				}
+			}
+			return strings.Join(all, " ")
+		}
+		was := os.Getenv("CHART_PLUGIN_BEFORE")
+		if now := sidecars(t); now != was+" "+was {
+			t.Errorf("outside the maintenance window the plugin's containers are %s", now)
+		}
+		if certificates() != had {
+			t.Error("the certificates were replaced")
+		}
+		s.forward(t)
+		within(t, 2*time.Minute, "a change after the upgrade", func() string {
+			if status, _, text := s.ask(t, key, "PATCH", "/projects/apps/databases/notes", `{"backup":{"retentionDays":8}}`); status != http.StatusOK {
+				return fmt.Sprintf("%d %s", status, text)
+			}
+			return ""
+		})
+		// A window that is open now, and past the first half hour over which databases begin.
+		opened := time.Now().UTC().Add(-40 * time.Minute)
+		window := fmt.Sprintf(`{"maintenanceWindow":{"day":%q,"startUTC":%q}}`, strings.ToLower(opened.Weekday().String()), opened.Format("15:04"))
+		within(t, 2*time.Minute, "the window", func() string {
+			if status, _, text := s.ask(t, key, "PATCH", "/projects/apps/databases/notes", window); status != http.StatusOK {
+				return fmt.Sprintf("%d %s", status, text)
+			}
+			return ""
+		})
+		within(t, 8*time.Minute, "the plugin's new version, in the window", func() string {
+			if now := sidecars(t); strings.Contains(now, was) || strings.Count(now, "v") != 2 {
+				return now
+			}
+			if _, fields, text := s.ask(t, key, "GET", "/projects/apps/databases/notes", ""); fields["status"].(map[string]any)["phase"] != "Ready" {
+				return text
+			}
+			return ""
+		})
+	})
+
+	t.Run("uninstalling leaves the databases", func(t *testing.T) {
+		if out, err := s.run(t, "", "../../bin/helm", "-n", system, "uninstall", "isotope", "--wait"); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		if out := s.kubectl(t, "", "-n", "iso-apps", "exec", "-i", "notes-1", "-c", "postgres", "--", "psql", "-qAt", "-c", "select 'served'"); !strings.Contains(out, "served") {
+			t.Error(out)
+		}
+		s.kubectl(t, "", "-n", "iso-apps", "get", "databases.isotope.splittingatom.io", "notes")
+		s.kubectl(t, "", "-n", system, "get", "clusters.postgresql.cnpg.io", "isotope-history")
+	})
+}
+
+func TestExisting(t *testing.T) {
+	s := open(t, "isotope-chart-existing")
+	manifest, err := (&http.Client{Timeout: time.Minute}).Get("https://github.com/cloudnative-pg/cloudnative-pg/releases/download/v1.31.0/cnpg-1.31.0.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = manifest.Body.Close() }()
+	var text bytes.Buffer
+	if _, err := io.Copy(&text, manifest.Body); err != nil || manifest.StatusCode != http.StatusOK {
+		t.Fatal(manifest.Status, err)
+	}
+	s.kubectl(t, text.String(), "apply", "--server-side", "-f", "-")
+	s.kubectl(t, "", "-n", "cnpg-system", "rollout", "status", "deployment/cnpg-controller-manager", "--timeout=180s")
+
+	if out, err := s.helm(t, "one"); err == nil || !strings.Contains(out, "To use it, set cloudnative-pg.enabled to false") {
+		t.Errorf("got %v, %s", err, out)
+	}
+	if out, err := s.helm(t, "one", "cloudnative-pg.enabled=false"); err == nil || !strings.Contains(out, "Set plugin-barman-cloud.namespaceOverride to cnpg-system") {
+		t.Errorf("got %v, %s", err, out)
+	}
+	if out, err := s.helm(t, "one", "cloudnative-pg.enabled=false", "plugin-barman-cloud.namespaceOverride=cnpg-system"); err != nil {
+		t.Fatalf("%v\n%s\n%s", err, out, s.kubectl(t, "", "get", "pods", "-A"))
+	}
+	s.use(t, "single")
+	operators := s.kubectl(t, "", "get", "deployments", "-A", "-l", "app.kubernetes.io/name=cloudnative-pg", "-o", "jsonpath={.items[*].metadata.namespace}")
+	if operators != "cnpg-system" {
+		t.Errorf("there are operators in %s", operators)
+	}
+}

@@ -204,6 +204,12 @@ func explain(t *testing.T) {
 			continue
 		}
 		if ready, all, _ := strings.Cut(fields[1], "/"); ready != all {
+			// A standby that does not start may be the fault of its primary, which is ready.
+			for line := range strings.Lines(show("logs", "-l", "cnpg.io/instanceRole=primary,cnpg.io/cluster="+fields[0][:strings.LastIndex(fields[0], "-")], "--all-containers", "--tail=-1")) {
+				if strings.Contains(line, `"level":"error"`) {
+					t.Logf("the primary of %s: %s", fields[0], line)
+				}
+			}
 			t.Logf("%s:\n%s\n%s", fields[0], show("get", "events", "--field-selector", "involvedObject.name="+fields[0]), show("logs", fields[0], "--all-containers", "--tail=40"))
 		}
 	}

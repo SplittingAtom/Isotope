@@ -1,0 +1,23 @@
+{{- /* The permissions are generated from the code, for the namespace isotope-system. */}}
+{{- range $path, $_ := .Files.Glob "files/rbac/*.yaml" }}
+{{- range splitList "\n---\n" ($.Files.Get $path | trimPrefix "---\n") }}
+{{- $role := . | fromYaml }}
+{{- $_ := set $role.metadata "labels" (include "isotope.labels" $ | fromYaml) }}
+{{- if eq $role.kind "Role" }}
+{{- $_ := set $role.metadata "namespace" $.Release.Namespace }}
+{{- end }}
+---
+{{ toYaml $role }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: {{ $role.kind }}Binding
+metadata:
+  name: {{ $role.metadata.name }}
+  {{- if eq $role.kind "Role" }}
+  namespace: {{ $.Release.Namespace }}
+  {{- end }}
+  labels: {{- include "isotope.labels" $ | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: {{ $role.kind }}, name: {{ $role.metadata.name }}}
+subjects: [{kind: ServiceAccount, name: {{ $role.metadata.name }}, namespace: {{ $.Release.Namespace }}}]
+{{- end }}
+{{- end }}
