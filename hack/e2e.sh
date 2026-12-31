@@ -8,8 +8,6 @@ name=isotope-e2e bin=$PWD/bin
 node=${E2E_NODE_IMAGE:-kindest/node:v1.35.8}
 operator=https://github.com/cloudnative-pg/cloudnative-pg/releases/download/v1.31.0/cnpg-1.31.0.yaml
 operator_sha256=8c21ba315125dc9b32f7c7e91dd25afd417b13865d5d4b1fd924b3387a404520
-certificates=https://github.com/cert-manager/cert-manager/releases/download/v1.22.0/cert-manager.yaml
-certificates_sha256=31988d40b809e2a07393c3fbcb954601bc262fb50e2c6bfb394f8acf57a348fd
 plugin=https://github.com/cloudnative-pg/plugin-barman-cloud/releases/download/v0.16.0/manifest.yaml
 plugin_sha256=aee614683892dd4b44ff9f7afaca55254f1c28de17abbaa0552bf2e1228f7155
 export KUBECONFIG=$bin/e2e.kubeconfig
@@ -35,11 +33,23 @@ install() { # url sha256
   local manifest; manifest=$(mktemp)
   curl -fsSL --retry 3 "$1" -o "$manifest"
   echo "$2  $manifest" | sha256sum -c --quiet
+  # The plugin's manifest wants its certificates from cert-manager. They are made below instead.
+  awk 'BEGIN {RS = ORS = "---\n"} !/\napiVersion: cert-manager.io\/|^apiVersion: cert-manager.io\//' "$manifest" >"$manifest.own"
+  mv "$manifest.own" "$manifest"
   kubectl apply --server-side -f "$manifest" >/dev/null
   rm "$manifest"
 }
 install "$operator" $operator_sha256
-install "$certificates" $certificates_sha256
+# The operator and the plugin know each other by certificates that sign themselves, as in the chart.
+for side in client:barman-cloud-client server:barman-cloud; do
+  secret=barman-cloud-${side%%:*}-tls host=${side#*:}
+  kubectl -n cnpg-system get secret "$secret" >/dev/null 2>&1 && continue
+  files=$(mktemp -d)
+  openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=$host" -addext "subjectAltName=DNS:$host" -keyout "$files/key" -out "$files/crt" 2>/dev/null
+  kubectl -n cnpg-system create secret tls "$secret" --cert="$files/crt" --key="$files/key" >/dev/null
+  rm -r "$files"
+done
+install "$plugin" $plugin_sha256
 kubectl apply --server-side --force-conflicts -f config/crd >/dev/null
 kubectl create priorityclass isotope-database --value=0 --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl create namespace isotope-system --dry-run=client -o yaml | kubectl apply -f - >/dev/null
@@ -47,9 +57,6 @@ kubectl create namespace iso-store --dry-run=client -o yaml | kubectl apply -f -
 kubectl -n iso-store get secret object-store >/dev/null 2>&1 || kubectl -n iso-store create secret generic object-store \
   --from-literal=ACCESS_KEY_ID="e2e$(openssl rand -hex 8)" --from-literal=SECRET_ACCESS_KEY="$(openssl rand -hex 20)" >/dev/null
 kubectl apply -f test/e2e/rustfs.yaml >/dev/null
-kubectl -n cert-manager rollout status deploy/cert-manager-webhook --timeout=180s
-# The webhook answers a moment after its pod is ready.
-for _ in $(seq 1 30); do install "$plugin" $plugin_sha256 2>/dev/null && break; sleep 2; done
 for deployment in cnpg-system/cnpg-controller-manager cnpg-system/barman-cloud iso-store/rustfs; do
   kubectl -n "${deployment%/*}" rollout status "deploy/${deployment#*/}" --timeout=180s
 done
