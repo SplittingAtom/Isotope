@@ -1,6 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { api, type Backup, body, type NewRestore } from "./client";
+import { api, type Backup, body, type Database, type NewRestore } from "./client";
 
 const running = ({ status }: { status: { phase: string } }) => !["Ready", "Failed"].includes(status.phase);
 const latestFirst = (a: { createdAt: string }, b: { createdAt: string }) => b.createdAt.localeCompare(a.createdAt);
@@ -55,6 +55,16 @@ export function useRestore(project: string) {
     onSuccess: async ({ name }) => {
       await Promise.all([["restores", project], ["databases"], ["projects"]].map((queryKey) => client.invalidateQueries({ queryKey })));
       toast.success(`${name} is being made`);
+      void appears(client, project, name);
     },
   });
+}
+
+/** Reads the databases until one that was asked for is there: a restore is accepted a moment before its database exists. */
+async function appears(client: QueryClient, project: string, name: string) {
+  for (let i = 0; i < 20; i++) {
+    if (client.getQueryData<Database[]>(["databases"])?.some((db) => db.project === project && db.name === name)) return;
+    await new Promise((next) => setTimeout(next, 1_000));
+    await client.invalidateQueries({ queryKey: ["databases"] });
+  }
 }
