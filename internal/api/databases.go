@@ -285,6 +285,9 @@ func (s *server) databases(api huma.API) {
 			Body Deferral
 		}) (*body[Database], error) {
 			return s.alter(ctx, in.OnDatabase, func(db *v1alpha1.Database) error {
+				if db.Status.Upgrade == nil && !in.Body.Until.After(time.Now()) && db.Spec.UpgradeNotBefore == nil {
+					return refuse(http.StatusConflict, "no upgrade is waiting for the database %q, and none was put off", db.Name)
+				}
 				db.Spec.UpgradeNotBefore = nil
 				if in.Body.Until.After(time.Now()) {
 					db.Spec.UpgradeNotBefore = &metav1.Time{Time: in.Body.Until.Truncate(time.Second)}
