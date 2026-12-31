@@ -54,9 +54,10 @@ test("a viewer sees nothing that changes anything", async ({ page }) => {
   await signIn(page, "viewer", "/projects/shop");
   await expect(page.getByRole("rowheader", { name: "orders" })).toBeVisible();
   const buttons = await page.getByRole("button").evaluateAll((all) => all.map((b) => b.getAttribute("aria-label") ?? b.textContent));
+  await expect(page.getByRole("link", { name: "Create database" })).toHaveCount(0);
   expect(buttons).toEqual(["Go toCtrl K", "Account: Person viewer"]);
   await page.goto("/projects/empty");
-  await expect(page.getByText("once a member or an owner has created one")).toBeVisible();
+  await expect(page.getByText("once a member or an owner of the project has created one")).toBeVisible();
 });
 
 test("everything can be done from the keyboard", async ({ page }) => {
@@ -68,6 +69,8 @@ test("everything can be done from the keyboard", async ({ page }) => {
   await expect(focused).toHaveText("Skip to the page");
   await page.keyboard.press("Enter");
   await expect(page.locator("main")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(focused).toHaveAccessibleName("Create database");
   await page.keyboard.press("Tab");
   await expect(focused).toHaveAccessibleName("Find a database");
   await page.keyboard.type("slow");
@@ -91,7 +94,7 @@ test("everything can be done from the keyboard", async ({ page }) => {
   await page.keyboard.press("Control+k");
   await page.keyboard.type("orders");
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("rowheader")).toHaveText(["orders"]);
+  await expect(page.getByRole("heading", { level: 1, name: "orders" })).toBeVisible();
 
   // The account menu, with the themes and the way out.
   await page.getByRole("button", { name: /^Account/ }).focus();

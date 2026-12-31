@@ -243,7 +243,10 @@ func (s *server) databases(api huma.API) {
 			}
 			db.Namespace = project.Namespace(in.Project)
 			operation.StampNew(db, v1alpha1.OperationCreate, requester(caller(ctx)))
-			if err := s.Client.Create(ctx, db); err != nil {
+			if err := s.Client.Create(ctx, db); apierrors.IsNotFound(err) {
+				// The project is there, and its namespace is not yet.
+				return nil, refuse(http.StatusConflict, "the project %q is still being set up; try again in a few seconds", in.Project)
+			} else if err != nil {
 				return nil, err
 			}
 			note(ctx, func(e *history.Entry) { e.Operation = operation.Change(db, db.Generation) })

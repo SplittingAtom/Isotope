@@ -15,6 +15,7 @@ import (
 	cnpgv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -35,7 +36,11 @@ func TestConsole(t *testing.T) {
 	go w.operate(t)
 
 	w.must(t, "key-admin", "POST", "/object-stores", goodStore, 201)
+	const shopping = `{"owners":["Shop Leads"],"members":["Shop"],"viewers":["Support"]}`
 	for name, groups := range map[string]string{
+		"new":     shopping,
+		"tight":   shopping + `,"quota":{"cpu":"1","memory":"2Gi","storage":"20Gi","databases":3}`,
+		"tune":    shopping,
 		"shop":    `{"owners":["Shop Leads"],"members":["Shop"],"viewers":["Support"]}`,
 		"finance": `{"owners":["Finance"]}`,
 		"empty":   `{"members":["Shop"],"viewers":["Support"]}`,
@@ -51,6 +56,7 @@ func TestConsole(t *testing.T) {
 	for path, body := range map[string]string{
 		"/projects/shop/databases":    `{"name":"orders","shape":"highly-available",` + small + `}`,
 		"/projects/finance/databases": `{"name":"ledger",` + small + `}`,
+		"/projects/tune/databases":    `{"name":"tuned",` + small + `}`,
 	} {
 		w.must(t, "key-admin", "POST", path, body, 201)
 	}
@@ -111,7 +117,20 @@ func (w *world) operate(t *testing.T) {
 				continue
 			}
 			key := client.ObjectKeyFromObject(running)
-			if running.Status.Phase != cnpgv1.PhaseHealthy || running.Status.ReadyInstances != running.Spec.Instances {
+			const hibernation = "cnpg.io/hibernation"
+			stopped := meta.IsStatusConditionTrue(running.Status.Conditions, hibernation)
+			if running.Annotations[hibernation] == "on" {
+				if !stopped {
+					meta.SetStatusCondition(&running.Status.Conditions, metav1.Condition{Type: hibernation, Status: metav1.ConditionTrue, Reason: "Hibernated"})
+					running.Status.ReadyInstances = 0
+					_ = w.kube.Status().Update(ctx, running)
+				}
+				continue
+			}
+			if stopped {
+				meta.RemoveStatusCondition(&running.Status.Conditions, hibernation)
+			}
+			if stopped || running.Status.Phase != cnpgv1.PhaseHealthy || running.Status.ReadyInstances != running.Spec.Instances {
 				running.Status.Phase, running.Status.ReadyInstances, running.Status.Instances = cnpgv1.PhaseHealthy, running.Spec.Instances, running.Spec.Instances
 				_ = w.kube.Status().Update(ctx, running)
 			}
@@ -124,7 +143,8 @@ func (w *world) operate(t *testing.T) {
 			labels := map[string]string{"cnpg.io/poolerName": key.Name + "-pooled"}
 			pooler := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name + "-pooled"}, Spec: appsv1.DeploymentSpec{Selector: &metav1.LabelSelector{MatchLabels: labels},
 				Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: labels}, Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "pgbouncer", Image: "example.com/pgbouncer"}}}}}}
-			if w.kube.Create(ctx, pooler) == nil {
+			_ = w.kube.Create(ctx, pooler)
+			if w.kube.Get(ctx, client.ObjectKeyFromObject(pooler), pooler) == nil && pooler.Status.ReadyReplicas != 2 {
 				pooler.Status.Replicas, pooler.Status.ReadyReplicas = 2, 2
 				_ = w.kube.Status().Update(ctx, pooler)
 			}

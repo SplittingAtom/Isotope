@@ -43,3 +43,19 @@ export function databaseStatus({ status, operation, storageWarning }: Pick<Datab
       return { word: status.phase, tone: "neutral", why: status.message };
   }
 }
+
+/** What to call the state of an operation, or of one of its steps. */
+export function operationStatus(phase: string): Shown {
+  switch (phase) {
+    case "Succeeded":
+      return { word: "Done", tone: "success" };
+    case "Failed":
+      return { word: "Failed", tone: "error" };
+    case "Running":
+      return { word: "Running", tone: "info", busy: true };
+    case "Pending":
+      return { word: "Waiting", tone: "neutral" };
+    default:
+      return { word: phase, tone: "neutral" };
+  }
+}

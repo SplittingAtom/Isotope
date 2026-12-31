@@ -1,15 +1,14 @@
-import { Search } from "lucide-react";
+import { Plus, Search } from "lucide-react";
 import { useState } from "react";
-import { useLocation, useParams, useSearchParams } from "react-router";
-import type { Database, Project } from "../api/client";
+import { Link, useLocation, useParams, useSearchParams } from "react-router";
+import type { Database } from "../api/client";
 import { useDatabases, useMe, useProjects } from "../api/queries";
 import { databaseStatus } from "../lib/status";
+import { flavors, shapes } from "../lib/words";
+import { buttonStyle } from "../ui/button";
 import { Empty, PageHeader, Panel } from "../ui/panel";
 import { Problem } from "../ui/problem";
 import { Status } from "../ui/status";
-
-const shapes: Record<string, string> = { single: "Single", "highly-available": "Highly available" };
-const flavors: Record<string, string> = { standard: "Standard", vector: "Vector" };
 
 /** The databases of one project, or of all the projects somebody is in. */
 export function DatabasesPage() {
@@ -33,16 +32,19 @@ export function DatabasesPage() {
     );
   }
   if (projects.data.length === 0) return <NoProjects />;
+  const mayCreate = (project ? [project] : projects.data).some(({ role }) => role !== "viewer");
   const shown = name ? databases.data.filter((db) => db.project === name) : databases.data;
   return (
     <>
-      <PageHeader title={name ?? "Databases"}>{project ? `You are ${article(project.role)} in this project.` : "In every project you are in."}</PageHeader>
+      <PageHeader title={name ?? "Databases"} actions={mayCreate && shown.length > 0 && <Create project={name} />}>
+        {project ? `You are ${article(project.role)} in this project.` : "In every project you are in."}
+      </PageHeader>
       {error && (
         <p role="status" className="mb-4 text-sm text-muted-foreground">
           This may be out of date: {error.message}
         </p>
       )}
-      {shown.length === 0 ? <NoDatabases project={project} /> : <List key={key} databases={shown} withProject={!name} />}
+      {shown.length === 0 ? <NoDatabases mayCreate={mayCreate} project={name} /> : <List key={key} databases={shown} withProject={!name} />}
     </>
   );
 }
@@ -61,10 +63,17 @@ function NoProjects() {
   );
 }
 
-function NoDatabases({ project }: { project?: Project }) {
+const Create = ({ project }: { project?: string }) => (
+  <Link to={project ? `/create?project=${project}` : "/create"} className={buttonStyle({ intent: "primary" })}>
+    <Plus aria-hidden />
+    Create database
+  </Link>
+);
+
+function NoDatabases({ mayCreate, project }: { mayCreate: boolean; project?: string }) {
   return (
-    <Empty title="No databases yet">
-      {project?.role === "viewer" ? "You can look at the databases of this project once a member or an owner has created one." : "Databases will be listed here with their status."}
+    <Empty title="No databases yet" action={mayCreate && <Create project={project} />}>
+      {mayCreate ? "A database is ready to use a minute or so after you create it." : "You can look at databases here once a member or an owner of the project has created one."}
     </Empty>
   );
 }
@@ -103,7 +112,7 @@ function List({ databases, withProject }: { databases: Database[]; withProject: 
         <Empty title="Nothing has that name" />
       ) : (
         <Panel className="overflow-x-auto" aria-label="Databases" tabIndex={0}>
-          <table className="w-full text-left text-sm tabular-nums">
+          <table className="w-full text-left text-sm">
             <thead className="text-muted-foreground">
               <tr className="border-b [&>th]:px-4 [&>th]:py-3 [&>th]:font-medium [&>th]:whitespace-nowrap">
                 <th scope="col">Name</th>
@@ -135,7 +144,9 @@ function Row({ db, withProject }: { db: Database; withProject: boolean }) {
   return (
     <tr className="border-b last:border-0 [&>*]:px-4 [&>*]:py-3 [&>*]:align-top">
       <th scope="row" className="max-w-64 truncate font-medium">
-        {db.name}
+        <Link to={`/projects/${db.project}/databases/${db.name}`} className="rounded-sm underline-offset-4 hover:text-primary hover:underline">
+          {db.name}
+        </Link>
       </th>
       {withProject && <td className="max-w-48 truncate">{db.project}</td>}
       <td>
@@ -147,7 +158,7 @@ function Row({ db, withProject }: { db: Database; withProject: boolean }) {
         {db.readReplicas > 0 && <span className="text-muted-foreground"> + {db.readReplicas} read</span>}
       </td>
       <td>{db.preset}</td>
-      <td className="text-right whitespace-nowrap">
+      <td className="text-right whitespace-nowrap tabular-nums">
         {db.storage}
         {running && db.storageUsedPercent > 0 && <span className="text-muted-foreground"> · {db.storageUsedPercent}% full</span>}
       </td>
