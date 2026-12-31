@@ -180,12 +180,17 @@ func Path(parts ...string) string {
 	return strings.Join(kept, "/")
 }
 
-// Test writes, reads, lists and deletes one small object, which is all that backups need.
+// Test lists, writes, reads and deletes one small object, which is all that backups need.
 func Test(ctx context.Context, store Store, spec v1alpha1.ObjectStoreSpec) error {
 	ctx, cancel := context.WithTimeout(ctx, 3*timeout)
 	defer cancel()
 	// A name of its own: two tests at a time must not delete each other's object.
 	key, content := Path(spec.Prefix, "isotope-connection-test-"+rand.Text()), []byte("Isotope tests this object store with this object.\n")
+	// Some stores make a bucket that is not there when something is written to it. None does when it
+	// is listed, so a mistake in the name is found here.
+	if _, err := store.List(ctx, key); err != nil {
+		return err
+	}
 	if err := store.Put(ctx, key, content); err != nil {
 		return err
 	}

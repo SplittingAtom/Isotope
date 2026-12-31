@@ -1,0 +1,22 @@
+[
+  {
+    "store": "RustFS",
+    "version": "1.1.0",
+    "tested": "2026-12-31",
+    "checks": {
+      "Backup": "pass",
+      "Expiry": "pass",
+      "Point-in-time restore": "pass"
+    }
+  },
+  {
+    "store": "SeaweedFS",
+    "version": "4.59",
+    "tested": "2026-12-31",
+    "checks": {
+      "Backup": "pass",
+      "Expiry": "pass",
+      "Point-in-time restore": "pass"
+    }
+  }
+]

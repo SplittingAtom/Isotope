@@ -78,6 +78,7 @@ decisions Chris took. Do not reopen them: if one is unworkable, stop and ask.
 | `build/` | `Dockerfile` for the Go binaries (`--build-arg BINARY=`), `console.Dockerfile`, `nginx.conf`. |
 | `hack/licencecheck` | The licence check. Add a licence to its accepted list only after reading its terms. |
 | `hack/smoke-image.sh` | Runs an image non-root with a read-only root filesystem. |
+| `test/stores/`, `hack/stores` | The object stores that are tested, and what was found. `make test-stores` runs them and makes `docs/object-stores.md`. |
 | `docs/spec/` | The copy of the spec. |
 | `docs/external-access.md` | How a database is reached from outside the cluster, and why that way. |
 | `docs/p0/` | The database built by hand (ISO-2): manifests, scripts that check it, and what was surprising. Read it before writing controller code. |
@@ -93,6 +94,7 @@ make e2e        # the real CloudNativePG, backup plugin, Prometheus and an objec
 make test-browser # the built console in a real browser, with the API behind it; HOLD=1 keeps it up to look at
 make test-chart # the chart, installed and upgraded on two throwaway clusters, about ten minutes
 make test-journeys # the whole product on a throwaway cluster, used as people and agents use it
+make test-stores  # backup, restore and expiry against each object store in test/stores/stores.yaml
 make build      # binaries into bin/
 hack/build-isoctl.sh  # the command-line client for each system, as CI builds it
 make generate   # config/, docs/api and generated Go, from the types and markers in api/ and internal/
