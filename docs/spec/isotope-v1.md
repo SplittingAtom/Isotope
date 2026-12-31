@@ -17,6 +17,7 @@ sources:
   - "Sign-in decision by Chris, 2026-12-30: Isotope is an OAuth client of Catalyst, and its administrators are one Catalyst group (decisions 56 and 57)"
   - "Finalized at Chris's request, 2026-12-29; filed in the Hadron project isotope (tickets ISO-n)"
   - "P0 gate approved by Chris, 2026-12-31, with changes to S1, S2 and R-CONN-6, and R-LIFE-6 added"
+  - "P1 gate approved by Chris, 2026-12-31, with a change to S2: 95 of 100 changes within 10 seconds"
   - "Product/Vision.md, Isotope section and principles, as updated 2026-12-26"
   - repo: SplittingAtom/CatalystPlatform
     commit: 44236937
@@ -63,7 +64,7 @@ The owner's mandatory requirement, as decided on 2026-12-26.
 | # | Property | Release |
 |---|---|---|
 | S1 | Postgres, each extension and the data are independent pieces: any one can be replaced without rebuilding the others. Replacing an extension restarts Postgres. | Version 1 |
-| S2 | Compute can be destroyed and recreated on the same data without copying it. Minor upgrades and compute resizes interrupt a Highly available database for under 10 seconds, measured through the pooled endpoint with a client that gives up on a statement after 3 seconds. | Version 1 |
+| S2 | Compute can be destroyed and recreated on the same data without copying it. Minor upgrades and compute resizes interrupt a Highly available database for at most 10 seconds in at least 95 of 100 changes, and never for more than 30, measured through the pooled endpoint with a client that gives up on a statement after 3 seconds. | Version 1 |
 | S3 | Compute and storage are sized, scaled and charged against quota independently. | Version 1 |
 | S4 | Clients use stable endpoints that do not change across upgrades, failover, resize or stop and start. | Version 1 |
 | S5 | A major upgrade interrupts writes for under 60 seconds and can be rolled back. | After version 1 |
