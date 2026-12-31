@@ -109,6 +109,12 @@ func external(t *testing.T, c client.Client) {
 	}
 	refused(far, strict)
 	refused(near, "sslmode=disable")
+	// Desktop tools keep a connection open and do nothing with it. Traefik's own timeouts are a minute.
+	if out, err := exec.CommandContext(t.Context(), "docker", "exec", "-e", "PGPASSWORD="+password, near.name, "psql", "-qAt", "-v", "ON_ERROR_STOP=1",
+		"-c", "select 1", "-c", `\! sleep 75`, "-c", "select 2",
+		fmt.Sprintf("host=%s hostaddr=%s port=%s user=%s dbname=%s %s", host, ingress, port, name, name, strict)).CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "1\n2" {
+		t.Errorf("a connection that was idle for 75 seconds: %v: %s", err, out)
+	}
 
 	if err := expose(v1alpha1.Exposure{External: true, AllowedAddresses: []string{far.address + "/32"}}); err != nil {
 		t.Fatal(err)
