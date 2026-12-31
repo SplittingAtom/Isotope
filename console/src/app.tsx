@@ -17,8 +17,11 @@ import { BackupsPage } from "./pages/database/backups";
 import { ConnectPage } from "./pages/database/connect";
 import { DatabasePage } from "./pages/database/database";
 import { ExtensionsPage } from "./pages/database/extensions";
+import { HistoryPage } from "./pages/database/history";
+import { LogsPage } from "./pages/database/logs";
 import { OverviewPage } from "./pages/database/overview";
 import { ParametersPage as DatabaseParametersPage } from "./pages/database/parameters";
+import { QueriesPage } from "./pages/database/queries";
 import { SettingsPage } from "./pages/database/settings";
 import { UpgradesPage } from "./pages/database/upgrades";
 import { DatabasesPage } from "./pages/databases";
@@ -60,6 +63,11 @@ export const routes: RouteObject[] = [
         children: [
           { index: true, element: <OverviewPage /> },
           { path: "connect", element: <ConnectPage /> },
+          // The charts are loaded when somebody looks at them.
+          { path: "metrics", lazy: () => import("./pages/database/metrics").then(({ MetricsPage }) => ({ Component: MetricsPage })) },
+          { path: "queries", element: <QueriesPage /> },
+          { path: "logs", element: <LogsPage /> },
+          { path: "history", element: <HistoryPage /> },
           { path: "extensions", element: <ExtensionsPage /> },
           { path: "parameters", element: <DatabaseParametersPage /> },
           { path: "backups", element: <BackupsPage /> },

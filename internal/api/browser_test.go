@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -46,6 +47,7 @@ func TestConsole(t *testing.T) {
 		"finance": `{"owners":["Finance"]}`,
 		"people":  `{"owners":["Shop Leads"]}`,
 		"spare":   `{}`,
+		"watch":   shopping,
 		"empty":   `{"members":["Shop"],"viewers":["Support"]}`,
 	} {
 		w.must(t, "key-admin", "POST", "/projects", `{"name":"`+name+`","objectStore":"main","groups":`+groups+`}`, 201)
@@ -61,6 +63,7 @@ func TestConsole(t *testing.T) {
 		"/projects/finance/databases": `{"name":"ledger",` + small + `}`,
 		"/projects/tune/databases":    `{"name":"tuned",` + small + `}`,
 		"/projects/connect/databases": `{"name":"desk",` + small + `}`,
+		"/projects/watch/databases":   `{"name":"seen","shape":"highly-available",` + small + `}`,
 	} {
 		w.must(t, "key-admin", "POST", path, body, 201)
 	}
@@ -76,12 +79,46 @@ func TestConsole(t *testing.T) {
 	w.must(t, "key-admin", "PUT", "/namespaces/storefront", "", 200)
 	w.must(t, "key-member", "POST", "/projects/shop/databases", `{"name":"slow-search","flavor":"vector",`+small+`}`, 201)
 
+	w.live(t)
+
 	for month, use := range map[time.Month]history.Usage{time.October: {Databases: 9, CPUMillis: 2500, MemoryBytes: 5 << 30, StorageBytes: 60 << 30}, time.November: {Databases: 60, CPUMillis: 31500, MemoryBytes: 63 << 30, StorageBytes: 3 << 40}} {
 		if err := w.records.SaveUsage(t.Context(), time.Date(2026, month, 5, 0, 0, 0, 0, time.UTC), use); err != nil {
 			t.Fatal(err)
 		}
 	}
 	w.browse(t, "--grep-invert", "@fresh|@changes")
+}
+
+// live is what happened to the database "seen": an agent changed it, and an application used it.
+func (w *world) live(t *testing.T) {
+	t.Helper()
+	const seen = "/projects/watch/databases/seen"
+	secret, _ := w.must(t, "key-owner", "POST", "/tokens", `{"name":"coding agent","limits":{"project":"watch"},"expiresInDays":1}`, 201).at("secret").(string)
+	ready := func() string {
+		if a := w.must(t, "key-member", "GET", seen, "", 200); a.at("status.phase") != "Ready" || a.at("operation.phase") != "Succeeded" {
+			return a.text
+		}
+		return ""
+	}
+	eventually(t, "the database seen", ready)
+	w.must(t, secret, "PATCH", seen, `{"storage":"11Gi"}`, 200)
+	eventually(t, "what the agent did", ready)
+
+	var app *pgx.Conn
+	eventually(t, "a server", func() (problem string) {
+		var err error
+		if app, err = w.server.As(t.Context(), "seen", "", ""); err != nil {
+			problem = err.Error()
+		}
+		return problem
+	})
+	defer func() { _ = app.Close(t.Context()) }()
+	for _, statement := range []string{"create role cred_shop login", "grant cred_shop to current_user", "set role cred_shop", "select 7 as lamps", "select 8 as lamps",
+		"select o.oid, o.relname, o.relnamespace, o.reltype, o.relowner, o.relam, o.relfilenode, o.reltablespace\nfrom pg_class o\njoin pg_namespace n on n.oid = o.relnamespace\nwhere n.nspname = 'pg_catalog'\norder by o.relname\nlimit 10"} {
+		if _, err := app.Exec(t.Context(), statement); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // TestChanges is about databases that have backups, and upgrades that wait.

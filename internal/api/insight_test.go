@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -34,6 +36,10 @@ func (w *world) prometheus(t *testing.T) string {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
 		query, now := r.FormValue("query"), time.Now().Unix()
+		if strings.Contains(query, "seen") && strings.HasSuffix(r.URL.Path, "/query_range") {
+			_ = json.NewEncoder(out).Encode(map[string]any{"status": "success", "data": map[string]any{"result": watched(r)}})
+			return
+		}
 		metric := map[string]string{"pod": "mine-1"}
 		if strings.HasPrefix(query, "max(") {
 			metric = map[string]string{}
@@ -53,6 +59,44 @@ func (w *world) prometheus(t *testing.T) string {
 	}))
 	t.Cleanup(server.Close)
 	return server.URL
+}
+
+// watched is a day like others of the database "seen", which has a replica, for whoever looks at
+// the console. Nothing was measured for a while in the middle of it.
+func watched(r *http.Request) []any {
+	from, _ := strconv.ParseFloat(r.FormValue("start"), 64)
+	to, _ := strconv.ParseFloat(r.FormValue("end"), 64)
+	step, _ := strconv.ParseFloat(r.FormValue("step"), 64)
+	query := r.FormValue("query")
+	line := func(metric map[string]string, value func(share float64) float64) any {
+		var points [][]any
+		for at := from; at <= to; at += step {
+			if share := (at - from) / (to - from); share < 0.5 || share > 0.55 {
+				points = append(points, []any{at, strconv.FormatFloat(value(share), 'f', -1, 64)})
+			}
+		}
+		return map[string]any{"metric": metric, "values": points}
+	}
+	first, second := map[string]string{"pod": "seen-1"}, map[string]string{"pod": "seen-2"}
+	wave := func(low, high, times float64) func(float64) float64 {
+		return func(share float64) float64 { return low + (high-low)*(1+math.Sin(share*times*2*math.Pi))/2 }
+	}
+	pair := func(a, b func(float64) float64) []any { return []any{line(first, a), line(second, b)} }
+	switch {
+	case strings.Contains(query, "cpu_usage"):
+		return pair(wave(0.1, 0.42, 3), wave(0.02, 0.09, 2))
+	case strings.Contains(query, "memory_working"):
+		return pair(wave(610<<20, 700<<20, 1), wave(420<<20, 450<<20, 1))
+	case strings.Contains(query, "database_size"):
+		return pair(func(at float64) float64 { return (0.55 + at*0.2) * (1 << 30) }, func(at float64) float64 { return (0.54 + at*0.2) * (1 << 30) })
+	case strings.Contains(query, "backends"):
+		return pair(func(at float64) float64 { return math.Round(wave(8, 31, 4)(at)) }, func(float64) float64 { return 2 })
+	case strings.Contains(query, "xact"):
+		return pair(wave(20, 140, 3), wave(1, 6, 2))
+	case strings.Contains(query, "replication_lag"):
+		return []any{line(second, wave(0, 0.08, 5))}
+	}
+	return []any{line(map[string]string{}, func(at float64) float64 { return (3 + at/24) * 86400 })}
 }
 
 // insight is what a viewer sees of a running database (ISO-32, ac-3).
