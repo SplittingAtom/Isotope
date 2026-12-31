@@ -280,7 +280,7 @@ var tools = []tool{
 			return c.get(ctx, to("projects", in.Project, "deleted-databases"))
 		}),
 
-	define("issue_credential", adds, "Give an application access to a database. The connection string and password go into a Kubernetes Secret in the application's namespace. The answer has the Secret's name and namespace and never a password. The application reads the key uri of the Secret.",
+	define("issue_credential", adds, "Give an application access to a database. The connection string and password go into a Kubernetes Secret in the application's namespace. The answer has the Secret's name and namespace and never a password. The Secret has the keys uri, host, port, database, user, password and ca.crt; an application that takes its environment from the Secret finds them under these names, in lower case.",
 		func(ctx context.Context, c *call, in issue) (any, error) {
 			return c.send(ctx, http.MethodPost, in.path("credentials"), object{"name": in.Name, "access": in.Access,
 				"application": without(object{"namespace": in.Namespace, "secretName": in.SecretName})})

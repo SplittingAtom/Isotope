@@ -45,7 +45,7 @@ var (
 // startController runs the controller until the test ends or stop is called.
 func startController(t *testing.T, config *rest.Config, admission webhook.Server, change ...func(*controller.Options)) (stop func()) {
 	t.Helper()
-	options := controller.Options{Settle: time.Millisecond, Namespace: "isotope-system", DefaultProject: "default", Webhook: admission, Engines: engine.NewSet(postgres.New()), OpenStore: memory.Open,
+	options := controller.Options{Settle: time.Millisecond, Passes: time.Second, Namespace: "isotope-system", DefaultProject: "default", Webhook: admission, Engines: engine.NewSet(postgres.New()), OpenStore: memory.Open,
 		Limits: v1alpha1.PlatformSettingsSpec{DefaultQuota: v1alpha1.Quota{CPU: amount("8"), Memory: amount("16Gi"), Storage: amount("200Gi"), Databases: number(10)}},
 		Log:    slog.New(slog.NewTextHandler(io.Discard, nil))}
 	for _, c := range change {

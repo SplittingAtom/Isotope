@@ -49,6 +49,9 @@ type Options struct {
 	LogOperations bool
 	// Settle is how long a changed database has to look right; left out, 15 seconds.
 	Settle time.Duration
+	// Passes is how long a failure may take to pass by itself before it is shown; left out, 30
+	// seconds.
+	Passes time.Duration
 	// MetricsAddress is where Prometheus finds what the controller knows, or empty for nowhere.
 	MetricsAddress string
 	// NamespaceLabels go on the namespace of every project, such as one that Prometheus looks for.
@@ -113,7 +116,7 @@ func New(cluster *rest.Config, options Options) (ctrl.Manager, error) {
 		return nil, err
 	}
 	stores := stores{reader: manager.GetClient(), live: manager.GetAPIReader(), namespace: options.Namespace, open: options.OpenStore}
-	operations := operations{Client: manager.GetClient(), live: manager.GetAPIReader(), settle: cmp.Or(options.Settle, defaultSettle), kept: options.History != nil}
+	operations := operations{Client: manager.GetClient(), live: manager.GetAPIReader(), settle: cmp.Or(options.Settle, defaultSettle), passes: cmp.Or(options.Passes, defaultPasses), kept: options.History != nil}
 	if options.History != nil {
 		keeper := &keeper{Client: manager.GetClient(), history: options.History}
 		if options.LogOperations {
