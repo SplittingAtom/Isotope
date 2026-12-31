@@ -64,6 +64,7 @@ export const routes: RouteObject[] = [
           { index: true, element: <OverviewPage /> },
           { path: "connect", element: <ConnectPage /> },
           // The charts are loaded when somebody looks at them.
+          { path: "sql", lazy: () => import("./pages/database/sql").then(({ SQLPage }) => ({ Component: SQLPage })) },
           { path: "metrics", lazy: () => import("./pages/database/metrics").then(({ MetricsPage }) => ({ Component: MetricsPage })) },
           { path: "queries", element: <QueriesPage /> },
           { path: "logs", element: <LogsPage /> },

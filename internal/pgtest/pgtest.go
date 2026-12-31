@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os/exec"
 	"strings"
 	"testing"
@@ -55,17 +56,27 @@ func start(t *testing.T, access, password string) (string, error) {
 		}
 		return strings.TrimSpace(string(out)), nil
 	}
-	// Reachable from this machine only, and gone after the test, so its password is no secret.
-	id, err := docker("run", "-d", "--rm", "--tmpfs", "/var/lib/postgresql", "-e", access, "-p", "127.0.0.1::5432", image,
-		"-c", "archive_mode=on", "-c", "archive_command=true", "-c", "shared_preload_libraries=pg_stat_statements") // As a database has it.
+	method := "trust"
+	if password != "" {
+		method = "scram-sha-256" // The image trusts this machine otherwise.
+	}
+	address, err := free(t.Context())
+	if err != nil {
+		return "", err
+	}
+	_, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return "", err
+	}
+	// Reachable from this machine only, and gone after the test, so its password is no secret. It
+	// uses this machine's network, because a browser drops all its requests when a container
+	// brings a network interface of its own.
+	id, err := docker("run", "-d", "--rm", "--tmpfs", "/var/lib/postgresql", "-e", access, "-e", "POSTGRES_INITDB_ARGS=--auth-host="+method, "--network", "host", image,
+		"-c", "listen_addresses=127.0.0.1", "-c", "port="+port, "-c", "archive_mode=on", "-c", "archive_command=true", "-c", "shared_preload_libraries=pg_stat_statements") // As a database has it.
 	if err != nil {
 		return "", err
 	}
 	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", id).Run() })
-	address, err := docker("port", id, "5432/tcp")
-	if err != nil {
-		return "", err
-	}
 	connection := "postgres://postgres" + password + "@" + address + "/postgres?sslmode=disable"
 
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -85,4 +96,13 @@ func start(t *testing.T, access, password string) (string, error) {
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+}
+
+// free is an address of this machine that nobody listens on.
+func free(ctx context.Context) (string, error) {
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		return "", err
+	}
+	return listener.Addr().String(), listener.Close()
 }

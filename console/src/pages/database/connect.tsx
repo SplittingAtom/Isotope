@@ -29,6 +29,15 @@ export function ConnectPage() {
   return (
     <div className="max-w-4xl space-y-10">
       <title>{`Connect to ${db.name} · Isotope`}</title>
+      {db.sqlAccess !== "none" && (
+        <p className="text-sm">
+          To look at the data, nothing has to be set up:{" "}
+          <Link to="../sql" className="underline underline-offset-4">
+            run SQL here
+          </Link>
+          .
+        </p>
+      )}
       <Part title="Addresses inside the cluster" about="Applications in the cluster use these. They never change.">
         <Panel className="p-5">
           {db.endpoints ? (

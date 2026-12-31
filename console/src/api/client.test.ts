@@ -23,6 +23,12 @@ test("a session that has ended leads to the sign-in, and back to the same page",
   const to = vi.spyOn(leave, "to").mockImplementation(() => undefined);
   window.history.pushState({}, "", "/projects/shop?q=a");
   answer(() => Response.json({ error: { code: "unauthenticated", message: "no" } }, { status: 401 }));
-  await expect(ask()).rejects.toMatchObject({ status: 401 });
-  expect(to).toHaveBeenCalledWith("/api/auth/sign-in?to=%2Fprojects%2Fshop%3Fq%3Da");
+  const all = await Promise.allSettled([ask(), ask(), ask()]);
+  expect(all.map(({ status }) => status)).toEqual(["rejected", "rejected", "rejected"]);
+  expect(to).toHaveBeenCalledExactlyOnceWith("/api/auth/sign-in?to=%2Fprojects%2Fshop%3Fq%3Da");
+});
+
+test("an answer that breaks off is no answer, which is asked for again", async () => {
+  answer(() => new Response(new ReadableStream({ start: (stream) => stream.error(new TypeError("network error")) }), { headers: { "Content-Type": "application/json" } }));
+  await expect(ask()).rejects.toMatchObject({ status: 0, message: expect.stringContaining("no usable answer") as string });
 });

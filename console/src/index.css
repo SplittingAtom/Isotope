@@ -41,6 +41,9 @@
   --series-6: #008a17;
   --series-7: #6a4ce2;
   --series-8: #ec4647;
+  /* Words of a statement that are not keywords. */
+  --code-text: #00695c;
+  --code-number: #a84300;
   color-scheme: light;
 }
 .dark {
@@ -74,6 +77,9 @@
   --series-6: #0aac23;
   --series-7: #9887ef;
   --series-8: #eb6263;
+  /* Words of a statement that are not keywords. */
+  --code-text: #4db6ac;
+  --code-number: #ffb74d;
   color-scheme: dark;
 }
 .tokyo-night {
@@ -107,6 +113,9 @@
   --series-6: #0aac23;
   --series-7: #9887ef;
   --series-8: #eb6263;
+  /* Words of a statement that are not keywords. */
+  --code-text: #4db6ac;
+  --code-number: #ffb74d;
   color-scheme: dark;
 }
 

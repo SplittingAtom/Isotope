@@ -7,7 +7,7 @@ import { amount, bytes, cpus, gib } from "../../lib/quantity";
 import { capital, days, shapes } from "../../lib/words";
 import { Button } from "../../ui/button";
 import { Confirm } from "../../ui/dialog";
-import { Choice, Field, Input, Switch } from "../../ui/field";
+import { Choice, Field, Input, Lines, Switch } from "../../ui/field";
 import { Panel } from "../../ui/panel";
 import { useThis } from "./database";
 import { Setting, WhoMayChange } from "./setting";
@@ -25,6 +25,7 @@ export function SettingsPage() {
       <Backups key={`backup ${db.backup.retentionDays}`} db={db} />
       <Maintenance key={`${db.maintenanceWindow?.day} ${db.maintenanceWindow?.startUTC}`} db={db} />
       <Protection db={db} />
+      <Writers key={`writers ${db.sqlWriters?.join()}`} db={db} />
       {db.canManage && <Delete db={db} />}
     </div>
   );
@@ -103,6 +104,23 @@ function Backups({ db }: { db: Database }) {
           <Input inputMode="numeric" value={kept} onValueChange={setKept} disabled={disabled} className="tabular-nums" />
         </Field>
       )}
+    </Setting>
+  );
+}
+
+function Writers({ db }: { db: Database }) {
+  const before = db.sqlWriters?.join("\n") ?? "";
+  const [typed, setTyped] = useState(before);
+  const list = typed.split(/[\s,;]+/).filter(Boolean);
+  return (
+    <Setting
+      db={db}
+      title="Who may change data with SQL"
+      about="Members of the project can read this database with SQL, in the console and through agents. These may change its data too, and not its tables. Whoever manages the database always may."
+      change={list.join("\n") === before ? undefined : { sqlWriters: list }}
+      fields={["sqlWriters"]}
+    >
+      {(error, disabled) => <Lines label="Their email addresses" hint="One on each line, as they sign in with." error={said(error, "sqlWriters")} value={typed} onChange={setTyped} disabled={disabled} />}
     </Setting>
   );
 }
