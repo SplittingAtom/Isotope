@@ -67,7 +67,7 @@ var logged lines
 
 // start runs the controller for the length of the test and returns a client that may do
 // anything, with an empty project.
-func start(t *testing.T) client.Client {
+func start(t *testing.T) (c client.Client, removeDatabases func(context.Context)) {
 	t.Helper()
 	config, err := ctrl.GetConfig()
 	if err != nil {
@@ -106,12 +106,11 @@ func start(t *testing.T) client.Client {
 			t.Fatal(err)
 		}
 	}
-	c, err := client.New(config, client.Options{Scheme: scheme})
+	c, err = client.New(config, client.Options{Scheme: scheme})
 	if err != nil {
 		t.Fatal(err)
 	}
-	remove := func(ctx context.Context) {
-		_ = c.DeleteAllOf(ctx, &v1alpha1.Backup{}, client.InNamespace(namespace))
+	removeDatabases = func(ctx context.Context) {
 		within(t, 5*time.Minute, "the databases to be gone", func() string {
 			var left v1alpha1.DatabaseList
 			if err := c.List(ctx, &left, client.InNamespace(namespace)); err != nil || len(left.Items) == 0 {
@@ -130,6 +129,10 @@ func start(t *testing.T) client.Client {
 			}
 			return strings.Join(waits, ", ")
 		})
+	}
+	remove := func(ctx context.Context) {
+		_ = c.DeleteAllOf(ctx, &v1alpha1.Backup{}, client.InNamespace(namespace))
+		removeDatabases(ctx)
 		_ = c.DeleteAllOf(ctx, &v1alpha1.DeletedDatabase{}, client.InNamespace(namespace))
 		p := &v1alpha1.Project{ObjectMeta: metav1.ObjectMeta{Name: project}}
 		_ = c.Delete(ctx, p)
@@ -184,7 +187,7 @@ func start(t *testing.T) client.Client {
 		_ = c.Get(t.Context(), client.ObjectKeyFromObject(p), p)
 		return isReady(&p.Status.Status, p.Generation)
 	})
-	return c
+	return c, removeDatabases
 }
 
 // explain logs what a failure may have left stuck, before it is removed.
@@ -276,7 +279,7 @@ func sql(t *testing.T, name, statements string) (string, error) {
 // databases of its own. The one that measures how long clients cannot write runs by itself: beside
 // the others on a small machine, a client can wait 20 seconds for a processor.
 func TestIsotope(t *testing.T) {
-	c := start(t)
+	c, removeDatabases := start(t)
 	t.Run("parts", func(t *testing.T) {
 		t.Run("databases", func(t *testing.T) { t.Parallel(); databases(t, c) })
 		t.Run("endpoints", func(t *testing.T) { t.Parallel(); endpoints(t, c) })
@@ -287,7 +290,15 @@ func TestIsotope(t *testing.T) {
 		t.Run("parameters", func(t *testing.T) { t.Parallel(); parameters(t, c) })
 		t.Run("extensions", func(t *testing.T) { t.Parallel(); extensions(t, c) })
 	})
+	// The next parts measure how long a database is away. What the others left would share the
+	// machine with it, and is kept only to look at after a failure.
+	if !t.Failed() {
+		removeDatabases(t.Context())
+	}
 	t.Run("scaling", func(t *testing.T) { scaling(t, c) })
+	if !t.Failed() {
+		removeDatabases(t.Context())
+	}
 	t.Run("upgrades", func(t *testing.T) { upgrades(t, c) })
 }
 
