@@ -23,6 +23,6 @@ Y
   "$bin/kind" load docker-image --name "$name" "${images[@]}" -q
 done
 # This machine, as pods see it. The stand-in for Catalyst listens there.
-CHART_HOST=$(docker network inspect kind -f '{{range .IPAM.Config}}{{println .Gateway}}{{end}}' | grep -m1 '^[0-9.]*$')
+CHART_HOST=$(docker network inspect kind -f '{{range .IPAM.Config}}{{println .Gateway}}{{end}}' | grep -m1 '^[0-9.]\+$')
 export CHART_HOST CHART_OPERATOR_BEFORE=${CHART_OPERATOR_BEFORE-1.30.2} CHART_PLUGIN_BEFORE=${CHART_PLUGIN_BEFORE-v0.15.1}
 go test -tags chart -count=1 -timeout 40m -v "$@" ./test/chart
