@@ -45,6 +45,9 @@ func TestAccessFromOutside(t *testing.T) {
 		return w.kube.Get(t.Context(), client.ObjectKey{Namespace: "iso-shop", Name: "orders"}, u)
 	}
 
+	if a := w.must(t, "key-member", "GET", "/connection-options", "", 200); a.at("externalAccess") != true || a.at("address") != "127.0.0.1/32" || a.at("credentialHours") != 8.0 || a.at("maxCredentialHours") != 168.0 {
+		t.Error(a.text)
+	}
 	w.must(t, "key-member", "POST", "/projects/shop/databases", `{"name":"orders","preset":"small","storage":"1Gi","postgres":{"version":"18"}}`, 201)
 	settled("")
 	if err := route(); !apierrors.IsNotFound(err) {

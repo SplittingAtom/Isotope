@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -75,6 +76,38 @@ type PersonalCredential struct {
 type Namespace struct {
 	Name    string `json:"name"`
 	Accepts bool   `json:"accepts" doc:"Whether credentials can be written into it."`
+}
+
+// ConnectionOptions are what a person can choose from when they want to connect.
+type ConnectionOptions struct {
+	ExternalAccess     bool   `json:"externalAccess" doc:"Whether databases can be opened to addresses outside the cluster in this installation."`
+	Address            string `json:"address,omitempty" doc:"The address this request came from, as an entry for allowedAddresses. Left out when it is not known." example:"203.0.113.7/32"`
+	CredentialHours    int32  `json:"credentialHours" doc:"How long a person's credential lasts when they do not say."`
+	MaxCredentialHours int32  `json:"maxCredentialHours" doc:"How long it can last."`
+}
+
+// from is where a request came from. Whoever sends a false header is only told what they said.
+type from struct{ address string }
+
+// Resolve reads it from the request.
+func (f *from) Resolve(ctx huma.Context) []error {
+	f.address = sender(ctx.Header("X-Forwarded-For"), ctx.RemoteAddr())
+	return nil
+}
+
+// sender is the first address that proxies passed on, or else the one that connected.
+func sender(forwarded, remote string) string {
+	first, _, _ := strings.Cut(forwarded, ",")
+	address, err := netip.ParseAddr(strings.TrimSpace(first))
+	if err != nil {
+		connected, err := netip.ParseAddrPort(remote)
+		if err != nil {
+			return ""
+		}
+		address = connected.Addr()
+	}
+	address = address.Unmap().WithZone("")
+	return netip.PrefixFrom(address, address.BitLen()).String()
 }
 
 // OnCredential names a credential.
@@ -196,6 +229,15 @@ func (s *server) credentials(api huma.API) {
 			return nil, s.Client.Delete(ctx, c, client.Preconditions{UID: &c.UID})
 		})
 
+	add(api, s, "credentials", "get-connection-options", http.MethodGet, "/connection-options", "What there is to choose from when you want to connect from your own machine", http.StatusOK,
+		func(ctx context.Context, in *from) (*body[ConnectionOptions], error) {
+			limits, err := s.limits(ctx)
+			if err != nil {
+				return nil, err
+			}
+			now := limits.Status.InForce
+			return &body[ConnectionOptions]{ConnectionOptions{s.ExternalAccess, in.address, *now.CredentialHours, *now.MaxCredentialHours}}, nil
+		})
 	add(api, s, "credentials", "list-namespaces", http.MethodGet, "/namespaces", "The namespaces that credentials can be written into", http.StatusOK,
 		func(ctx context.Context, in *struct {
 			All bool `query:"all" doc:"Those that could be admitted too, as a platform administrator."`

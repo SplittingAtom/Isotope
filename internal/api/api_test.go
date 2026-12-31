@@ -122,7 +122,7 @@ func newWorld(t *testing.T) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	api.Register(w.mux, api.Options{Client: own, Engines: engine.NewSet(postgres.New()), Namespace: "isotope-system", Authenticator: authenticator, SignIn: signIn, Tokens: records, History: records, LogAudit: true, OpenStore: stores.Open, Log: log})
+	api.Register(w.mux, api.Options{Client: own, Engines: engine.NewSet(postgres.New()), Namespace: "isotope-system", Authenticator: authenticator, SignIn: signIn, Tokens: records, History: records, LogAudit: true, OpenStore: stores.Open, ExternalAccess: true, Log: log})
 	server.Start()
 	t.Cleanup(server.Close)
 
