@@ -29,7 +29,7 @@ func (w *world) operate(t *testing.T) {
 const backedUp = "iso-mend"
 
 func majorOf(running *cnpgv1.Cluster) int {
-	image := running.Spec.ImageName
+	image, _, _ := strings.Cut(running.Spec.ImageName, "@")
 	major, _, _ := strings.Cut(image[strings.LastIndex(image, ":")+1:], ".")
 	n, _ := strconv.Atoi(major)
 	return n
