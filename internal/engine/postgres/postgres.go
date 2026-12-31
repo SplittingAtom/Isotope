@@ -492,6 +492,7 @@ func describe(db *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, catalog 
 			Resources:               corev1.ResourceRequirements{Requests: resources, Limits: resources},
 			ResourcesUpdateStrategy: cnpgv1.ResourcesUpdateStrategyInPlace,
 			PrimaryUpdateMethod:     cnpgv1.PrimaryUpdateMethodSwitchover,
+			MaxStopDelay:            stopSeconds,
 			Bootstrap:               start,
 			ExternalClusters:        sources,
 			// The operator's certificate names its own services. The pooler presents the same one.
@@ -507,6 +508,12 @@ func describe(db *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, catalog 
 		},
 	}, nil
 }
+
+// stopSeconds is how long an instance may take to stop. The operator's own default is half an hour,
+// and an old primary with a backup plugin takes all of it: it hangs after Postgres has stopped, and
+// there is no standby until Kubernetes ends it (cloudnative-pg issue 11982, in 1.31.0). It leaves a
+// large database time to write everything out, so that it stops cleanly.
+const stopSeconds = 300
 
 // count narrows a number of instances, of which there are never more than a few.
 func count(n int) int32 { return int32(min(n, math.MaxInt32)) } //nolint:gosec // Bounded here.
