@@ -92,6 +92,7 @@ test("everything can be done from the keyboard", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(page.getByPlaceholder("Project or database")).toHaveCount(0);
   await page.keyboard.press("Control+k");
+  await expect(page.getByPlaceholder("Project or database")).toBeFocused();
   await page.keyboard.type("orders");
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { level: 1, name: "orders" })).toBeVisible();
