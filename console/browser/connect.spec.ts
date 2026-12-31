@@ -92,6 +92,7 @@ test("one click opens a database to where the person is, and shows a connection 
   await emergency.getByRole("button", { name: "Done" }).click();
   await admin.getByRole("button", { name: /^Revoke superuser-/ }).click();
   await admin.getByRole("button", { name: "Revoke credential" }).click();
+  await expect(admin.getByRole("alertdialog")).toHaveCount(0); // Nothing behind it is there for a reader until then.
   await expect(admin.getByRole("row", { name: /superuser-/ })).toHaveCount(0);
   await admin.getByRole("link", { name: "History", exact: true }).click();
   await expect(admin.getByRole("row", { name: /^End of superuser access/ })).toContainText("was revoked before its time");
