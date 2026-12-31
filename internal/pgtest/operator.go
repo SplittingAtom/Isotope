@@ -155,8 +155,25 @@ func (o *Operator) Roles(ctx context.Context, c client.Client) {
 				o.mu.Lock()
 				server := o.servers[text("spec", "cluster", "name")]
 				o.mu.Unlock()
-				if server == "" || text("spec", "passwordSecret", "name") != "" || seen == role.GetGeneration() {
+				if server == "" || text("spec", "passwordSecret", "name") != "" {
 					continue
+				}
+				if role.GetDeletionTimestamp() != nil {
+					// The real one may be in the middle of a pass that began before. It makes a role that
+					// it does not find, and only then lets go.
+					_ = run(ctx, server, "postgres", []string{"do $$ begin create role " + pgx.Identifier{text("spec", "name")}.Sanitize() + "; exception when duplicate_object then null; end $$"})
+					role.SetFinalizers(nil)
+					_ = c.Update(ctx, role)
+					continue
+				}
+				if seen == role.GetGeneration() {
+					continue
+				}
+				if len(role.GetFinalizers()) == 0 {
+					role.SetFinalizers([]string{"cnpg.io/deleteRole"})
+					if c.Update(ctx, role) != nil {
+						continue // It is looked at again.
+					}
 				}
 				rights := " nosuperuser nologin password null"
 				if super, _, _ := unstructured.NestedBool(role.Object, "spec", "superuser"); super {
