@@ -197,3 +197,12 @@ type DatabaseList struct {
 	metav1.ListMeta `json:"metadata,omitempty"`
 	Items           []Database `json:"items"`
 }
+
+// Protected says whether a delete is refused (R-LIFE-3). Unless it was chosen, a highly available
+// database is.
+func (s *DatabaseSpec) Protected() bool {
+	if s.DeletionProtection != nil {
+		return *s.DeletionProtection
+	}
+	return s.Shape == ShapeHighlyAvailable
+}

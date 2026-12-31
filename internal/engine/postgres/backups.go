@@ -101,6 +101,55 @@ func daily(db *v1alpha1.Database) *cnpgv1.ScheduledBackup {
 	}
 }
 
+// first sees that a running database gets a base backup to restore from. The schedule takes one at
+// once, and after a failure, such as a stop in the middle of it, only the next night.
+func first(ctx context.Context, c client.Client, db *v1alpha1.Database) error {
+	var backups cnpgv1.BackupList
+	if err := c.List(ctx, &backups, client.InNamespace(db.Namespace)); err != nil {
+		return err
+	}
+	var failed int
+	var last time.Time
+	for i := range backups.Items {
+		b := &backups.Items[i]
+		if !ordinary(db, b) {
+			continue
+		}
+		if b.Status.Phase != cnpgv1.BackupPhaseFailed {
+			return nil // It is there, or being taken.
+		}
+		failed++
+		if b.CreationTimestamp.After(last) {
+			last = b.CreationTimestamp.Time
+		}
+	}
+	now := time.Now()
+	if now.Before(last.Add(patience(failed))) {
+		return nil
+	}
+	return own(ctx, c, db, db.Name, &cnpgv1.Backup{ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("%s-first-%d", db.Name, failed+1), Namespace: db.Namespace}, Spec: cnpgv1.BackupSpec{
+		Cluster: cnpgv1.LocalObjectReference{Name: db.Name}, Method: cnpgv1.BackupMethodPlugin,
+		PluginConfiguration: &cnpgv1.BackupPluginConfiguration{Name: backupPlugin},
+	}})
+}
+
+// patience is how long to wait after a number of failures: half a minute, and twice as long each
+// time, up to an hour.
+func patience(failed int) time.Duration {
+	if failed == 0 {
+		return 0
+	}
+	return min(30*time.Second<<min(failed-1, 10), time.Hour)
+}
+
+// ordinary says whether a backup is one of this database that retention looks after. An earlier
+// database may have had its name. A named backup can be the only one left from its time, without
+// the logs that lead on from it.
+func ordinary(db *v1alpha1.Database, b *cnpgv1.Backup) bool {
+	owner := metav1.GetControllerOf(b)
+	return b.Spec.Cluster.Name == db.Name && !b.CreationTimestamp.Before(&db.CreationTimestamp) && (owner == nil || owner.Kind != "Backup")
+}
+
 // recovery says how well a running database is backed up, or nil when the store does not say.
 func recovery(ctx context.Context, c client.Client, db *v1alpha1.Database, store engine.Store) (*v1alpha1.RecoveryStatus, error) {
 	var backups cnpgv1.BackupList
@@ -118,9 +167,8 @@ func recovery(ctx context.Context, c client.Client, db *v1alpha1.Database, store
 		if r.LastBackupAt == nil || r.LastBackupAt.Before(done) {
 			r.LastBackupAt = done.DeepCopy()
 		}
-		// A named backup is no start of the window. It can be the only one left from its time,
-		// without the logs that lead on from it.
-		if owner := metav1.GetControllerOf(b); (owner == nil || owner.Kind != "Backup") && (r.EarliestPoint == nil || done.Before(r.EarliestPoint)) {
+		// A named backup is no start of the window.
+		if ordinary(db, b) && (r.EarliestPoint == nil || done.Before(r.EarliestPoint)) {
 			r.EarliestPoint = done.DeepCopy()
 		}
 	}
@@ -200,17 +248,12 @@ func (postgres) Backup(ctx context.Context, c client.Client, db *v1alpha1.Databa
 		Path: path, ID: taken.Status.BackupID, Version: db.Status.Version, Size: size, CompletedAt: taken.Status.StoppedAt}, nil
 }
 
-func (postgres) DeleteBackup(ctx context.Context, c client.Client, b *v1alpha1.Backup, store engine.Store) error {
+func (postgres) DeleteBackup(ctx context.Context, b *v1alpha1.Backup, store engine.Store, inUse bool) error {
 	if b.Status.Path == "" || b.Status.ID == "" {
 		return nil // It never completed. What there is of it goes with the database's retention.
 	}
 	base := objectstore.Path(b.Status.Path, "base") + "/"
-	var db v1alpha1.Database
-	err := c.Get(ctx, client.ObjectKey{Namespace: b.Namespace, Name: b.Spec.Database}, &db)
-	if client.IgnoreNotFound(err) != nil {
-		return err
-	}
-	if err == nil && backupPath(&db, store) == b.Status.Path {
+	if inUse {
 		// Within the retention period, a point in time may still be restored from it. From here on
 		// it is an ordinary backup, which goes with the others of its age.
 		return store.Contents.Delete(ctx, base+b.Status.ID+"/"+keepMarker)

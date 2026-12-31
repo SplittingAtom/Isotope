@@ -141,13 +141,10 @@ type Preview struct {
 func databaseOf(who identity.Principal, p *v1alpha1.Project, db *v1alpha1.Database) Database {
 	spec := db.Spec
 	out := Database{Project: p.Name, Name: db.Name, Engine: string(spec.Engine), Flavor: spec.Flavor, Preset: spec.Preset, Storage: spec.Storage.String(), Shape: spec.Shape,
-		ReadReplicas: spec.ReadReplicas, State: spec.State, DeletionProtection: spec.Shape == v1alpha1.ShapeHighlyAvailable, Backup: BackupPolicy{spec.Backup.RetentionDays},
+		ReadReplicas: spec.ReadReplicas, State: spec.State, DeletionProtection: spec.Protected(), Backup: BackupPolicy{spec.Backup.RetentionDays},
 		MaintenanceWindow: windowOf(spec.MaintenanceWindow), Exposure: Exposure{spec.Exposure.External, spec.Exposure.AllowedAddresses}, CreatedAt: db.CreationTimestamp.UTC(),
 		CanManage:      who.May(identity.ManageDatabase, identity.Target{Project: p.Name, Groups: p.Spec.Groups, Database: db.Name, CreatedBy: db.Annotations[AnnotationCreatedBy]}),
 		RunningVersion: db.Status.Version, Instances: db.Status.Instances, ReadyInstances: db.Status.ReadyInstances, Status: statusOf(db, db.Status.Status), Operation: current(db)}
-	if spec.DeletionProtection != nil {
-		out.DeletionProtection = *spec.DeletionProtection
-	}
 	out.StorageUsedPercent = db.Status.StorageUsedPercent
 	if storage := meta.FindStatusCondition(db.Status.Conditions, v1alpha1.ConditionStorage); storage != nil && storage.Status == metav1.ConditionFalse {
 		out.StorageWarning = storage.Message
@@ -310,12 +307,15 @@ func (s *server) databases(api huma.API) {
 			}
 			return &body[Preview]{Preview{string(operation.TypeOf(&before.Spec, &wanted.Spec)), differences(&before.Spec, &wanted.Spec), len(because) > 0, because}}, nil
 		})
-	add(api, s, "databases", "delete-database", http.MethodDelete, "/projects/{project}/databases/{database}", "Delete a database. The answer has the operation, to follow it", http.StatusAccepted,
+	add(api, s, "databases", "delete-database", http.MethodDelete, "/projects/{project}/databases/{database}", "Delete a database. Its last changes are backed up first, and it can be restored until its backups expire. The answer has the operation, to follow it", http.StatusAccepted,
 		func(ctx context.Context, in *OnDatabase) (*body[OperationSummary], error) {
 			var db *v1alpha1.Database
 			err := s.retried(func() (err error) {
 				if db, err = s.database(ctx, in.Project, in.Database, identity.ManageDatabase); err != nil || !db.DeletionTimestamp.IsZero() {
 					return err
+				}
+				if db.Spec.Protected() {
+					return refuse(http.StatusConflict, "deletion protection is on for the database %q; turn it off first, with deletionProtection false", db.Name)
 				}
 				// Who asked goes first. If the delete then fails, nobody has been told that it is done.
 				before := db.DeepCopy()
@@ -335,6 +335,38 @@ func (s *server) databases(api huma.API) {
 			}
 			return &body[OperationSummary]{*pending(operation.Request{Type: v1alpha1.OperationDelete}, name)}, nil
 		})
+	add(api, s, "databases", "list-deleted-databases", http.MethodGet, "/projects/{project}/deleted-databases", "The deleted databases of a project that can still be restored", http.StatusOK,
+		func(ctx context.Context, in *InProject) (*body[list[DeletedDatabase]], error) {
+			p, err := s.in(ctx, in.Project, identity.View, nil)
+			if err != nil {
+				return nil, err
+			}
+			var all v1alpha1.DeletedDatabaseList
+			if err := s.Client.List(ctx, &all, client.InNamespace(project.Namespace(p.Name))); err != nil {
+				return nil, err
+			}
+			var out []DeletedDatabase
+			for i := range all.Items {
+				d := &all.Items[i]
+				if !caller(ctx).May(identity.View, identity.Target{Project: p.Name, Groups: p.Spec.Groups, Database: d.Name}) {
+					continue
+				}
+				out = append(out, DeletedDatabase{Project: p.Name, Name: d.Name, Version: d.Spec.Version, DeletedAt: d.Spec.DeletedAt.UTC(), ExpiresAt: d.Spec.ExpiresAt.UTC(),
+					EarliestPoint: timeOf(d.Spec.EarliestPoint), LatestPoint: timeOf(d.Spec.LatestPoint)})
+			}
+			return listed(out), nil
+		})
+}
+
+// DeletedDatabase is one whose backups are still there.
+type DeletedDatabase struct {
+	Project       string     `json:"project"`
+	Name          string     `json:"name" doc:"The name it had. No other database can have it until the backups expire."`
+	Version       string     `json:"version"`
+	DeletedAt     time.Time  `json:"deletedAt"`
+	ExpiresAt     time.Time  `json:"expiresAt" doc:"When its backups go. Until then it can be restored."`
+	EarliestPoint *time.Time `json:"earliestPoint,omitempty"`
+	LatestPoint   *time.Time `json:"latestPoint,omitempty"`
 }
 
 // retried does something again that failed because the controller wrote at the same moment, as

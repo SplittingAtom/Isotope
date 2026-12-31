@@ -10,6 +10,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -217,6 +218,136 @@ func TestBackups(t *testing.T) {
 		}
 	})
 
+	t.Run("a deleted database can be restored until its backups expire", func(t *testing.T) {
+		const name = "past"
+		db := &v1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Namespace: "iso-apps", Name: name},
+			Spec: v1alpha1.DatabaseSpec{Preset: "small", Storage: *amount("1Gi"), Backup: v1alpha1.BackupPolicy{RetentionDays: 14}, Postgres: &v1alpha1.PostgresSpec{Version: "18"}}}
+		if err := c.Create(t.Context(), db); err != nil {
+			t.Fatal(err)
+		}
+		folder := "apps/" + name + "-" + string(db.UID)[:8]
+		var running cnpgv1.Cluster
+		get(t, name, &running)
+		running.Status.CurrentPrimary = name + "-1"
+		if err := c.Status().Update(t.Context(), &running); err != nil {
+			t.Fatal(err)
+		}
+		put(t, folder+"/wals/0000000100000000/000000010000000000000001.gz")
+		if err := c.Delete(t.Context(), db); err != nil {
+			t.Fatal(err)
+		}
+		says := func(want string) {
+			t.Helper()
+			eventually(t, want, func() string {
+				if err := c.Get(t.Context(), client.ObjectKeyFromObject(db), db); err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(message(db.Status.Conditions), want) {
+					return "it says: " + message(db.Status.Conditions)
+				}
+				return ""
+			})
+		}
+		says("first backup is not complete yet")
+		get(t, name, &running)
+		running.Status.ReadyInstances = 1
+		if err := c.Status().Update(t.Context(), &running); err != nil {
+			t.Fatal(err)
+		}
+		// The schedule made none here, as when its first one failed.
+		get(t, name+"-first-1", &cnpgv1.Backup{})
+
+		b := &cnpgv1.Backup{ObjectMeta: metav1.ObjectMeta{Namespace: "iso-apps", Name: name + "-daily"}, Spec: cnpgv1.BackupSpec{Cluster: cnpgv1.LocalObjectReference{Name: name}, Method: cnpgv1.BackupMethodPlugin}}
+		if err := c.Create(t.Context(), b); err != nil {
+			t.Fatal(err)
+		}
+		put(t, folder+"/base/20270105T000000/data.tar.gz")
+		now := metav1.Now()
+		b.Status.Phase, b.Status.StoppedAt = cnpgv1.BackupPhaseCompleted, &now
+		if err := c.Status().Update(t.Context(), b); err != nil {
+			t.Fatal(err)
+		}
+		says("is being stopped")
+		get(t, name, &running)
+		if running.Annotations["cnpg.io/hibernation"] != "on" || !running.DeletionTimestamp.IsZero() {
+			t.Errorf("the cluster is not being stopped, or is gone too early: %v", running.Annotations)
+		}
+		running.Status.Conditions = []metav1.Condition{{Type: "cnpg.io/hibernation", Status: metav1.ConditionTrue, Reason: "Hibernated", LastTransitionTime: now}}
+		if err := c.Status().Update(t.Context(), &running); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, "the database to be gone", func() string {
+			if err := c.Get(t.Context(), client.ObjectKeyFromObject(db), db); !apierrors.IsNotFound(err) {
+				return "it is still there: " + message(db.Status.Conditions)
+			}
+			return ""
+		})
+		var d v1alpha1.DeletedDatabase
+		get(t, name, &d)
+		if s := d.Spec; s.UID != db.UID || s.Path != folder || s.ExpiresAt.Sub(s.DeletedAt.Time).Round(24*time.Hour) != 14*24*time.Hour || s.LatestPoint == nil || s.EarliestPoint == nil || s.Database.Preset != "small" {
+			t.Errorf("what is known of it: %+v", s)
+		}
+		if !has(folder + "/base/20270105T000000/data.tar.gz") {
+			t.Error("its backups are gone")
+		}
+		remove(t, &d)
+		if left, err := store.List(t.Context(), folder); err != nil || len(left) > 0 {
+			t.Errorf("after they expired the store still has %v, %v", left, err)
+		}
+	})
+
+	t.Run("backups expire at their time, except named ones", func(t *testing.T) {
+		expired := func(name, folder string) *v1alpha1.DeletedDatabase {
+			return &v1alpha1.DeletedDatabase{ObjectMeta: metav1.ObjectMeta{Namespace: "iso-apps", Name: name, Finalizers: []string{"isotope.splittingatom.io/backups"}},
+				Spec: v1alpha1.DeletedDatabaseSpec{UID: "12345678-0000", Database: db.Spec, Version: "18.4", Path: folder, DeletedAt: metav1.NewTime(time.Now().Add(-time.Hour)), ExpiresAt: metav1.Now()}}
+		}
+		folder := "apps/older-12345678"
+		for _, key := range []string{"/base/1/data.tar.gz", "/base/2/data.tar.gz", "/base/2/annotations/keep", "/wals/0000000100000000/000000010000000000000001.gz"} {
+			put(t, folder+key)
+		}
+		named := &v1alpha1.Backup{ObjectMeta: metav1.ObjectMeta{Namespace: "iso-apps", Name: "of-older"}, Spec: v1alpha1.BackupSpec{Database: "older"}}
+		if err := c.Create(t.Context(), named); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, "the named backup to be recorded", func() string {
+			if err := c.Get(t.Context(), client.ObjectKeyFromObject(named), named); err != nil {
+				return err.Error()
+			}
+			named.Status.Phase, named.Status.Path, named.Status.ID, named.Status.Engine = v1alpha1.PhaseReady, folder, "2", v1alpha1.EnginePostgres
+			if err := c.Status().Update(t.Context(), named); err != nil {
+				return err.Error()
+			}
+			return ""
+		})
+		if err := c.Create(t.Context(), expired("older", folder)); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, "the ordinary backup to go", func() string {
+			if err := c.Get(t.Context(), client.ObjectKey{Namespace: "iso-apps", Name: "older"}, &v1alpha1.DeletedDatabase{}); !apierrors.IsNotFound(err) {
+				return "the deleted database is still known"
+			}
+			return ""
+		})
+		if has(folder+"/base/1/data.tar.gz") || !has(folder+"/base/2/data.tar.gz") || !has(folder+"/wals/0000000100000000/000000010000000000000001.gz") {
+			t.Error("not exactly the ordinary backup is gone")
+		}
+
+		put(t, "apps/another-87654321/base/1/data.tar.gz")
+		wrong := expired("stray", "apps/another-87654321")
+		if err := c.Create(t.Context(), wrong); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, "the refusal", func() string {
+			if err := c.Get(t.Context(), client.ObjectKeyFromObject(wrong), wrong); err != nil || !strings.Contains(message(wrong.Status.Conditions), "is not that of the database") {
+				return fmt.Sprint(err, message(wrong.Status.Conditions))
+			}
+			return ""
+		})
+		if !has("apps/another-87654321/base/1/data.tar.gz") {
+			t.Error("the backups of another database are gone")
+		}
+	})
+
 	t.Run("a backup of nothing fails", func(t *testing.T) {
 		b := &v1alpha1.Backup{ObjectMeta: metav1.ObjectMeta{Namespace: "iso-apps", Name: "nothing"}, Spec: v1alpha1.BackupSpec{Database: "gone"}}
 		if err := c.Create(t.Context(), b); err != nil {
@@ -261,4 +392,11 @@ func pretendRunning(t *testing.T, c client.Client, name string) {
 			t.Fatal(err)
 		}
 	}
+}
+
+func message(conditions []metav1.Condition) string {
+	if c := meta.FindStatusCondition(conditions, "Ready"); c != nil {
+		return c.Message
+	}
+	return ""
 }

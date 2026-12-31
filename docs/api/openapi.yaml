@@ -369,6 +369,36 @@ components:
           description: An empty text turns automatic growth off.
           type: string
       type: object
+    DeletedDatabase:
+      additionalProperties: false
+      properties:
+        deletedAt:
+          format: date-time
+          type: string
+        earliestPoint:
+          format: date-time
+          type: string
+        expiresAt:
+          description: When its backups go. Until then it can be restored.
+          format: date-time
+          type: string
+        latestPoint:
+          format: date-time
+          type: string
+        name:
+          description: The name it had. No other database can have it until the backups expire.
+          type: string
+        project:
+          type: string
+        version:
+          type: string
+      required:
+        - project
+        - name
+        - version
+        - deletedAt
+        - expiresAt
+      type: object
     Endpoints:
       additionalProperties: false
       properties:
@@ -533,6 +563,16 @@ components:
         items:
           items:
             $ref: "#/components/schemas/Database"
+          type: array
+      required:
+        - items
+      type: object
+    ListDeletedDatabase:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/DeletedDatabase"
           type: array
       required:
         - items
@@ -3298,7 +3338,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
           description: Service Unavailable
-      summary: Delete a database. The answer has the operation, to follow it
+      summary: Delete a database. Its last changes are backed up first, and it can be restored until its backups expire. The answer has the operation, to follow it
       tags:
         - databases
     get:
@@ -3966,6 +4006,69 @@ paths:
                 $ref: "#/components/schemas/Error"
           description: Service Unavailable
       summary: What a change would do, and whether it restarts the database, without making it
+      tags:
+        - databases
+  /api/v1/projects/{project}/deleted-databases:
+    get:
+      operationId: list-deleted-databases
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListDeletedDatabase"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: The deleted databases of a project that can still be restored
       tags:
         - databases
   /api/v1/projects/{project}/operations:

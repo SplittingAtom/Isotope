@@ -52,6 +52,10 @@ func Remaining(ctx context.Context, reader client.Reader, p *v1alpha1.Project) (
 	if err := reader.List(ctx, &backups, client.InNamespace(namespace.Name)); err != nil {
 		return "", err
 	}
+	var deleted v1alpha1.DeletedDatabaseList
+	if err := reader.List(ctx, &deleted, client.InNamespace(namespace.Name)); err != nil {
+		return "", err
+	}
 	var parts []string
 	add := func(kind string, names []string) {
 		if len(names) == 0 {
@@ -67,6 +71,7 @@ func Remaining(ctx context.Context, reader client.Reader, p *v1alpha1.Project) (
 		parts = append(parts, fmt.Sprintf("%d %s (%s)", len(names), kind, shown))
 	}
 	add("database", names(databases.Items, func(d v1alpha1.Database) string { return d.Name }))
+	add("deleted but still restorable database", names(deleted.Items, func(d v1alpha1.DeletedDatabase) string { return d.Name }))
 	add("retained backup", names(backups.Items, func(b v1alpha1.Backup) string { return b.Name }))
 	return strings.Join(parts, " and "), nil
 }

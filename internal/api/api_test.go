@@ -17,6 +17,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
@@ -528,6 +529,23 @@ func TestAPI(t *testing.T) {
 	})
 
 	t.Run("delete", func(t *testing.T) {
+		w.must(t, "key-owner", "POST", "/projects/shop/databases", `{"name":"held","deletionProtection":true,`+small+`}`, 201)
+		if a := w.must(t, "key-owner", "DELETE", "/projects/shop/databases/held", "", 409); !strings.Contains(a.text, "turn it off first") {
+			t.Error(a.text)
+		}
+		past := &v1alpha1.DeletedDatabase{ObjectMeta: metav1.ObjectMeta{Namespace: "iso-shop", Name: "past"}, Spec: v1alpha1.DeletedDatabaseSpec{UID: "12345678-0000",
+			Database: v1alpha1.DatabaseSpec{Preset: "small", Storage: resource.MustParse("1Gi"), Postgres: &v1alpha1.PostgresSpec{Version: "18"}},
+			Version:  "18.4", Path: "shop/past-12345678", DeletedAt: metav1.Now(), ExpiresAt: metav1.NewTime(time.Now().Add(time.Hour))}}
+		if err := w.kube.Create(t.Context(), past); err != nil {
+			t.Fatal(err)
+		}
+		if a := w.must(t, "key-viewer", "GET", "/projects/shop/deleted-databases", "", 200); !strings.Contains(a.text, `"name":"past"`) || strings.Contains(a.text, "12345678") {
+			t.Error(a.text)
+		}
+		w.must(t, "key-outsider", "GET", "/projects/shop/deleted-databases", "", 404)
+		if a := w.must(t, "key-owner", "POST", "/projects/shop/databases", `{"name":"past",`+small+`}`, 422); !strings.Contains(a.text, "can still be restored") {
+			t.Error(a.text)
+		}
 		for _, name := range []string{"mine", "other"} {
 			a := w.must(t, "key-owner", "DELETE", "/projects/shop/databases/"+name, "", 202)
 			if a.at("type") != "delete" || a.at("name") == "" {

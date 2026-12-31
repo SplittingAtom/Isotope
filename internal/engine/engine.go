@@ -111,13 +111,22 @@ type Engine interface {
 	Grant(ctx context.Context, c client.Client, database *v1alpha1.Database, login Login) error
 	// Revoke ends the sessions of a role and removes it, and leaves what it made to the owner.
 	Revoke(ctx context.Context, c client.Client, database *v1alpha1.Database, role string) error
+	// BackupPath is the folder in the store that the backups of a database are in.
+	BackupPath(database *v1alpha1.Database, store Store) string
+	// Preserve sees that a database that is to be deleted can be restored as it last was, and
+	// stops it for that. It says what it waits for, or nothing when that is done, and what the
+	// database can be restored to, or nil when there never was anything in it.
+	Preserve(ctx context.Context, c client.Client, database *v1alpha1.Database, store Store) (*v1alpha1.RecoveryStatus, string, error)
+	// Expire removes the backups in a folder of a database that is gone, except some.
+	Expire(ctx context.Context, store Store, path string, except []string) error
 	// Delete ends a database, and says whether nothing of it runs any more. Its backups stay.
 	Delete(ctx context.Context, c client.Client, database *v1alpha1.Database) (bool, error)
 	// Backup takes a named backup, exempts it from retention, and says how far it is. It is asked
 	// again until the backup is Ready or Failed.
 	Backup(ctx context.Context, c client.Client, database *v1alpha1.Database, backup *v1alpha1.Backup, store Store) (ObservedBackup, error)
-	// DeleteBackup gives a named backup up. The database it is of may be gone.
-	DeleteBackup(ctx context.Context, c client.Client, backup *v1alpha1.Backup, store Store) error
+	// DeleteBackup gives a named backup up. With inUse, the other backups of its database are still
+	// kept, and it goes with those of its age.
+	DeleteBackup(ctx context.Context, backup *v1alpha1.Backup, store Store, inUse bool) error
 }
 
 // Set is the engines of a binary.

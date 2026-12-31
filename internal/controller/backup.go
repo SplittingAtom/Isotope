@@ -179,7 +179,25 @@ func (r *backupReconciler) giveUp(ctx context.Context, b *v1alpha1.Backup) error
 	if problem != "" {
 		return fmt.Errorf("it cannot be reached, because %s", problem)
 	}
-	return e.DeleteBackup(ctx, r.Client, b, store)
+	inUse, err := r.inUse(ctx, e, b, store)
+	if err != nil {
+		return err
+	}
+	return e.DeleteBackup(ctx, b, store, inUse)
+}
+
+// inUse says whether the database of a backup is there, or was deleted and can be restored.
+func (r *backupReconciler) inUse(ctx context.Context, e engine.Engine, b *v1alpha1.Backup, store engine.Store) (bool, error) {
+	key := client.ObjectKey{Namespace: b.Namespace, Name: b.Spec.Database}
+	var db v1alpha1.Database
+	if err := r.Get(ctx, key, &db); err == nil && e.BackupPath(&db, store) == b.Status.Path {
+		return true, nil
+	} else if client.IgnoreNotFound(err) != nil {
+		return false, err
+	}
+	var deleted v1alpha1.DeletedDatabase
+	err := r.Get(ctx, key, &deleted)
+	return err == nil && deleted.Spec.Path == b.Status.Path, client.IgnoreNotFound(err)
 }
 
 func (r *backupReconciler) report(ctx context.Context, b *v1alpha1.Backup, found state) error {

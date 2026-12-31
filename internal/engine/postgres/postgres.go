@@ -236,6 +236,9 @@ func (p postgres) Reconcile(ctx context.Context, c client.Client, db *v1alpha1.D
 	o, err := observe(ctx, c, db, cluster, running)
 	o.Endpoints = endpoints(db)
 	if err == nil && o.Phase == v1alpha1.PhaseReady {
+		if err := first(ctx, c, db); err != nil {
+			return o, err
+		}
 		o.Recovery, err = recovery(ctx, c, db, store)
 	}
 	return o, err

@@ -136,7 +136,11 @@ func (r *databaseReconciler) delete(ctx context.Context, db *v1alpha1.Database) 
 		return err
 	}
 	deleting := state{v1alpha1.PhaseDeleting, "Deleting", "The database is being deleted. Its backups are kept."}
-	if err := record(func(s *v1alpha1.OperationStatus) { step(s, deleting.reason, deleting.message) }); err != nil {
+	if err := record(func(s *v1alpha1.OperationStatus) {
+		if s.StartedAt == nil {
+			step(s, "Preserving", "The database is being stopped, so that its last changes are in its backups.")
+		}
+	}); err != nil {
 		return err
 	}
 	if db.Status.Phase != v1alpha1.PhaseDeleting {
@@ -146,6 +150,41 @@ func (r *databaseReconciler) delete(ctx context.Context, db *v1alpha1.Database) 
 		}
 	}
 	if e, err := r.engines.For(db); err == nil { // Nothing runs a database of an unknown engine.
+		store, problem, err := r.stores.of(ctx, db.Namespace)
+		if err != nil {
+			return err
+		}
+		waits := "The database cannot be backed up a last time: " + problem + "."
+		if problem == "" {
+			var points *v1alpha1.RecoveryStatus
+			if points, waits, err = e.Preserve(ctx, r.Client, db, store); err != nil {
+				return err
+			}
+			if waits == "" && !equality.Semantic.DeepEqual(points, db.Status.Recovery) {
+				// Written down before anything goes.
+				db.Status.Recovery = points
+				if err := r.Status().Update(ctx, db); err != nil {
+					return client.IgnoreNotFound(err)
+				}
+			}
+		}
+		if waits != "" {
+			if err := record(func(s *v1alpha1.OperationStatus) { step(s, "Preserving", waits) }); err != nil {
+				return err
+			}
+			before := db.Status.DeepCopy()
+			state{v1alpha1.PhaseDeleting, "Preserving", waits}.write(&db.Status.Status, db.Generation)
+			if equality.Semantic.DeepEqual(*before, db.Status) {
+				return nil
+			}
+			return client.IgnoreNotFound(r.Status().Update(ctx, db))
+		}
+		if err := r.remember(ctx, e, db, store); err != nil {
+			return err
+		}
+		if err := record(func(s *v1alpha1.OperationStatus) { step(s, deleting.reason, deleting.message) }); err != nil {
+			return err
+		}
 		gone, err := e.Delete(ctx, r.Client, db)
 		if err != nil || !gone {
 			return err
