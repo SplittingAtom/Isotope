@@ -16,12 +16,13 @@ sources:
   - "Ease-of-use decisions by Chris, 2026-12-29: no approvals in version 1 (decisions 50 to 55)"
   - "Sign-in decision by Chris, 2026-12-30: Isotope is an OAuth client of Catalyst, and its administrators are one Catalyst group (decisions 56 and 57)"
   - "Finalized at Chris's request, 2026-12-29; filed in the Hadron project isotope (tickets ISO-n)"
+  - "P0 gate approved by Chris, 2026-12-31, with changes to S1, S2 and R-CONN-6, and R-LIFE-6 added"
   - "Product/Vision.md, Isotope section and principles, as updated 2026-12-26"
   - repo: SplittingAtom/CatalystPlatform
     commit: 44236937
 ---
 
-> Copy of `Product/Isotope/Spec - Isotope v1.md` in the factory vault, taken 2026-12-30. The vault file wins:
+> Copy of `Product/Isotope/Spec - Isotope v1.md` in the factory vault, taken 2026-12-31. The vault file wins:
 > if the two differ, follow the vault and refresh this copy. Vault links (`[[...]]`) do not resolve here.
 
 # Isotope v1: self-hosted Postgres control plane
@@ -61,8 +62,8 @@ The owner's mandatory requirement, as decided on 2026-12-26.
 
 | # | Property | Release |
 |---|---|---|
-| S1 | Postgres, each extension and the data are independent pieces: any one can be replaced without rebuilding the others. | Version 1 |
-| S2 | Compute can be destroyed and recreated on the same data without copying it. Minor upgrades and compute resizes interrupt a Highly available database for under 10 seconds. | Version 1 |
+| S1 | Postgres, each extension and the data are independent pieces: any one can be replaced without rebuilding the others. Replacing an extension restarts Postgres. | Version 1 |
+| S2 | Compute can be destroyed and recreated on the same data without copying it. Minor upgrades and compute resizes interrupt a Highly available database for under 10 seconds, measured through the pooled endpoint with a client that gives up on a statement after 3 seconds. | Version 1 |
 | S3 | Compute and storage are sized, scaled and charged against quota independently. | Version 1 |
 | S4 | Clients use stable endpoints that do not change across upgrades, failover, resize or stop and start. | Version 1 |
 | S5 | A major upgrade interrupts writes for under 60 seconds and can be rolled back. | After version 1 |
@@ -320,8 +321,9 @@ the Vision records the exception. Approvals are a later release (section 8).
 - **R-CONN-5.** Rotation updates the role's password and the delivered Secret in place. The
   application picks it up on its next restart.
 - **R-CONN-6.** A network policy on each database admits only: namespaces holding a
-  credential for it, Isotope's own namespace, and the monitoring namespace. Issuing a
-  credential opens the path; revoking the last one for a namespace closes it.
+  credential for it, Isotope's own namespace, the CloudNativePG operator's namespace, and the
+  monitoring namespace. Issuing a credential opens the path; revoking the last one for a
+  namespace closes it.
 - **R-CONN-7.** External access is off by default. When enabled for a database, it gets its
   own hostname, TLS is required, and an allowed-address list is mandatory and cannot be empty.
   The console offers "add my current address", so switching it on is one click; an agent
@@ -365,6 +367,8 @@ the Vision records the exception. Approvals are a later release (section 8).
   name cannot be reused in the project until they expire.
 - **R-LIFE-5.** A project can be deleted only when it has no databases and no retained
   backups.
+- **R-LIFE-6.** A stop, resize, upgrade or delete can wait for the object store, because a
+  database archives its last changes before it stops.
 
 ### 4.8 Backup and restore (R-BKP)
 
