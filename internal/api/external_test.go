@@ -70,6 +70,7 @@ func TestAccessFromOutside(t *testing.T) {
 	if uri, _ := a.at("uri").(string); a.at("external") != true || a.at("host") != "orders.shop.db.example.com" || !strings.Contains(uri, "@orders.shop.db.example.com:443/") {
 		t.Errorf("a person is sent to %v", a.at("host"))
 	}
+	w.isoctl(t)
 	w.must(t, "key-member", "PATCH", orders, `{"exposure":{"external":false}}`, 200)
 	settled("")
 	if err := route(); !apierrors.IsNotFound(err) {
