@@ -3,7 +3,9 @@
 package chart
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -12,6 +14,8 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"os"
+	"os/exec"
 	"regexp"
 	"slices"
 	"strings"
@@ -176,7 +180,7 @@ func (j *journeys) collect(t *testing.T) {
 			if port == "" || p[3] != "Running" {
 				return
 			}
-			if text, err := j.run(t, "", "kubectl", "get", "--raw", "/api/v1/namespaces/"+p[0]+"/pods/"+p[1]+":"+port+"/proxy/metrics"); err == nil && strings.Contains(text, "# TYPE") {
+			if text, err := j.metrics(t, p[0], p[1], port); err == nil && strings.Contains(text, "# TYPE") {
 				j.evidence.say("the metrics of "+p[0]+"/"+p[1], text)
 			}
 		})
@@ -190,6 +194,38 @@ func (j *journeys) collect(t *testing.T) {
 			j.evidence.say("the "+kind, j.kubectl(t, "", "get", kind, "-A", "-o", "json"))
 		}
 	}
+}
+
+// metrics reads them from inside the pod, as nobody else than Prometheus gets to those of a database.
+func (j *journeys) metrics(t *testing.T, namespace, pod, port string) (string, error) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	forward := exec.CommandContext(ctx, "kubectl", "-n", namespace, "port-forward", "pod/"+pod, ":"+port)
+	forward.Env = append(os.Environ(), "KUBECONFIG="+j.kubeconfig)
+	out, err := forward.StdoutPipe()
+	if err != nil {
+		return "", err
+	}
+	if err := forward.Start(); err != nil {
+		return "", err
+	}
+	defer func() { cancel(); _ = forward.Wait() }()
+	line, err := bufio.NewReader(out).ReadString('\n')
+	address, _, found := strings.Cut(strings.TrimPrefix(line, "Forwarding from "), " -> ")
+	if err != nil || !found {
+		return "", fmt.Errorf("no way to %s: %q, %w", pod, line, err)
+	}
+	r, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+address+"/metrics", nil)
+	if err != nil {
+		return "", err
+	}
+	answer, err := http.DefaultClient.Do(r)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = answer.Body.Close() }()
+	text, err := io.ReadAll(answer.Body)
+	return string(text), err
 }
 
 // noSecrets is ac-7. It comes after the other journeys, and looks at all of what they did.
