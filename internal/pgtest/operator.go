@@ -3,6 +3,7 @@ package pgtest
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 
@@ -22,12 +23,13 @@ type Operator struct {
 	t       *testing.T
 	mu      sync.Mutex
 	servers map[string]string
+	first   map[string][]string // The statements that each was made with, by the name it has inside.
 }
 
 // StartOperator returns one that lasts as long as the test.
 func StartOperator(t *testing.T) *Operator {
 	t.Helper()
-	return &Operator{t: t, servers: map[string]string{}}
+	return &Operator{t: t, servers: map[string]string{}, first: map[string][]string{}}
 }
 
 // As logs in to a database that Open has made.
@@ -69,7 +71,7 @@ func (o *Operator) Open(ctx context.Context, c client.Client, db *v1alpha1.Datab
 	o.mu.Lock()
 	server := o.servers[db.Name]
 	o.mu.Unlock()
-	return login(ctx, server, db.Name, "isotope", password)
+	return login(ctx, server, v1alpha1.Inside(db.Name, &db.Spec), "isotope", password)
 }
 
 func (o *Operator) make(ctx context.Context, c client.Client, db *v1alpha1.Database, password string) error {
@@ -83,19 +85,25 @@ func (o *Operator) make(ctx context.Context, c client.Client, db *v1alpha1.Datab
 	if err := c.Get(ctx, client.ObjectKeyFromObject(db), cluster); err != nil {
 		return err
 	}
-	statements, _, err := unstructured.NestedStringSlice(cluster.Object, "spec", "bootstrap", "initdb", "postInitApplicationSQL")
+	inside := v1alpha1.Inside(db.Name, &db.Spec)
+	statements, asked, err := unstructured.NestedStringSlice(cluster.Object, "spec", "bootstrap", "initdb", "postInitApplicationSQL")
 	if err != nil {
 		return err
 	}
+	if asked {
+		o.first[inside] = statements
+	}
+	// One that is restored has what its source had. The data is not there: this has no backups.
+	statements = o.first[inside]
 	server, err := startWithPasswords(o.t) //nolint:contextcheck // It lasts as long as the test, not as this request.
 	if err != nil {
 		return err
 	}
-	name := pgx.Identifier{db.Name}.Sanitize()
+	name := pgx.Identifier{inside}.Sanitize()
 	if err := run(ctx, server, "postgres", []string{"create role " + name, "create database " + name + " owner " + name, "revoke all on database " + name + " from public"}); err != nil {
 		return err
 	}
-	if err := run(ctx, server, db.Name, append(statements, "alter role isotope login password '"+password+"'")); err != nil {
+	if err := run(ctx, server, inside, append(slices.Clone(statements), "alter role isotope login password '"+password+"'")); err != nil {
 		return err
 	}
 	o.servers[db.Name] = server

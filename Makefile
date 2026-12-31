@@ -37,7 +37,7 @@ test-console: console/node_modules
 # The built console in a real browser, against the API server.
 test-browser: $(BIN)/setup-envtest console/node_modules
 	cd console && npx vite build && npx playwright install chromium-headless-shell
-	KUBEBUILDER_ASSETS="$$($(BIN)/setup-envtest use $(ENVTEST_K8S) --bin-dir $(BIN)/envtest -p path)" go test -tags browser -count=1 -run 'TestConsole|TestSetup' -v ./internal/api
+	KUBEBUILDER_ASSETS="$$($(BIN)/setup-envtest use $(ENVTEST_K8S) --bin-dir $(BIN)/envtest -p path)" go test -tags browser -count=1 -run 'TestConsole|TestSetup|TestChanges' -v ./internal/api
 
 lint-go: $(BIN)/golangci-lint
 	go vet ./...

@@ -285,7 +285,10 @@ func (s *server) databases(api huma.API) {
 			Body Deferral
 		}) (*body[Database], error) {
 			return s.alter(ctx, in.OnDatabase, func(db *v1alpha1.Database) error {
-				db.Spec.UpgradeNotBefore = &metav1.Time{Time: in.Body.Until.Truncate(time.Second)}
+				db.Spec.UpgradeNotBefore = nil
+				if in.Body.Until.After(time.Now()) {
+					db.Spec.UpgradeNotBefore = &metav1.Time{Time: in.Body.Until.Truncate(time.Second)}
+				}
 				return nil
 			})
 		})

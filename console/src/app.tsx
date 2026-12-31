@@ -13,10 +13,14 @@ import { StoresPage } from "./pages/admin/stores";
 import { UsagePage } from "./pages/admin/usage";
 import { AgentsPage } from "./pages/agents";
 import { CreatePage } from "./pages/create";
+import { BackupsPage } from "./pages/database/backups";
 import { ConnectPage } from "./pages/database/connect";
 import { DatabasePage } from "./pages/database/database";
+import { ExtensionsPage } from "./pages/database/extensions";
 import { OverviewPage } from "./pages/database/overview";
+import { ParametersPage as DatabaseParametersPage } from "./pages/database/parameters";
 import { SettingsPage } from "./pages/database/settings";
+import { UpgradesPage } from "./pages/database/upgrades";
 import { DatabasesPage } from "./pages/databases";
 import { ProjectSettingsPage } from "./pages/project-settings";
 import { SetupPage } from "./pages/setup";
@@ -56,6 +60,10 @@ export const routes: RouteObject[] = [
         children: [
           { index: true, element: <OverviewPage /> },
           { path: "connect", element: <ConnectPage /> },
+          { path: "extensions", element: <ExtensionsPage /> },
+          { path: "parameters", element: <DatabaseParametersPage /> },
+          { path: "backups", element: <BackupsPage /> },
+          { path: "upgrades", element: <UpgradesPage /> },
           { path: "settings", element: <SettingsPage /> },
         ],
       },

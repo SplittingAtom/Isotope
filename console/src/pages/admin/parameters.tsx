@@ -2,23 +2,13 @@ import { Plus } from "lucide-react";
 import { useState } from "react";
 import { useParameters, useSaveParameters } from "../../api/admin";
 import type { Parameter } from "../../api/client";
+import { takes, types } from "../../lib/parameters";
 import { Button } from "../../ui/button";
 import { Confirm } from "../../ui/dialog";
 import { Choice, Field, Input, Lines, Switch } from "../../ui/field";
 import { Cancel, Form, FormDialog } from "../../ui/form";
 import { Actions, Table } from "../../ui/table";
 import { Intro, Loaded } from "./admin";
-
-const types = { boolean: "On or off", integer: "Whole number", real: "Number", enum: "One of a list", duration: "Duration", size: "Amount of memory" };
-
-/** What a parameter takes, in words. */
-function takes({ type, min, max, values }: Parameter) {
-  if (type === "enum") return values?.join(", ");
-  if (min && max) return `${types[type]}, ${min} to ${max}`;
-  if (min) return `${types[type]}, at least ${min}`;
-  if (max) return `${types[type]}, at most ${max}`;
-  return types[type];
-}
 
 export function ParametersPage() {
   const parameters = useParameters();

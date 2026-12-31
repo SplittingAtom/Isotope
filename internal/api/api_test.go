@@ -59,6 +59,7 @@ type world struct {
 	records  *history.Store
 	server   *pgtest.Operator
 	mux      *http.ServeMux
+	stores   *storetest.Memory
 }
 
 type safeBuffer struct {
@@ -81,12 +82,12 @@ func newWorld(t *testing.T) *world {
 		t.Fatal(err)
 	}
 	t.Cleanup(records.Close)
-	w := &world{mux: http.NewServeMux(), catalyst: catalysttest.New(t), kube: cluster.Client, log: &safeBuffer{}, records: records, server: pgtest.StartOperator(t)}
+	w := &world{mux: http.NewServeMux(), catalyst: catalysttest.New(t), kube: cluster.Client, log: &safeBuffer{}, records: records, server: pgtest.StartOperator(t), stores: &storetest.Memory{}}
 	// Before anything reads the scheme beside it.
 	if err := cnpgv1.AddToScheme(w.kube.Scheme()); err != nil {
 		t.Fatal(err)
 	}
-	log, stores := slog.New(slog.NewTextHandler(w.log, nil)), &storetest.Memory{}
+	log, stores := slog.New(slog.NewTextHandler(w.log, nil)), w.stores
 	q := func(s string) *resource.Quantity { v := resource.MustParse(s); return &v }
 	ten := int32(10)
 	hook := webhook.NewServer(webhook.Options{Host: cluster.Webhooks.LocalServingHost, Port: cluster.Webhooks.LocalServingPort, CertDir: cluster.Webhooks.LocalServingCertDir})
