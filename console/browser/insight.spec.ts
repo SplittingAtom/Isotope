@@ -70,3 +70,28 @@ test("a viewer sees who did what, and through which agent", async ({ page }) => 
   await expect(rows.filter({ hasText: "Create" })).not.toContainText("agent");
   await accessible(page);
 });
+
+test("the audit trail of a project is for everybody in it, and the whole one for administrators", async ({ page, browser }) => {
+  await signIn(page, "viewer", "/projects/watch");
+  await page.getByRole("link", { name: "Audit trail" }).click();
+  await expect(page.getByRole("heading", { name: "Audit trail of watch" })).toBeVisible();
+  const rows = page.getByRole("region", { name: "Audit trail" }).getByRole("row");
+  await expect(rows.filter({ hasText: "Create database" })).toContainText(/seen.*Done.*Person admin/);
+  await expect(rows.filter({ hasText: "Through the agent coding agent" }).first()).toContainText(/Update database.*seen.*Done.*Person owner/);
+  await accessible(page);
+
+  const admin = await (await browser.newContext()).newPage();
+  await signIn(admin, "admin", "/administration");
+  await admin.getByRole("link", { name: "Audit trail" }).click();
+  const whole = admin.getByRole("region", { name: "Audit trail" }).getByRole("row");
+  await expect(whole.nth(1)).toBeVisible();
+  while (await admin.getByRole("button", { name: "Show earlier ones" }).isVisible()) {
+    const before = await whole.count();
+    await admin.getByRole("button", { name: "Show earlier ones" }).click();
+    await expect.poll(() => whole.count()).toBeGreaterThan(before);
+  }
+  await expect(whole.filter({ hasText: "Create object store" }).first()).toContainText("Done");
+  await expect(whole.filter({ hasText: "Create database" }).filter({ hasText: "watch / seen" })).toHaveCount(1);
+  await accessible(admin);
+  await admin.context().close();
+});

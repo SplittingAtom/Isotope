@@ -49,3 +49,15 @@ export const useOperations = ({ project, name }: Database) =>
     getNextPageParam: ({ next }) => next,
     refetchInterval: ({ state }) => (state.data?.pages.some(({ items }) => items.some(({ phase }) => !ended(phase))) ? 3_000 : 15_000),
   });
+
+/** Who did what, latest first: in a project, or in the whole installation. */
+export const useAudit = (project?: string) =>
+  useInfiniteQuery({
+    queryKey: ["audit", project],
+    initialPageParam: "",
+    queryFn: ({ pageParam: before }) => {
+      const query = before ? { before } : {};
+      return body(project === undefined ? api.GET("/api/v1/audit", { params: { query } }) : api.GET("/api/v1/projects/{project}/audit", { params: { path: { project }, query } }));
+    },
+    getNextPageParam: ({ next }) => next,
+  });

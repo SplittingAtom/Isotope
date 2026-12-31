@@ -47,6 +47,20 @@ export function databaseStatus({ status, operation, backupWarning, storageWarnin
 }
 
 /** What to call the state of an operation, or of one of its steps. */
+/** What became of something in the audit trail. */
+export function outcomeStatus(outcome: string): Shown {
+  switch (outcome) {
+    case "done":
+      return { word: "Done", tone: "success" };
+    case "refused":
+      return { word: "Refused", tone: "neutral" };
+    case "failed":
+      return { word: "Failed", tone: "error" };
+    default:
+      return { word: "No answer yet", tone: "info" };
+  }
+}
+
 export function operationStatus(phase: string): Shown {
   switch (phase) {
     case "Succeeded":

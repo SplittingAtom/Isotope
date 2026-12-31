@@ -15,6 +15,7 @@ export const adminPages = [
   { to: "/administration/namespaces", label: "Namespaces" },
   { to: "/administration/limits", label: "Limits" },
   { to: "/administration/usage", label: "Usage" },
+  { to: "/administration/audit", label: "Audit trail" },
 ];
 
 /** What is around the pages of the platform administrator. */
