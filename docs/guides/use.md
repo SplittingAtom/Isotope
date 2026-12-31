@@ -93,6 +93,9 @@ minute for a small database. The **Upgrades** page takes you through it:
 2. **Rehearse** upgrades a copy, and says how long that did not serve.
 3. **Upgrade** backs the database up first. If it fails, the database runs the version it had.
 
+Once you confirm, a screen shows each part of the upgrade as it happens, and whether the database is
+online. You can leave it: **Upgrades** and **History** lead back to it, also when the upgrade is over.
+
 There is no way back in place after it has succeeded. The database as it was can be restored as a
 new one until those backups expire, without what was written since. Extensions keep the SQL version
 that they had.

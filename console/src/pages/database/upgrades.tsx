@@ -1,5 +1,5 @@
 import { type ReactNode, useState } from "react";
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { toast } from "sonner";
 import type { Database, UpgradeCheck } from "../../api/client";
 import { isBusy, useCatalog } from "../../api/queries";
@@ -132,6 +132,14 @@ function Major({ db }: { db: Database }) {
       <h2 className="font-display text-lg font-medium">Major upgrade</h2>
       <p className="mt-1 text-sm text-pretty text-muted-foreground">To another major version of Postgres. It is never made by itself, and the database does not serve while it runs.</p>
       <Last db={db} />
+      {db.operation?.type === "major-upgrade" && (
+        <p className="mt-4 text-sm">
+          {isBusy(db) && "An upgrade is running. "}
+          <Link to={db.operation.name} className="rounded-sm text-primary underline underline-offset-4">
+            {isBusy(db) ? "Show its progress" : "Show how it went"}
+          </Link>
+        </p>
+      )}
       {!version ? (
         <p className="mt-4 text-sm">There is no later version on offer.</p>
       ) : (
@@ -149,7 +157,7 @@ function Major({ db }: { db: Database }) {
 }
 
 /** How the last one went, and the way back from it. */
-function Last({ db }: { db: Database }) {
+export function Last({ db }: { db: Database }) {
   const last = db.majorUpgrade;
   const before = useDeleted(db.project).data?.find(({ database, upgradedTo }) => database === db.name && upgradedTo === last?.to);
   if (!last || db.operation?.type === "major-upgrade" && isBusy(db)) return null;
@@ -186,7 +194,10 @@ function Steps({ db, version }: { db: Database; version: string }) {
   const checked = checks.find(({ rehearse }) => !rehearse);
   const rehearsed = checks.find(({ rehearse }) => rehearse);
   const check = useCheck(db);
-  const upgrade = useMajorUpgrade(db);
+  const navigate = useNavigate();
+  const upgrade = useMajorUpgrade(db, ({ operation }) => {
+    if (operation) void navigate(operation.name);
+  });
   const [asking, setAsking] = useState(false);
   const running = (c?: UpgradeCheck) => !!c && !["Ready", "Failed"].includes(c.status.phase);
   const off = !db.canManage || isBusy(db) || db.state === "stopped";
@@ -240,14 +251,7 @@ function Steps({ db, version }: { db: Database; version: string }) {
         destructive
         busy={upgrade.isPending}
         error={upgrade.error?.message}
-        onConfirm={() =>
-          upgrade.mutate(version, {
-            onSuccess: () => {
-              setAsking(false);
-              toast.success(`${db.name} is being upgraded`);
-            },
-          })
-        }
+        onConfirm={() => upgrade.mutate(version)}
       >
         <p>
           {rehearsed?.status.phase === "Ready" && rehearsed.rehearsal?.outageSeconds
