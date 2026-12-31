@@ -14,7 +14,16 @@ plugin=https://github.com/cloudnative-pg/plugin-barman-cloud/releases/download/v
 plugin_sha256=aee614683892dd4b44ff9f7afaca55254f1c28de17abbaa0552bf2e1228f7155
 export KUBECONFIG=$bin/e2e.kubeconfig
 
-[ "${KEEP:-}" = 1 ] || trap '"$bin/kind" delete cluster --name $name -q' EXIT
+ready=''
+finish() {
+  # The tests explain their own failures. Without this, one before them says nothing.
+  if [ -z "$ready" ]; then
+    kubectl get pods -A -o wide || true
+    kubectl get events -A --field-selector type=Warning --sort-by=.lastTimestamp | tail -30 || true
+  fi
+  [ "${KEEP:-}" = 1 ] || "$bin/kind" delete cluster --name $name -q
+}
+trap finish EXIT
 if ! "$bin/kind" get clusters 2>/dev/null | grep -qx $name; then
   "$bin/kind" create cluster --name $name --image "$node" -q --wait 90s --config - <<'Y'
 kind: Cluster
@@ -50,4 +59,5 @@ E2E_STORE=http://$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(
 key() { kubectl -n iso-store get secret object-store -o jsonpath="{.data.$1}" | base64 -d; }
 E2E_ACCESS_KEY_ID=$(key ACCESS_KEY_ID) E2E_SECRET_ACCESS_KEY=$(key SECRET_ACCESS_KEY)
 export E2E_STORE E2E_ACCESS_KEY_ID E2E_SECRET_ACCESS_KEY
+ready=1
 go test -tags e2e -count=1 -timeout 45m -v "$@" ./test/e2e
