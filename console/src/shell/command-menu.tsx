@@ -46,7 +46,7 @@ export function CommandMenu({ projects, databases }: { projects: Project[]; data
               {databases.length > 0 && (
                 <Command.Group heading="Databases" className={group}>
                   {databases.map((db) => (
-                    <Command.Item key={`${db.project}/${db.name}`} value={`database ${db.project}/${db.name}`} className={item} onSelect={() => go(`/projects/${db.project}?q=${db.name}`)}>
+                    <Command.Item key={`${db.project}/${db.name}`} value={`database ${db.project}/${db.name}`} className={item} onSelect={() => go(`/projects/${db.project}/databases/${db.name}`)}>
                       <DatabaseIcon aria-hidden />
                       {db.name}
                       <span className="ml-auto text-muted-foreground">{db.project}</span>

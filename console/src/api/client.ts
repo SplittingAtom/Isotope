@@ -5,6 +5,10 @@ type Schemas = components["schemas"];
 export type Me = Schemas["Me"];
 export type Project = Schemas["Project"];
 export type Database = Schemas["Database"];
+export type DatabaseChange = Schemas["DatabaseChange"];
+export type NewDatabase = Schemas["NewDatabase"];
+export type Preset = Schemas["Preset"];
+export type Preview = Schemas["Preview"];
 
 /** What the API refused, in its own words, which are written for people. */
 export class Refusal extends Error {
@@ -52,6 +56,11 @@ export async function body<T>(answer: Promise<{ data?: T }>): Promise<T> {
   if (data === undefined) throw new Refusal(0);
   return data;
 }
+
+/** What a refusal says about one field, or, without a field, about none of those shown. */
+export const said = (error: Error | null, field: string) => (error instanceof Refusal ? error.fields.find((f) => f.field === field)?.message : undefined);
+export const saidOther = (error: Error | null, ...shown: string[]) =>
+  error && !(error instanceof Refusal && error.fields.length > 0 && error.fields.every((f) => shown.includes(f.field))) ? error.message : undefined;
 
 export async function signOut() {
   const response = await fetch("/api/auth/sign-out", { method: "POST" });

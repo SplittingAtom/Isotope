@@ -130,6 +130,10 @@
     outline: 2px solid var(--ring);
     outline-offset: 2px;
   }
+  button,
+  [role="combobox"] {
+    text-align: start;
+  }
   main:focus-visible {
     outline: none;
   }
