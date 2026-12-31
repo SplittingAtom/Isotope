@@ -117,6 +117,9 @@ type Engine interface {
 	// stops it for that. It says what it waits for, or nothing when that is done, and what the
 	// database can be restored to, or nil when there never was anything in it.
 	Preserve(ctx context.Context, c client.Client, database *v1alpha1.Database, store Store) (*v1alpha1.RecoveryStatus, string, error)
+	// Mark sees that a running database can be restored to the time it returns, and with archived,
+	// that everything up to then is in the store.
+	Mark(ctx context.Context, c client.Client, database *v1alpha1.Database, archived bool) (time.Time, error)
 	// Expire removes the backups in a folder of a database that is gone, except some.
 	Expire(ctx context.Context, store Store, path string, except []string) error
 	// Delete ends a database, and says whether nothing of it runs any more. Its backups stay.

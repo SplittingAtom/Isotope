@@ -24,6 +24,9 @@ func TestAccess(t *testing.T) {
 		if user != "" {
 			config.User, config.Password = user, password
 		}
+		if user == manager {
+			config.RuntimeParams["role"] = keeper
+		}
 		config.Database = database
 		conn, err := pgx.ConnectConfig(ctx, config)
 		if err == nil {
@@ -159,4 +162,41 @@ func TestAccess(t *testing.T) {
 	if err := root.QueryRow(ctx, "select count(*) from pg_roles where rolname like 'cred%'").Scan(&left); err != nil || left != 1 {
 		t.Errorf("%d roles are left: %v", left, err)
 	}
+
+	t.Run("the operator lists one membership and takes the others away", func(t *testing.T) {
+		give(t, "cred_before", v1alpha1.AccessOwner, "one", nil)
+		rows, err := root.Query(ctx, "SELECT roleid::regrole::text FROM pg_auth_members WHERE member = 'isotope'::regrole")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if member, err := pgx.CollectRows(rows, pgx.RowTo[string]); err != nil || len(member) != 1 || member[0] != keeper {
+			t.Errorf("isotope is a member of %v, %v; the operator would take all but %s away", member, err, keeper)
+		}
+	})
+
+	t.Run("a restored database has no credentials of its source", func(t *testing.T) {
+		give(t, "cred_app", v1alpha1.AccessOwner, "one", nil)
+		give(t, "cred_reader", v1alpha1.AccessReadOnly, "two", nil)
+		if err := clean(ctx, isotope, "my-app"); err != nil {
+			t.Fatal(err)
+		}
+		var left int
+		if err := isotope.QueryRow(ctx, "SELECT count(*) FROM pg_roles WHERE rolname LIKE 'cred%'").Scan(&left); err != nil || left != 0 {
+			t.Errorf("%d are left, %v", left, err)
+		}
+	})
+
+	t.Run("a mark is a commit after the time it says", func(t *testing.T) {
+		var before, after string
+		if err := isotope.QueryRow(ctx, "SELECT pg_current_wal_insert_lsn()::text").Scan(&before); err != nil {
+			t.Fatal(err)
+		}
+		at, err := mark(ctx, isotope, false)
+		if err != nil || time.Since(at).Abs() > time.Minute {
+			t.Fatal(at, err)
+		}
+		if err := isotope.QueryRow(ctx, "SELECT pg_current_wal_insert_lsn()::text").Scan(&after); err != nil || after == before {
+			t.Errorf("nothing was committed: %s, %v", after, err)
+		}
+	})
 }

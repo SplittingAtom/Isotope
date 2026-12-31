@@ -31,9 +31,13 @@ import (
 
 const (
 	port = "5432"
-	// manager is the role Isotope manages the others with. It is no superuser: it can make roles,
-	// give them what the owner of the database has, and end their sessions.
+	// manager is the role Isotope logs in as. The operator looks after it, and takes away every
+	// membership that is not on its list whenever it applies that. So it has just one, in keeper.
 	manager = "isotope"
+	// keeper is the role Isotope manages the others with, and that the rights over them belong to.
+	// It is no superuser: it can make roles, give them what the owner of the database has, and end
+	// their sessions.
+	keeper = "isotope_admin"
 	// readers and writers have the rights of the two lower access levels.
 	readers = "isotope_read"
 	writers = "isotope_write"
@@ -63,13 +67,15 @@ var quiet = [][2]string{
 // firstSQL runs once as the superuser, when the database is made. Nothing needs one afterwards.
 func firstSQL(owner string) []string {
 	statements := []string{
-		"CREATE ROLE " + manager + " NOLOGIN CREATEROLE",
-		"GRANT " + identifier(owner) + " TO " + manager + " WITH ADMIN TRUE, INHERIT TRUE, SET TRUE",
-		"GRANT pg_signal_backend, pg_monitor TO " + manager,
-		"GRANT EXECUTE ON FUNCTION pg_switch_wal() TO " + manager,
+		"CREATE ROLE " + keeper + " NOLOGIN CREATEROLE",
+		"GRANT " + identifier(owner) + " TO " + keeper + " WITH ADMIN TRUE, INHERIT TRUE, SET TRUE",
+		"GRANT pg_signal_backend, pg_monitor TO " + keeper,
+		"GRANT EXECUTE ON FUNCTION pg_switch_wal() TO " + keeper,
+		"CREATE ROLE " + manager + " NOLOGIN",
+		"GRANT " + keeper + " TO " + manager,
 	}
 	for _, setting := range quiet {
-		statements = append(statements, "GRANT SET ON PARAMETER "+setting[0]+" TO "+manager)
+		statements = append(statements, "GRANT SET ON PARAMETER "+setting[0]+" TO "+keeper)
 	}
 	return statements
 }
@@ -91,8 +97,8 @@ func (postgres) manage(ctx context.Context, c client.Client, db *v1alpha1.Databa
 	}
 	return own(ctx, c, db, db.Name, &cnpgv1.DatabaseRole{ObjectMeta: metav1.ObjectMeta{Name: managerName(db), Namespace: db.Namespace}, Spec: cnpgv1.DatabaseRoleSpec{
 		ClusterRef: corev1.LocalObjectReference{Name: db.Name}, ReclaimPolicy: cnpgv1.DatabaseRoleReclaimRetain,
-		RoleConfiguration: cnpgv1.RoleConfiguration{Name: manager, Login: true, CreateRole: true, ConnectionLimit: -1,
-			InRoles: []string{db.Name, "pg_signal_backend", "pg_monitor"}, PasswordSecret: &cnpgv1.LocalObjectReference{Name: managerName(db)}},
+		RoleConfiguration: cnpgv1.RoleConfiguration{Name: manager, Login: true, ConnectionLimit: -1,
+			InRoles: []string{keeper}, PasswordSecret: &cnpgv1.LocalObjectReference{Name: managerName(db)}},
 	}})
 }
 
@@ -115,10 +121,10 @@ func (p postgres) connect(ctx context.Context, c client.Client, db *v1alpha1.Dat
 	if err != nil {
 		return nil, err
 	}
-	config.Host, config.Port, config.Database, config.User, config.Password = cmp.Or(address, endpoints(db).Direct), 5432, db.Name, manager, string(secret.Data[corev1.BasicAuthPasswordKey])
+	config.Host, config.Port, config.Database, config.User, config.Password = cmp.Or(address, endpoints(db).Direct), 5432, inside(db), manager, string(secret.Data[corev1.BasicAuthPasswordKey])
 	config.TLSConfig = &tls.Config{RootCAs: authorities, ServerName: endpoints(db).Direct, MinVersion: tls.VersionTLS12}
 	config.ConnectTimeout = 10 * time.Second
-	config.RuntimeParams = map[string]string{"application_name": "isotope", "search_path": "pg_catalog", "statement_timeout": "60s", "lock_timeout": "10s"}
+	config.RuntimeParams = map[string]string{"application_name": "isotope", "role": keeper, "search_path": "pg_catalog", "statement_timeout": "60s", "lock_timeout": "10s"}
 	if p.dial != nil {
 		config.DialFunc = p.dial
 		config.LookupFunc = func(_ context.Context, host string) ([]string, error) { return []string{host}, nil }
@@ -142,10 +148,10 @@ func (postgres) Role(credential string) string { return rolePrefix + credential 
 func (postgres) Connection(db *v1alpha1.Database, role, password string) engine.Connection {
 	at := endpoints(db)
 	address := func(host string) string {
-		u := url.URL{Scheme: "postgresql", User: url.UserPassword(role, password), Host: net.JoinHostPort(host, port), Path: "/" + db.Name, RawQuery: "sslmode=require"}
+		u := url.URL{Scheme: "postgresql", User: url.UserPassword(role, password), Host: net.JoinHostPort(host, port), Path: "/" + inside(db), RawQuery: "sslmode=require"}
 		return u.String()
 	}
-	c := engine.Connection{Host: at.Pooled, Port: port, Database: db.Name, User: role, Password: password, URI: address(at.Pooled)}
+	c := engine.Connection{Host: at.Pooled, Port: port, Database: inside(db), User: role, Password: password, URI: address(at.Pooled)}
 	// The replica that makes a database highly available is not what this is for (R-CONN-4).
 	if db.Spec.ReadReplicas > 0 {
 		c.ReadOnlyHost, c.ReadOnlyURI = at.ReadOnly, address(at.ReadOnly)
@@ -204,12 +210,21 @@ func (p postgres) Grant(ctx context.Context, c client.Client, db *v1alpha1.Datab
 	if !verifier.MatchString(login.Verifier) || !strings.HasPrefix(login.Role, rolePrefix) {
 		return errors.New("this is not a login for a credential")
 	}
+	if db.Spec.Origin != nil {
+		var running cnpgv1.Cluster
+		if err := c.Get(ctx, client.ObjectKeyFromObject(db), &running); err != nil {
+			return err
+		}
+		if !cleaned(&running) {
+			return errors.New("the credentials that came with the restored data are not removed yet")
+		}
+	}
 	conn, err := p.open(ctx, c, db, "")
 	if err != nil {
 		return err
 	}
 	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
-	return grant(ctx, conn, db.Name, login)
+	return grant(ctx, conn, inside(db), login)
 }
 
 func grant(ctx context.Context, conn *pgx.Conn, database string, login engine.Login) error {
@@ -272,7 +287,7 @@ func (p postgres) Revoke(ctx context.Context, c client.Client, db *v1alpha1.Data
 		return err
 	}
 	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
-	if err := revoke(ctx, conn, db.Name, role); err != nil {
+	if err := revoke(ctx, conn, inside(db), role); err != nil {
 		return err
 	}
 	// A session on a replica lasts too, and one of an owner keeps its rights without its role.
@@ -360,7 +375,7 @@ func revoke(ctx context.Context, conn *pgx.Conn, database, role string) error {
 	}
 	return pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
 		for _, statement := range []string{
-			"GRANT " + name + " TO " + manager + " WITH INHERIT TRUE, SET TRUE",
+			"GRANT " + name + " TO " + keeper + " WITH INHERIT TRUE, SET TRUE",
 			"REASSIGN OWNED BY " + name + " TO " + identifier(database),
 			"DROP OWNED BY " + name,
 			"DROP ROLE " + name,

@@ -124,6 +124,9 @@ func New(cluster *rest.Config, options Options) (ctrl.Manager, error) {
 	if err := (&deletedReconciler{Client: manager.GetClient(), engines: options.Engines, stores: stores}).setup(manager); err != nil {
 		return nil, err
 	}
+	if err := (&restoreReconciler{Client: manager.GetClient(), engines: options.Engines, stores: stores}).setup(manager); err != nil {
+		return nil, err
+	}
 	if err := (&projectReconciler{Client: manager.GetClient(), live: manager.GetAPIReader(), namespace: options.Namespace, defaults: options.DefaultQuota}).setup(manager); err != nil {
 		return nil, err
 	}

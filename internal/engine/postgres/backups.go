@@ -151,7 +151,7 @@ func ordinary(db *v1alpha1.Database, b *cnpgv1.Backup) bool {
 }
 
 // recovery says how well a running database is backed up, or nil when the store does not say.
-func recovery(ctx context.Context, c client.Client, db *v1alpha1.Database, store engine.Store) (*v1alpha1.RecoveryStatus, error) {
+func recovery(ctx context.Context, c client.Client, db *v1alpha1.Database, cluster *cnpgv1.Cluster, store engine.Store) (*v1alpha1.RecoveryStatus, error) {
 	var backups cnpgv1.BackupList
 	if err := c.List(ctx, &backups, client.InNamespace(db.Namespace)); err != nil {
 		return nil, err
@@ -195,6 +195,9 @@ func recovery(ctx context.Context, c client.Client, db *v1alpha1.Database, store
 			latest := metav1.NewTime(o.Modified.Truncate(time.Second))
 			r.LastArchivedPosition, r.LatestPoint = name, &latest
 		}
+	}
+	if at := marked(cluster); at != nil {
+		r.LatestPoint = at
 	}
 	return r, nil
 }

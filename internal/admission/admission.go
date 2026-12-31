@@ -22,8 +22,10 @@ import (
 	"github.com/splittingatom/isotope/api/v1alpha1"
 	"github.com/splittingatom/isotope/internal/engine"
 	"github.com/splittingatom/isotope/internal/invalid"
+	"github.com/splittingatom/isotope/internal/objectstore"
 	"github.com/splittingatom/isotope/internal/operation"
 	"github.com/splittingatom/isotope/internal/project"
+	"github.com/splittingatom/isotope/internal/restore"
 )
 
 // Check holds what the checks need to know.
@@ -158,6 +160,9 @@ func (c *Check) database(ctx context.Context, before, db *v1alpha1.Database) err
 			return err
 		}
 		if err := c.storeWorks(ctx, p); err != nil {
+			return err
+		}
+		if err := c.ownBackups(ctx, p, db); err != nil {
 			return err
 		}
 	}
@@ -318,16 +323,55 @@ func (c *Check) credential(ctx context.Context, before, o *v1alpha1.Credential) 
 
 // restore checks the target only. The source may be a database that was deleted. What the new
 // one takes from the quota is checked when it is created.
-func (c *Check) restore(ctx context.Context, _, r *v1alpha1.Restore) error {
+func (c *Check) restore(ctx context.Context, before, r *v1alpha1.Restore) error {
+	if before != nil && equality.Semantic.DeepEqual(before.Spec, r.Spec) {
+		return nil
+	}
 	p, err := c.projectOf(ctx, r)
 	if err != nil {
 		return err
 	}
-	err = c.Reader.Get(ctx, client.ObjectKey{Namespace: r.Namespace, Name: r.Spec.Target.Name}, &v1alpha1.Database{})
-	if err == nil {
-		return invalid.At("spec.target.name", "project %q already has a database %q; a restore makes a new one, so give another name", p.Name, r.Spec.Target.Name)
+	name := r.Spec.Target.Name
+	if err := c.Reader.Get(ctx, client.ObjectKey{Namespace: r.Namespace, Name: name}, &v1alpha1.Database{}); err == nil {
+		return invalid.At("spec.target.name", "project %q already has a database %q; a restore makes a new one, so give another name", p.Name, name)
+	} else if client.IgnoreNotFound(err) != nil {
+		return err
 	}
-	return client.IgnoreNotFound(err)
+	if err := c.storeWorks(ctx, p); err != nil {
+		return err
+	}
+	store, err := c.storeOf(ctx, p)
+	if err != nil {
+		return err
+	}
+	plan, err := restore.For(ctx, c.Reader, c.Engines, store, r, time.Now())
+	if err != nil {
+		return err
+	}
+	// The same checks as for any new database, before anything is made.
+	return c.database(ctx, nil, plan.Target)
+}
+
+func (c *Check) storeOf(ctx context.Context, p *v1alpha1.Project) (engine.Store, error) {
+	var store v1alpha1.ObjectStore
+	err := c.Reader.Get(ctx, client.ObjectKey{Name: p.Spec.ObjectStore}, &store)
+	return engine.Store{Project: p.Name, Spec: store.Spec}, err
+}
+
+// ownBackups refuses to make a database from the backups of another project.
+func (c *Check) ownBackups(ctx context.Context, p *v1alpha1.Project, db *v1alpha1.Database) error {
+	if db.Spec.Origin == nil {
+		return nil
+	}
+	store, err := c.storeOf(ctx, p)
+	if err != nil {
+		return err
+	}
+	folder, name, found := strings.Cut(db.Spec.Origin.Path, objectstore.Path(store.Spec.Prefix, p.Name)+"/")
+	if folder != "" || !found || name == "" || strings.Contains(name, "/") {
+		return invalid.At("spec.origin.path", "%q is not a folder with backups of project %q", db.Spec.Origin.Path, p.Name)
+	}
+	return nil
 }
 
 func (c *Check) preset(_ context.Context, before, p *v1alpha1.ComputePreset) error {

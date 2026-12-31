@@ -23,6 +23,7 @@ rules:
   - parameterpolicies
   - postgrescatalogs
   - projects
+  - restores
   verbs:
   - create
   - delete

@@ -59,6 +59,14 @@ rules:
   - create
   - patch
 - apiGroups:
+  - batch
+  resources:
+  - jobs
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
   - isotope.splittingatom.io
   resources:
   - backups
@@ -87,6 +95,7 @@ rules:
   - objectstores/status
   - operations/status
   - projects/status
+  - restores/status
   verbs:
   - patch
   - update
@@ -116,6 +125,7 @@ rules:
   resources:
   - databases
   verbs:
+  - create
   - get
   - list
   - patch
@@ -135,6 +145,7 @@ rules:
   - isotope.splittingatom.io
   resources:
   - objectstores
+  - restores
   verbs:
   - get
   - list

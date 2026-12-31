@@ -2,6 +2,14 @@ package v1alpha1
 
 import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+const (
+	// AnnotationCreatedBy is the id of the person who created a database, who may manage it as a
+	// member of its project.
+	AnnotationCreatedBy = "isotope.splittingatom.io/created-by"
+	// AnnotationCreatedByName is that person's name at the time, for showing.
+	AnnotationCreatedByName = "isotope.splittingatom.io/created-by-name"
+)
+
 // ConditionReady is the condition every kind reports. Its reason and message say what is
 // missing when it is not true.
 const ConditionReady = "Ready"
