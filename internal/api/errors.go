@@ -169,7 +169,9 @@ func fieldName(path string) string {
 	case "spec", "<nil>":
 		return ""
 	}
-	return strings.TrimPrefix(path, "spec.")
+	// Of a restore, what it is made from and what is made are one body in the API.
+	path = strings.TrimPrefix(path, "spec.")
+	return strings.TrimPrefix(strings.TrimPrefix(path, "source."), "target.")
 }
 
 // internal hides what went wrong from the caller, and logs it.

@@ -31,6 +31,12 @@ export type NewCredential = Schemas["NewCredential"];
 export type PersonalCredential = Schemas["PersonalCredential"];
 export type NewPersonalCredential = Schemas["NewPersonalCredential"];
 export type Amounts = Schemas["Amounts"];
+export type Backup = Schemas["Backup"];
+export type DeletedDatabase = Schemas["DeletedDatabase"];
+export type Restore = Schemas["Restore"];
+export type NewRestore = Schemas["NewRestore"];
+export type UpgradeCheck = Schemas["UpgradeCheck"];
+export type NewUpgradeCheck = Schemas["NewUpgradeCheck"];
 
 /** What the API refused, in its own words, which are written for people. */
 export class Refusal extends Error {

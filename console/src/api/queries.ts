@@ -57,7 +57,7 @@ export const usePresets = () => useQuery({ queryKey: ["presets"], queryFn: async
 export const useCatalog = () => useQuery({ queryKey: ["catalog"], queryFn: () => body(api.GET("/api/v1/catalog")), staleTime: 60_000 });
 
 /** Takes in what a change answered, and asks again for what it touches: lists, and the use of quotas. */
-function useChanged() {
+export function useChanged() {
   const client = useQueryClient();
   return async (db?: Database) => {
     if (db) client.setQueryData(["databases", db.project, db.name], db);

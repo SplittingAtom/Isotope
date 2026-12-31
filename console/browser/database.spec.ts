@@ -145,7 +145,7 @@ test("a viewer can look at a database, and change nothing", async ({ page }) => 
   await expect(page.getByText("orders-pooled").first()).toBeVisible();
   await expect(page.getByRole("button", { name: /Stop|Start/ })).toHaveCount(0);
   await page.getByRole("link", { name: "Settings" }).click();
-  await expect(page.getByText("You can look at these settings.")).toBeVisible();
+  await expect(page.getByText("You can look at this.")).toBeVisible();
   await expect(page.getByRole("button", { name: /Save|Delete/ })).toHaveCount(0);
   for (const control of await page.locator("main").locator("input:not([aria-hidden]), [role=combobox], [role=switch]").all()) await expect(control).toBeDisabled();
   await page.goto("/create");

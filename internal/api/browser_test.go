@@ -17,6 +17,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/splittingatom/isotope/api/v1alpha1"
 	"github.com/splittingatom/isotope/internal/history"
 	"github.com/splittingatom/isotope/internal/mcp"
 )
@@ -80,7 +81,55 @@ func TestConsole(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	w.browse(t, "--grep-invert", "@fresh")
+	w.browse(t, "--grep-invert", "@fresh|@changes")
+}
+
+// TestChanges is about databases that have backups, and upgrades that wait.
+func TestChanges(t *testing.T) {
+	w := consoleWorld(t)
+	w.must(t, "key-admin", "POST", "/object-stores", goodStore, 201)
+	eventually(t, "the store", func() string {
+		if a := w.must(t, "key-admin", "GET", "/object-stores", "", 200); !strings.Contains(a.text, `"phase":"Ready"`) {
+			return a.text
+		}
+		return ""
+	})
+	w.must(t, "key-admin", "POST", "/projects", `{"name":"mend","objectStore":"main","groups":{"members":["Shop"],"viewers":["Support"]},"quota":{"cpu":"40","memory":"80Gi","storage":"400Gi","databases":20}}`, 201)
+	eventually(t, "the project", func() string {
+		if a := w.must(t, "key-admin", "GET", "/projects/mend", "", 200); a.at("status.phase") != "Ready" {
+			return a.text
+		}
+		return ""
+	})
+	// Two that were there before the last patch release, and so have an upgrade waiting.
+	for _, name := range []string{"late", "late-too"} {
+		w.must(t, "key-member", "POST", "/projects/mend/databases", `{"name":"`+name+`",`+small+`}`, 201)
+	}
+	for _, name := range []string{"late", "late-too"} {
+		eventually(t, "the database "+name, func() string {
+			if a := w.must(t, "key-member", "GET", "/projects/mend/databases/"+name, "", 200); a.at("status.phase") != "Ready" {
+				return a.text
+			}
+			return ""
+		})
+	}
+	var catalog v1alpha1.PostgresCatalog
+	if err := w.kube.Get(t.Context(), client.ObjectKey{Name: "default"}, &catalog); err != nil {
+		t.Fatal(err)
+	}
+	for i := range catalog.Spec.Versions {
+		if v := &catalog.Spec.Versions[i]; v.Major == "18" {
+			v.Version, v.Image = "18.90", "example.com/postgres:18.90"
+		}
+	}
+	if err := w.kube.Update(t.Context(), &catalog); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"garden", "epoch"} {
+		w.must(t, "key-member", "POST", "/projects/mend/databases", `{"name":"`+name+`",`+small+`}`, 201)
+	}
+	w.must(t, "key-member", "POST", "/projects/mend/databases", `{"name":"gone","deletionProtection":false,`+small+`}`, 201)
+	w.browse(t, "--grep", "@changes")
 }
 
 // TestSetup starts with what the Helm installation leaves, and nothing else.

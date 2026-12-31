@@ -3,12 +3,15 @@ import { useState } from "react";
 import { Link, Navigate, useLocation, useParams, useSearchParams } from "react-router";
 import type { Database } from "../api/client";
 import { useDatabases, useMe, useProjects } from "../api/queries";
+import { useBackups, useDeleted } from "../api/recovery";
 import { databaseStatus } from "../lib/status";
-import { flavors, shapes } from "../lib/words";
-import { buttonStyle } from "../ui/button";
+import { at, flavors, shapes } from "../lib/words";
+import { Button, buttonStyle } from "../ui/button";
 import { Empty, PageHeader, Panel } from "../ui/panel";
 import { Problem } from "../ui/problem";
 import { Status } from "../ui/status";
+import { Actions, Table } from "../ui/table";
+import { RestoreDialog, type Source } from "./database/restore";
 
 /** The databases of one project, or of all the projects somebody is in. */
 export function DatabasesPage() {
@@ -57,7 +60,49 @@ export function DatabasesPage() {
         </p>
       )}
       {shown.length === 0 ? <NoDatabases mayCreate={mayCreate} project={name} /> : <List key={key} databases={shown} withProject={!name} />}
+      {name && <DeletedDatabases key={`deleted ${name}`} project={name} mayCreate={mayCreate} />}
     </>
+  );
+}
+
+/** What was deleted and can still come back. */
+function DeletedDatabases({ project, mayCreate }: { project: string; mayCreate: boolean }) {
+  // Those from before an upgrade are with the database they belong to.
+  const deleted = useDeleted(project).data?.filter(({ database }) => !database) ?? [];
+  const backups = useBackups(project).data ?? [];
+  const [source, setSource] = useState<Source>();
+  if (deleted.length === 0) return null;
+  return (
+    <section className="mt-8">
+      <h2 className="font-display text-lg font-medium">Deleted databases</h2>
+      <p className="mb-3 text-sm text-pretty text-muted-foreground">Each can be restored as a new database until its backups expire.</p>
+      <Table label="Deleted databases" head={["Name", "Deleted", "Restorable until", "Postgres", "(Actions)"]}>
+        {deleted.map((d) => (
+          <tr key={d.name}>
+            <th scope="row" className="font-medium">
+              {d.name}
+            </th>
+            <td className="whitespace-nowrap">{at(d.deletedAt)}</td>
+            <td className="whitespace-nowrap">{at(d.expiresAt)}</td>
+            <td>{d.version}</td>
+            <Actions>
+              {mayCreate && (
+                <Button
+                  intent="quiet"
+                  aria-label={`Restore ${d.name}`}
+                  onClick={() =>
+                    setSource({ project, database: d.name, title: `Restore ${d.name}`, runs: false, earliest: d.earliestPoint, latest: d.latestPoint, backups: backups.filter((b) => b.database === d.name && b.status.phase === "Ready") })
+                  }
+                >
+                  Restore
+                </Button>
+              )}
+            </Actions>
+          </tr>
+        ))}
+      </Table>
+      <RestoreDialog source={source} onClose={() => setSource(undefined)} />
+    </section>
   );
 }
 
