@@ -4,6 +4,7 @@ package catalysttest
 
 import (
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -52,11 +53,21 @@ type Catalyst struct {
 // New starts a stand-in that lasts as long as the test.
 func New(t *testing.T) *Catalyst {
 	t.Helper()
+	return NewAt(t, "127.0.0.1")
+}
+
+// NewAt starts one that listens on an address of this machine, for a cluster in Docker to reach.
+func NewAt(t *testing.T, address string) *Catalyst {
+	t.Helper()
 	c := &Catalyst{People: map[string]*Person{}, Credentials: map[string]Credential{}, Version: "1"}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /auth/introspect", c.introspect)
 	mux.HandleFunc("GET /auth/directory/people/{id}", c.lookup)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", net.JoinHostPort(address, "0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		c.Asked++
@@ -66,6 +77,9 @@ func New(t *testing.T) *Catalyst {
 		}
 		mux.ServeHTTP(w, r)
 	}))
+	_ = server.Listener.Close()
+	server.Listener = listener
+	server.Start()
 	t.Cleanup(server.Close)
 	c.URL = server.URL
 	return c

@@ -1,0 +1,167 @@
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: validating-webhook-configuration
+webhooks:
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: webhook-service
+      namespace: system
+      path: /validate-isotope-splittingatom-io-v1alpha1-backup
+  failurePolicy: Fail
+  name: backup.isotope.splittingatom.io
+  rules:
+  - apiGroups:
+    - isotope.splittingatom.io
+    apiVersions:
+    - v1alpha1
+    operations:
+    - CREATE
+    resources:
+    - backups
+  sideEffects: None
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: webhook-service
+      namespace: system
+      path: /validate-isotope-splittingatom-io-v1alpha1-computepreset
+  failurePolicy: Fail
+  name: computepreset.isotope.splittingatom.io
+  rules:
+  - apiGroups:
+    - isotope.splittingatom.io
+    apiVersions:
+    - v1alpha1
+    operations:
+    - CREATE
+    - UPDATE
+    - DELETE
+    resources:
+    - computepresets
+  sideEffects: None
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: webhook-service
+      namespace: system
+      path: /validate-isotope-splittingatom-io-v1alpha1-credential
+  failurePolicy: Fail
+  name: credential.isotope.splittingatom.io
+  rules:
+  - apiGroups:
+    - isotope.splittingatom.io
+    apiVersions:
+    - v1alpha1
+    operations:
+    - CREATE
+    - UPDATE
+    resources:
+    - credentials
+  sideEffects: None
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: webhook-service
+      namespace: system
+      path: /validate-isotope-splittingatom-io-v1alpha1-database
+  failurePolicy: Fail
+  name: database.isotope.splittingatom.io
+  rules:
+  - apiGroups:
+    - isotope.splittingatom.io
+    apiVersions:
+    - v1alpha1
+    operations:
+    - CREATE
+    - UPDATE
+    - DELETE
+    resources:
+    - databases
+  sideEffects: None
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: webhook-service
+      namespace: system
+      path: /validate-isotope-splittingatom-io-v1alpha1-objectstore
+  failurePolicy: Fail
+  name: objectstore.isotope.splittingatom.io
+  rules:
+  - apiGroups:
+    - isotope.splittingatom.io
+    apiVersions:
+    - v1alpha1
+    operations:
+    - UPDATE
+    - DELETE
+    resources:
+    - objectstores
+  sideEffects: None
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: webhook-service
+      namespace: system
+      path: /validate-isotope-splittingatom-io-v1alpha1-parameterpolicy
+  failurePolicy: Fail
+  name: parameterpolicy.isotope.splittingatom.io
+  rules:
+  - apiGroups:
+    - isotope.splittingatom.io
+    apiVersions:
+    - v1alpha1
+    operations:
+    - CREATE
+    - UPDATE
+    resources:
+    - parameterpolicies
+  sideEffects: None
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: webhook-service
+      namespace: system
+      path: /validate-isotope-splittingatom-io-v1alpha1-project
+  failurePolicy: Fail
+  name: project.isotope.splittingatom.io
+  rules:
+  - apiGroups:
+    - isotope.splittingatom.io
+    apiVersions:
+    - v1alpha1
+    operations:
+    - CREATE
+    - UPDATE
+    - DELETE
+    resources:
+    - projects
+  sideEffects: None
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: webhook-service
+      namespace: system
+      path: /validate-isotope-splittingatom-io-v1alpha1-restore
+  failurePolicy: Fail
+  name: restore.isotope.splittingatom.io
+  rules:
+  - apiGroups:
+    - isotope.splittingatom.io
+    apiVersions:
+    - v1alpha1
+    operations:
+    - CREATE
+    resources:
+    - restores
+  sideEffects: None

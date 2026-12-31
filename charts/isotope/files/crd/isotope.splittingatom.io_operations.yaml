@@ -1,0 +1,251 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: operations.isotope.splittingatom.io
+spec:
+  group: isotope.splittingatom.io
+  names:
+    categories:
+    - isotope
+    kind: Operation
+    listKind: OperationList
+    plural: operations
+    shortNames:
+    - isoop
+    singular: operation
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.type
+      name: Type
+      type: string
+    - jsonPath: .spec.database
+      name: Database
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .spec.requester.name
+      name: Requester
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          Operation is one tracked action on a database. It is short-lived: a finished one is copied
+          to the history database and removed.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: OperationSpec says what is done, to which database and for
+              whom.
+            properties:
+              database:
+                minLength: 1
+                type: string
+              requester:
+                description: Requester is the person, or Isotope itself for scheduled
+                  work.
+                properties:
+                  agent:
+                    description: Agent that acted for the person, when one did.
+                    type: string
+                  id:
+                    description: ID is the person's id in Catalyst.
+                    type: string
+                  kind:
+                    description: |-
+                      Kind is "person", "system" for scheduled work, or "administrator" for a resource that
+                      was applied directly.
+                    enum:
+                    - person
+                    - system
+                    - administrator
+                    type: string
+                  name:
+                    description: Name to show.
+                    minLength: 1
+                    type: string
+                required:
+                - kind
+                - name
+                type: object
+              type:
+                description: OperationType says what an operation does. Types can
+                  be added.
+                minLength: 1
+                type: string
+            required:
+            - database
+            - requester
+            - type
+            type: object
+            x-kubernetes-validations:
+            - message: an operation cannot change once it is recorded
+              rule: self == oldSelf
+          status:
+            description: |-
+              OperationStatus is the observed state of an Operation. Its phase is its own, so it does
+              not use Status.
+            properties:
+              conditions:
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              finishedAt:
+                format: date-time
+                type: string
+              lastOperation:
+                description: LastOperation is this operation, as the resource it changes
+                  shows it.
+                properties:
+                  finishedAt:
+                    format: date-time
+                    type: string
+                  message:
+                    description: Message says what happened, for a person.
+                    type: string
+                  name:
+                    description: Name of the Operation.
+                    type: string
+                  phase:
+                    description: Phase the operation is in.
+                    type: string
+                  startedAt:
+                    format: date-time
+                    type: string
+                  type:
+                    description: Type of the operation.
+                    type: string
+                required:
+                - name
+                - phase
+                - type
+                type: object
+              message:
+                description: Message says how it ended, for a person.
+                type: string
+              observedGeneration:
+                format: int64
+                type: integer
+              phase:
+                description: |-
+                  OperationPhase is where an operation is. The schema does not list the phases, and a client
+                  must accept one it does not know, so that a held phase can be added for approvals.
+                type: string
+              startedAt:
+                format: date-time
+                type: string
+              steps:
+                description: Steps in the order they run.
+                items:
+                  description: OperationStep is one step of an operation.
+                  properties:
+                    finishedAt:
+                      format: date-time
+                      type: string
+                    message:
+                      type: string
+                    name:
+                      type: string
+                    phase:
+                      description: |-
+                        OperationPhase is where an operation is. The schema does not list the phases, and a client
+                        must accept one it does not know, so that a held phase can be added for approvals.
+                      type: string
+                    startedAt:
+                      format: date-time
+                      type: string
+                  required:
+                  - name
+                  - phase
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

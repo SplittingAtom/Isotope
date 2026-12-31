@@ -1,0 +1,7 @@
+# What the chart cannot do without, for rendering it without a cluster.
+publicURL: https://isotope.example.com
+catalyst:
+  url: https://catalyst.example.com
+  consoleClientID: isotope-console
+  directoryKeySecret: {name: catalyst}
+ingress: {enabled: true, tlsSecret: isotope-tls}
