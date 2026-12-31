@@ -94,7 +94,7 @@ func newWorld(t *testing.T) *world {
 	ten := int32(10)
 	hook := webhook.NewServer(webhook.Options{Host: cluster.Webhooks.LocalServingHost, Port: cluster.Webhooks.LocalServingPort, CertDir: cluster.Webhooks.LocalServingCertDir})
 	manager, err := controller.New(cluster.AsController(t), controller.Options{Namespace: "isotope-system", DefaultProject: "default", Webhook: hook, Engines: engine.NewSet(postgres.New(postgres.WithMonitoring(), postgres.WithConnection(w.server.Open), postgres.WithExternal(postgres.External{Domain: "db.example.com", Port: 443, EntryPoint: "websecure", Namespace: "kube-system"}))),
-		OpenStore: stores.Open, History: records, LogOperations: true, API: &rbacv1.Subject{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: "isotope-api"}, Settle: time.Millisecond, Limits: v1alpha1.PlatformSettingsSpec{DefaultQuota: v1alpha1.Quota{CPU: q("4"), Memory: q("8Gi"), Storage: q("100Gi"), Databases: &ten}}, Log: log})
+		OpenStore: stores.Open, History: records, LogOperations: true, API: &rbacv1.Subject{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: "isotope-api"}, Settle: time.Millisecond, Passes: time.Second, Limits: v1alpha1.PlatformSettingsSpec{DefaultQuota: v1alpha1.Quota{CPU: q("4"), Memory: q("8Gi"), Storage: q("100Gi"), Databases: &ten}}, Log: log})
 	if err != nil {
 		t.Fatal(err)
 	}

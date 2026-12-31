@@ -37,8 +37,8 @@ const (
 	// failsAfter is how long a database has to have failed before its operation has. Before that
 	// it may be a hiccup.
 	failsAfter = 5 * time.Minute
-	// passesWithin is how long a failure is not spoken of, as it may pass by itself.
-	passesWithin = 30 * time.Second
+	// defaultPasses is how long a failure is not spoken of, as it may pass by itself.
+	defaultPasses = 30 * time.Second
 	// lingers is how long a finished operation stays. What it is about hears of its end a moment
 	// later, and would make it again if it were gone by then.
 	lingers = 5 * time.Second
@@ -53,6 +53,7 @@ type operations struct {
 	client.Client
 	live   client.Reader
 	settle time.Duration
+	passes time.Duration
 	// kept is whether there is a history database to copy them to.
 	kept bool
 }
@@ -190,7 +191,7 @@ func (r operations) follow(ctx context.Context, db *v1alpha1.Database, seen *eng
 			step(s, "Checking", "The change is made, and is being checked.")
 		case failing && (seen.Lasting || failingFor >= failsAfter):
 			finish(s, v1alpha1.OperationFailed, seen.Message)
-		case failing && failingFor < passesWithin:
+		case failing && !seen.StorageFull && failingFor < r.passes: // Full storage does not pass.
 			unsettled(s, seen, db.Generation == 1)
 		default:
 			step(s, seen.Reason, seen.Message)
