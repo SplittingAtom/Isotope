@@ -37,6 +37,18 @@ func (w *world) isoctl(t *testing.T) {
 		return out.String() + problem.String()
 	}
 
+	// One operation runs on a database at a time.
+	idle := func(name string) {
+		t.Helper()
+		eventually(t, "nothing to run on "+name, func() string {
+			a := w.call(t, "key-member", "GET", "/projects/shop/databases/"+name, "")
+			if a.at("status.phase") != "Ready" || a.at("operation.phase") != "Succeeded" {
+				return a.text
+			}
+			return ""
+		})
+	}
+
 	var made struct{ Name, Storage string }
 	if err := json.Unmarshal([]byte(do("key-member", 0, "create-database", "shop", "--name", "by-hand", "--preset", "small", "--storage", "1Gi", "--postgres.version", "18", "-o", "json")), &made); err != nil || made.Name != "by-hand" {
 		t.Errorf("it made %+v, %v", made, err)
@@ -47,6 +59,7 @@ func (w *world) isoctl(t *testing.T) {
 	if out := do("key-viewer", 1, "update-database", "shop", "by-hand", "--storage", "2Gi"); !strings.Contains(out, "your role is viewer") {
 		t.Error(out)
 	}
+	idle("by-hand")
 	do("key-member", 0, "update-database", "shop", "by-hand", "--storage", "2Gi")
 	if out := do("key-viewer", 0, "get-database", "shop", "by-hand"); !strings.Contains(out, "storage: 2Gi") {
 		t.Errorf("the database is\n%s", out)
@@ -54,7 +67,21 @@ func (w *world) isoctl(t *testing.T) {
 	if out := do("key-member", 1, "connect", "shop", "by-hand"); !strings.Contains(out, "cannot be reached from outside the cluster") || !strings.Contains(out, "on its Connect page in the console") {
 		t.Error(out)
 	}
+	idle("by-hand")
 	do("key-member", 0, "delete-database", "shop", "by-hand")
+
+	for _, flavor := range []string{"standard", "vector"} {
+		for _, shape := range []string{"single", "highly-available"} {
+			name := flavor + "-" + shape
+			do("key-member", 0, "create-database", "shop", "--name", name, "--flavor", flavor, "--shape", shape, "--preset", "small", "--storage", "1Gi", "--postgres.version", "18", "--deletionProtection=false")
+			var db struct{ Flavor, Shape string }
+			if err := json.Unmarshal([]byte(do("key-viewer", 0, "get-database", "shop", name, "-o", "json")), &db); err != nil || db.Flavor != flavor || db.Shape != shape {
+				t.Errorf("%s is %+v, %v", name, db, err)
+			}
+			idle(name)
+			do("key-member", 0, "delete-database", "shop", name)
+		}
+	}
 
 	// The credential works while psql runs, and is gone afterwards, also when psql fails.
 	var user, password string

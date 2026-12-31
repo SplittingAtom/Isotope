@@ -143,6 +143,22 @@ jobs:
 
   # Every image is built and run on every pull request. Only a commit on main is
   # published, tagged with that commit, and only when the other jobs pass.
+  # The optional command-line client, for the systems that people have.
+  isoctl:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - run: hack/build-isoctl.sh ${{ github.sha }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: isoctl
+          path: bin/isoctl-*
+
   images:
     needs: [go, lint, licences, console, browser, chart]
     runs-on: ubuntu-24.04

@@ -94,6 +94,7 @@ make test-browser # the built console in a real browser, with the API behind it;
 make test-chart # the chart, installed and upgraded on two throwaway clusters, about ten minutes
 make test-journeys # the whole product on a throwaway cluster, used as people and agents use it
 make build      # binaries into bin/
+hack/build-isoctl.sh  # the command-line client for each system, as CI builds it
 make generate   # config/, docs/api and generated Go, from the types and markers in api/ and internal/
 ```
 

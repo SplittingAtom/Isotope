@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -58,6 +59,9 @@ func (p Program) Main(ctx context.Context, args []string) int {
 	err := p.main(ctx, args)
 	if err == nil || errors.Is(err, flag.ErrHelp) {
 		return 0
+	}
+	if psql := (*exec.ExitError)(nil); errors.As(err, &psql) && psql.ExitCode() > 0 {
+		return psql.ExitCode() // It has said what was wrong.
 	}
 	_, _ = fmt.Fprintln(p.Err, "isoctl: "+err.Error())
 	if errors.Is(err, errUsage) {

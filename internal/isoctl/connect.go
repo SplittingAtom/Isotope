@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"os/exec"
 	"slices"
-	"strconv"
 	"time"
 )
 
@@ -65,14 +64,14 @@ func (p Program) connect(ctx context.Context, args []string) error {
 		ending, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
 		if _, err := p.call(ending, http.MethodDelete, at+"/credentials/"+url.PathEscape(issued.Name), nil); err != nil {
-			_, _ = fmt.Fprintf(p.Err, "isoctl: the credential %s could not be revoked, and ends within %d hours: %v\n", issued.Name, *hours, err)
+			_, _ = fmt.Fprintf(p.Err, "isoctl: the credential %s could not be revoked, and ends within %d h: %v\n", issued.Name, *hours, err)
 		}
 	}()
 	uri, err := url.Parse(issued.URI)
 	if err != nil {
 		return errors.New("the answer has no address to connect to") // The error would have the password.
 	}
-	_, _ = fmt.Fprintf(p.Err, "Connecting to %s with %s access. It ends when psql does, and after %s hours at the latest.\n", database, *access, strconv.Itoa(*hours))
+	_, _ = fmt.Fprintf(p.Err, "Connecting to %s with %s access. It ends when psql does, and after %d h at the latest.\n", database, *access, *hours)
 	// Not as an argument, which a list of processes shows.
 	err = p.Run(ctx, more, []string{"PGHOST=" + issued.Host, "PGPORT=" + issued.Port, "PGUSER=" + issued.User, "PGPASSWORD=" + issued.Password,
 		"PGDATABASE=" + uri.Path[min(1, len(uri.Path)):], "PGSSLMODE=" + uri.Query().Get("sslmode"), "PGAPPNAME=isoctl"})
