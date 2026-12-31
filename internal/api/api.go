@@ -65,6 +65,8 @@ type Options struct {
 	// History has the audit entries and finished operations.
 	History   *history.Store
 	OpenStore objectstore.Opener
+	// ExternalAccess is whether databases can be opened to addresses outside the cluster.
+	ExternalAccess bool
 	// LogAudit writes each audit entry to the log too.
 	LogAudit bool
 	Log      *slog.Logger

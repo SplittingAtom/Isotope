@@ -207,6 +207,30 @@ components:
         - version
         - image
       type: object
+    ConnectionOptions:
+      additionalProperties: false
+      properties:
+        address:
+          description: The address this request came from, as an entry for allowedAddresses. Left out when it is not known.
+          examples:
+            - 203.0.113.7/32
+          type: string
+        credentialHours:
+          description: How long a person's credential lasts when they do not say.
+          format: int32
+          type: integer
+        externalAccess:
+          description: Whether databases can be opened to addresses outside the cluster in this installation.
+          type: boolean
+        maxCredentialHours:
+          description: How long it can last.
+          format: int32
+          type: integer
+      required:
+        - externalAccess
+        - credentialHours
+        - maxCredentialHours
+      type: object
     Credential:
       additionalProperties: false
       properties:
@@ -1939,6 +1963,61 @@ paths:
       summary: Publish the Postgres versions and extensions on offer, as a platform administrator
       tags:
         - platform
+  /api/v1/connection-options:
+    get:
+      operationId: get-connection-options
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConnectionOptions"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: What there is to choose from when you want to connect from your own machine
+      tags:
+        - credentials
   /api/v1/databases:
     get:
       operationId: list-all-databases

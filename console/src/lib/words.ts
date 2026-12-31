@@ -19,3 +19,9 @@ export const operations: Record<string, string> = {
   "minor-upgrade": "Minor upgrade",
   "major-upgrade": "Major upgrade",
 };
+
+export const access = {
+  "read-only": { label: "Read", about: "Look at everything in the database" },
+  "read-write": { label: "Read and write", about: "Also change what is in the tables" },
+  owner: { label: "Own", about: "Also make, change and remove tables" },
+};

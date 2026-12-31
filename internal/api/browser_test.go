@@ -13,6 +13,10 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
 	"github.com/splittingatom/isotope/internal/history"
 	"github.com/splittingatom/isotope/internal/mcp"
 )
@@ -36,6 +40,7 @@ func TestConsole(t *testing.T) {
 		"new":     shopping,
 		"tight":   shopping + `,"quota":{"cpu":"1","memory":"2Gi","storage":"20Gi","databases":3}`,
 		"tune":    shopping,
+		"connect": shopping,
 		"shop":    `{"owners":["Shop Leads"],"members":["Shop"],"viewers":["Support"]}`,
 		"finance": `{"owners":["Finance"]}`,
 		"people":  `{"owners":["Shop Leads"]}`,
@@ -54,9 +59,20 @@ func TestConsole(t *testing.T) {
 		"/projects/shop/databases":    `{"name":"orders","shape":"highly-available",` + small + `}`,
 		"/projects/finance/databases": `{"name":"ledger",` + small + `}`,
 		"/projects/tune/databases":    `{"name":"tuned",` + small + `}`,
+		"/projects/connect/databases": `{"name":"desk",` + small + `}`,
 	} {
 		w.must(t, "key-admin", "POST", path, body, 201)
 	}
+	// What the operator and the cluster's other users would have made.
+	for _, o := range []client.Object{
+		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "iso-connect", Name: "desk-ca"}, Data: map[string][]byte{"ca.crt": []byte("the authority")}},
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "storefront"}}, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "not-admitted"}},
+	} {
+		if err := w.kube.Create(t.Context(), o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.must(t, "key-admin", "PUT", "/namespaces/storefront", "", 200)
 	w.must(t, "key-member", "POST", "/projects/shop/databases", `{"name":"slow-search","flavor":"vector",`+small+`}`, 201)
 
 	for month, use := range map[time.Month]history.Usage{time.October: {Databases: 9, CPUMillis: 2500, MemoryBytes: 5 << 30, StorageBytes: 60 << 30}, time.November: {Databases: 60, CPUMillis: 31500, MemoryBytes: 63 << 30, StorageBytes: 3 << 40}} {

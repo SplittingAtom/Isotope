@@ -6,7 +6,7 @@
   (dict "name" "ISOTOPE_CATALYST_DIRECTORY_KEY" "valueFrom" (dict "secretKeyRef" .Values.catalyst.directoryKeySecret))
   (dict "name" "ISOTOPE_HISTORY_DATABASE_URL" "valueFrom" (dict "secretKeyRef" (dict "name" "isotope-history-app" "key" "uri"))) }}
 {{ include "isotope.deployment" (dict "root" . "name" "api" "values" .Values.api "env" $env
-  "args" (list (printf "--log-audit=%v" .Values.api.logAudit))
+  "args" (list (printf "--log-audit=%v" .Values.api.logAudit) (printf "--external-access=%v" (ne .Values.external.domain "")))
   "ports" (list (dict "name" "http" "containerPort" 8080))) }}
 ---
 {{ include "isotope.service" (dict "root" . "name" "api" "port" "http" "number" 80) }}

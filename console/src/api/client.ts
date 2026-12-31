@@ -26,6 +26,10 @@ export type Token = Schemas["Token"];
 export type NewToken = Schemas["NewToken"];
 export type IssuedToken = Schemas["IssuedToken"];
 export type Usage = Schemas["Usage"];
+export type Credential = Schemas["Credential"];
+export type NewCredential = Schemas["NewCredential"];
+export type PersonalCredential = Schemas["PersonalCredential"];
+export type NewPersonalCredential = Schemas["NewPersonalCredential"];
 export type Amounts = Schemas["Amounts"];
 
 /** What the API refused, in its own words, which are written for people. */

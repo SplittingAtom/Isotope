@@ -1,12 +1,10 @@
-import { Copy } from "lucide-react";
 import type { ReactNode } from "react";
-import { toast } from "sonner";
 import type { Database } from "../../api/client";
 import { isBusy, useOperation, usePresets } from "../../api/queries";
 import { amount, bytes, cpus } from "../../lib/quantity";
 import { databaseStatus, operationStatus } from "../../lib/status";
 import { at, capital, operations, shapes } from "../../lib/words";
-import { Button } from "../../ui/button";
+import { Address } from "../../ui/address";
 import { Panel } from "../../ui/panel";
 import { Status } from "../../ui/status";
 import { useThis } from "./database";
@@ -45,32 +43,6 @@ function Section({ title, about, children }: { title: string; about?: string; ch
       {about && <p className="text-sm text-muted-foreground">{about}</p>}
       <div className="mt-4">{children}</div>
     </Panel>
-  );
-}
-
-function Address({ label, about, address }: { label: string; about: string; address: string }) {
-  return (
-    <div>
-      <dt className="text-sm">
-        {label} <span className="text-muted-foreground">· {about}</span>
-      </dt>
-      <dd className="mt-1 flex items-center gap-1">
-        <code className="min-w-0 flex-1 rounded-md bg-muted px-2.5 py-2 font-mono text-xs break-all">{address}</code>
-        <Button
-          intent="quiet"
-          size="icon"
-          aria-label={`Copy the ${label.toLowerCase()} address`}
-          onClick={() =>
-            navigator.clipboard.writeText(address).then(
-              () => toast.success("Copied"),
-              () => toast.error("The browser did not allow copying"),
-            )
-          }
-        >
-          <Copy aria-hidden />
-        </Button>
-      </dd>
-    </div>
   );
 }
 

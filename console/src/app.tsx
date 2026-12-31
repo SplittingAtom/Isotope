@@ -13,6 +13,7 @@ import { StoresPage } from "./pages/admin/stores";
 import { UsagePage } from "./pages/admin/usage";
 import { AgentsPage } from "./pages/agents";
 import { CreatePage } from "./pages/create";
+import { ConnectPage } from "./pages/database/connect";
 import { DatabasePage } from "./pages/database/database";
 import { OverviewPage } from "./pages/database/overview";
 import { SettingsPage } from "./pages/database/settings";
@@ -54,6 +55,7 @@ export const routes: RouteObject[] = [
         element: <DatabasePage />,
         children: [
           { index: true, element: <OverviewPage /> },
+          { path: "connect", element: <ConnectPage /> },
           { path: "settings", element: <SettingsPage /> },
         ],
       },
