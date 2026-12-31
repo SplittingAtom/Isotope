@@ -160,12 +160,16 @@ func (withKey) RoundTrip(r *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(r)
 }
 
+func (s *site) storeAddress(t *testing.T) string {
+	t.Helper()
+	return "http://" + s.kubectl(t, "", "get", "nodes", "-o", `jsonpath={.items[0].status.addresses[?(@.type=="InternalIP")].address}`) + ":30900"
+}
+
 // store registers the object store of this cluster.
 func (s *site) store(t *testing.T) {
 	t.Helper()
-	node := s.kubectl(t, "", "get", "nodes", "-o", `jsonpath={.items[0].status.addresses[?(@.type=="InternalIP")].address}`)
 	// The admission check, the API and the history database all take part in each of these.
-	store := fmt.Sprintf(`{"name":"main","endpointURL":"http://%s:30900","bucket":"backups","region":"us-east-1","keys":{"accessKeyID":%q,"secretAccessKey":%q}}`, node, s.id, s.secret)
+	store := fmt.Sprintf(`{"name":"main","endpointURL":%q,"bucket":"backups","region":"us-east-1","keys":{"accessKeyID":%q,"secretAccessKey":%q}}`, s.storeAddress(t), s.id, s.secret)
 	within(t, 3*time.Minute, "the object store", func() string {
 		if status, _, text := s.ask(t, key, "POST", "/object-stores", store); status != http.StatusCreated {
 			return fmt.Sprintf("%d %s", status, text)

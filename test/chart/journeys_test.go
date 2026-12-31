@@ -13,6 +13,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -186,9 +187,13 @@ func TestJourneys(t *testing.T) {
 	j.enlarge(t)
 	j.serve(t)
 
-	// What the administrator does once.
-	j.store(t)
 	j.kubectl(t, "", "create", "namespace", "web")
+	t.Run("a fresh installation, with a browser and nothing else", j.browserAlone)
+
+	// What the administrator does for the others. The browser registered the store.
+	if _, _, text := j.ask(t, key, "GET", "/object-stores", ""); !strings.Contains(text, `"main"`) {
+		j.store(t)
+	}
 	for _, r := range [][3]string{{"POST", "/projects", `{"name":"shop","objectStore":"main","groups":{"owners":["Shop Leads"],"members":["Shop"]}}`}, {"PUT", "/namespaces/web", ""}} {
 		within(t, time.Minute, r[1], func() string {
 			if status, _, text := j.ask(t, key, r[0], r[1], r[2]); status != http.StatusCreated && status != http.StatusOK {
@@ -235,6 +240,25 @@ func (j *journeys) connects(t *testing.T, name, secret, statement string) string
 		return "failed: " + out
 	}
 	return out
+}
+
+// browserAlone is ac-23. The steps are in console/browser/journey.spec.ts.
+func (j *journeys) browserAlone(t *testing.T) {
+	// For the first minute there is nowhere to keep a sign-in, and the console says to try again.
+	began := time.Now()
+	within(t, 5*time.Minute, "Isotope's own database", func() string {
+		if status, _, text := j.ask(t, key, "GET", "/tokens", ""); status != http.StatusOK {
+			return fmt.Sprintf("%d %s", status, text)
+		}
+		return ""
+	})
+	t.Logf("people can sign in %s after the installation", time.Since(began).Round(time.Second))
+	run := exec.CommandContext(t.Context(), "npx", "playwright", "test", "--grep", "@journey", "--output", "test-results/journey")
+	run.Dir, run.Stdout, run.Stderr = "../../console", os.Stdout, os.Stderr
+	run.Env = append(os.Environ(), "CONSOLE_URL="+j.address, "STORE_ADDRESS="+j.storeAddress(t), "STORE_KEY="+j.id, "STORE_SECRET="+j.secret)
+	if err := run.Run(); err != nil {
+		t.Error(err)
+	}
 }
 
 // agentAlone is ac-24.

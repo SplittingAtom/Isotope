@@ -55,7 +55,8 @@ test-chart: $(BIN)/helm $(BIN)/kind
 	hack/chart.sh
 
 # Does what people and agents do, with the whole product on a throwaway cluster.
-test-journeys: $(BIN)/helm $(BIN)/kind
+test-journeys: $(BIN)/helm $(BIN)/kind console/node_modules
+	cd console && npx playwright install chromium-headless-shell
 	hack/chart.sh journeys $(ARGS)
 
 chart: $(BIN)/helm
