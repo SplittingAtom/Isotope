@@ -44,6 +44,11 @@ export function DatabasesPage() {
     <>
       <PageHeader title={name ?? "Databases"} actions={
           <>
+            {project && (
+              <Link to={`/projects/${project.name}/audit`} className={buttonStyle()}>
+                Audit trail
+              </Link>
+            )}
             {project && ["owner", "administrator"].includes(project.role) && (
               <Link to={`/projects/${project.name}/settings`} className={buttonStyle()}>
                 Project settings

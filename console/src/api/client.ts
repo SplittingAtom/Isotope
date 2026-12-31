@@ -25,6 +25,7 @@ export type Limits = Schemas["Limits"];
 export type Token = Schemas["Token"];
 export type NewToken = Schemas["NewToken"];
 export type IssuedToken = Schemas["IssuedToken"];
+export type AuditEntry = Schemas["AuditEntry"];
 export type Usage = Schemas["Usage"];
 export type Credential = Schemas["Credential"];
 export type NewCredential = Schemas["NewCredential"];

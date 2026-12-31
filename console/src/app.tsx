@@ -12,6 +12,7 @@ import { SizesPage } from "./pages/admin/sizes";
 import { StoresPage } from "./pages/admin/stores";
 import { UsagePage } from "./pages/admin/usage";
 import { AgentsPage } from "./pages/agents";
+import { AuditPage, ProjectAuditPage } from "./pages/audit";
 import { CreatePage } from "./pages/create";
 import { BackupsPage } from "./pages/database/backups";
 import { ConnectPage } from "./pages/database/connect";
@@ -39,6 +40,7 @@ export const routes: RouteObject[] = [
     children: [
       { path: "/", element: <DatabasesPage /> },
       { path: "/projects/:project", element: <DatabasesPage /> },
+      { path: "/projects/:project/audit", element: <ProjectAuditPage /> },
       { path: "/projects/:project/settings", element: <ProjectSettingsPage /> },
       {
         path: "/administration",
@@ -52,6 +54,7 @@ export const routes: RouteObject[] = [
           { path: "namespaces", element: <NamespacesPage /> },
           { path: "limits", element: <LimitsPage /> },
           { path: "usage", element: <UsagePage /> },
+          { path: "audit", element: <AuditPage /> },
         ],
       },
       { path: "/agents", element: <AgentsPage /> },

@@ -45,7 +45,8 @@ decisions Chris took. Do not reopen them: if one is unworkable, stop and ask.
 
 | Path | What |
 |---|---|
-| `cmd/isotope-controller`, `cmd/isotope-api`, `cmd/isotope-mcp` | The three binaries, one Go module. Entry points only; logic goes in `internal/`. |
+| `cmd/isotope-controller`, `cmd/isotope-api`, `cmd/isotope-mcp` | The three servers, one Go module. Entry points only; logic goes in `internal/`. |
+| `cmd/isoctl`, `internal/isoctl` | The optional command-line client. Its commands come from the description of the API; a test fails if the console lacks one. |
 | `api/v1alpha1` | The resources, as Go types. After changing one, run `make generate`. |
 | `config/` | Generated: the resource definitions (`crd`), the controller's permissions (`rbac`) and the admission check's registration (`webhook`). The chart installs them. |
 | `internal/controller` | Turns resources into what they describe. Its permissions are markers beside the code; the tests run with exactly those. |

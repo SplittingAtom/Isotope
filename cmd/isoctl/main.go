@@ -27,7 +27,7 @@ func psql(ctx context.Context, arguments, environment []string) error {
 	signals := make(chan os.Signal, 8)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(signals)
-	command := exec.CommandContext(ctx, "psql", arguments...)
+	command := exec.CommandContext(ctx, "psql", arguments...) //nolint:gosec // The arguments are those that the person gave.
 	command.Env = append(os.Environ(), environment...)
 	command.Stdin, command.Stdout, command.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := command.Start(); err != nil {
