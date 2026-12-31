@@ -296,7 +296,7 @@ func TestInstall(t *testing.T) {
 		s.catalyst.Set(func(c *catalysttest.Catalyst) { c.Version = "2" })
 		out, err := s.helm(t, "one", "monitoring.prometheusURL="+s.catalyst.URL)
 		s.catalyst.Set(func(c *catalysttest.Catalyst) { c.Version = "1" })
-		for _, want := range []string{`its introspection contract is at version "2", and Isotope needs version 1`, "Prometheus at " + s.catalyst.URL} {
+		for _, want := range []string{`its introspection contract is at version 2, and Isotope needs version 1`, "Prometheus at " + s.catalyst.URL} {
 			if err == nil || !strings.Contains(out, want) {
 				t.Errorf("it does not say %q: %v, %s", want, err, out)
 			}

@@ -31,7 +31,7 @@ func TestCheck(t *testing.T) {
 		c.Credentials["sk_live_other"] = catalysttest.Credential{TokenType: "service_key"}
 		c.Version = "2"
 	})
-	refused(check(catalysttest.DirectoryKey), `at version "2", and Isotope needs version 1`, catalysttest.DirectoryKey)
+	refused(check(catalysttest.DirectoryKey), `at version 2, and Isotope needs version 1`, catalysttest.DirectoryKey)
 	c.Set(func(c *catalysttest.Catalyst) { c.Version = "1" })
 	refused(check("sk_live_other"), "may not read the directory", "sk_live_other")
 	c.Set(func(c *catalysttest.Catalyst) { c.Down = true })

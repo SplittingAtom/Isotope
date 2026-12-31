@@ -34,7 +34,7 @@ func (c *Catalyst) Check(ctx context.Context) error {
 	case !*introspected.Active:
 		return errors.New("it does not accept the directory key; it needs the key of a service account that is active")
 	case introspected.Version != contractVersion:
-		return fmt.Errorf("its introspection contract is at version %q, and Isotope needs version %s", introspected.Version, contractVersion)
+		return fmt.Errorf("its introspection contract is at version %.20s, and Isotope needs version %s", introspected.Version, contractVersion)
 	}
 	// Nobody has this id. Who may not read the directory is told so instead.
 	request, err = http.NewRequestWithContext(ctx, http.MethodGet, c.config.URL+"/auth/directory/people/isotope-preflight", nil) //nolint:gosec // As above.
