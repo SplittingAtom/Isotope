@@ -48,6 +48,7 @@ func TestConsole(t *testing.T) {
 		"people":  `{"owners":["Shop Leads"]}`,
 		"spare":   `{}`,
 		"watch":   shopping,
+		"query":   shopping,
 		"empty":   `{"members":["Shop"],"viewers":["Support"]}`,
 	} {
 		w.must(t, "key-admin", "POST", "/projects", `{"name":"`+name+`","objectStore":"main","groups":`+groups+`}`, 201)
@@ -63,6 +64,7 @@ func TestConsole(t *testing.T) {
 		"/projects/finance/databases": `{"name":"ledger",` + small + `}`,
 		"/projects/tune/databases":    `{"name":"tuned",` + small + `}`,
 		"/projects/connect/databases": `{"name":"desk",` + small + `}`,
+		"/projects/query/databases":   `{"name":"till",` + small + `}`,
 		"/projects/watch/databases":   `{"name":"seen","shape":"highly-available",` + small + `}`,
 	} {
 		w.must(t, "key-admin", "POST", path, body, 201)
@@ -80,6 +82,12 @@ func TestConsole(t *testing.T) {
 	w.must(t, "key-member", "POST", "/projects/shop/databases", `{"name":"slow-search","flavor":"vector",`+small+`}`, 201)
 
 	w.live(t)
+	eventually(t, "the database till", func() string {
+		if a := w.call(t, "key-owner", "POST", "/projects/query/databases/till/sql", `{"allowChanges":true,"statement":"create table sales as select n as id, 'lamp ' || n as what, null as note from generate_series(1, 1500) n"}`); a.status != 200 {
+			return a.text
+		}
+		return ""
+	})
 
 	for month, use := range map[time.Month]history.Usage{time.October: {Databases: 9, CPUMillis: 2500, MemoryBytes: 5 << 30, StorageBytes: 60 << 30}, time.November: {Databases: 60, CPUMillis: 31500, MemoryBytes: 63 << 30, StorageBytes: 3 << 40}} {
 		if err := w.records.SaveUsage(t.Context(), time.Date(2026, month, 5, 0, 0, 0, 0, time.UTC), use); err != nil {

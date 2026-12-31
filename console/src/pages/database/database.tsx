@@ -17,6 +17,7 @@ export const useThis = () => useOutletContext<Database>();
 const tabs = [
   { to: ".", label: "Overview" },
   { to: "connect", label: "Connect" },
+  { to: "sql", label: "SQL" },
   { to: "metrics", label: "Metrics" },
   { to: "queries", label: "Queries" },
   { to: "logs", label: "Logs" },

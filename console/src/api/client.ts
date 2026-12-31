@@ -37,18 +37,24 @@ export type Restore = Schemas["Restore"];
 export type NewRestore = Schemas["NewRestore"];
 export type UpgradeCheck = Schemas["UpgradeCheck"];
 export type NewUpgradeCheck = Schemas["NewUpgradeCheck"];
+export type SQLResult = Schemas["SQLResult"];
+export type DatabaseSchema = Schemas["DatabaseSchema"];
+export type Statement = Schemas["Statement"];
 
 /** What the API refused, in its own words, which are written for people. */
 export class Refusal extends Error {
   readonly status: number;
   readonly code: string;
   readonly fields: readonly { field: string; message: string }[];
+  /** Where in a statement of SQL, in characters from 1. */
+  readonly position?: number;
 
   constructor(status: number, detail?: Partial<Schemas["ErrorDetail"]>) {
     super(detail?.message ?? "Isotope gave no usable answer. It may be starting or being upgraded; your databases are not affected.");
     this.status = status;
     this.code = detail?.code ?? "unavailable";
     this.fields = detail?.fields ?? [];
+    this.position = detail?.position;
   }
 }
 

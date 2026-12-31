@@ -5,7 +5,7 @@ import { Panel } from "./panel";
 /** A list with headings. A heading that begins with > is for numbers, and one in brackets is only heard. */
 export function Table({ label, head, children }: { label: string; head: string[]; children: ReactNode }) {
   return (
-    <Panel className="overflow-x-auto" aria-label={label} tabIndex={0}>
+    <Panel className="relative overflow-x-auto" aria-label={label} tabIndex={0}>
       <table className="w-full text-left text-sm">
         <thead className="text-muted-foreground">
           <tr className="border-b [&>th]:px-4 [&>th]:py-3 [&>th]:font-medium [&>th]:whitespace-nowrap">
