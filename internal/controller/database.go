@@ -33,6 +33,10 @@ type databaseReconciler struct {
 	engines    engine.Set
 	stores     stores
 	operations operations
+	// maxDeferral is how long a minor upgrade can be put off.
+	maxDeferral time.Duration
+	// clock is for tests.
+	clock func() time.Time
 }
 
 func (r *databaseReconciler) setup(manager ctrl.Manager) error {
@@ -94,6 +98,11 @@ func (r *databaseReconciler) Reconcile(ctx context.Context, request ctrl.Request
 		db.Status.Endpoints = seen.Endpoints
 	}
 	r.measure(ctx, &db, seen)
+	if seen.Phase != v1alpha1.PhaseFailed || seen.Upgrade != nil { // A failure may not know.
+		if planErr := r.plan(ctx, &db, seen.Upgrade); planErr != nil && err == nil {
+			err = planErr
+		}
+	}
 	if !equality.Semantic.DeepEqual(*before, db.Status) {
 		statusErr := r.Status().Update(ctx, &db)
 		if apierrors.IsConflict(statusErr) {
@@ -106,8 +115,14 @@ func (r *databaseReconciler) Reconcile(ctx context.Context, request ctrl.Request
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	generation := db.Generation
 	if err := r.grow(ctx, &db); err != nil {
 		return ctrl.Result{}, err
+	}
+	if db.Generation == generation {
+		if err := r.upgrade(ctx, &db); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 	switch seen.Phase {
 	case v1alpha1.PhaseStopped:

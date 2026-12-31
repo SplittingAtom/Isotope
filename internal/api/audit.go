@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/splittingatom/isotope/api/v1alpha1"
 	"github.com/splittingatom/isotope/internal/history"
@@ -109,9 +110,11 @@ func differences(before, after *v1alpha1.DatabaseSpec) string {
 	add("deletionProtection", protection(before), protection(after))
 	add("backup.retentionDays", before.Backup.RetentionDays, after.Backup.RetentionDays)
 	add("maintenanceWindow", window(before), window(after))
+	add("upgradeNotBefore", timeText(before.UpgradeNotBefore), timeText(after.UpgradeNotBefore))
 	add("exposure.external", before.Exposure.External, after.Exposure.External)
 	add("exposure.allowedAddresses", listed(before.Exposure.AllowedAddresses), listed(after.Exposure.AllowedAddresses))
 	if b, a := before.Postgres, after.Postgres; b != nil && a != nil {
+		add("postgres.release", cmp.Or(b.Release, "none"), cmp.Or(a.Release, "none"))
 		add("postgres.extensions", listed(b.Extensions), listed(a.Extensions))
 		// The names only: a value is whatever somebody typed.
 		var changed []string
@@ -130,6 +133,13 @@ func differences(before, after *v1alpha1.DatabaseSpec) string {
 		}
 	}
 	return strings.Join(said, "; ")
+}
+
+func timeText(t *metav1.Time) string {
+	if t.IsZero() {
+		return "none"
+	}
+	return t.UTC().Format(time.RFC3339)
 }
 
 func described(n NewDatabase) string {

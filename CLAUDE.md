@@ -55,6 +55,7 @@ decisions Chris took. Do not reopen them: if one is unworkable, stop and ask.
 | `internal/objectstore` | Tests, registers and reads S3-compatible stores. The backups themselves are made by the Barman Cloud plugin. |
 | `internal/api` | The REST API: types, roles, errors. Its OpenAPI description, `docs/api/openapi.yaml`, is generated. |
 | `internal/invalid` | A refusal that names the field at fault, kept through Kubernetes. |
+| `internal/maintenance` | When a database's weekly window is, and when work in it may start. |
 | `internal/apply` | Writes what Isotope makes for a resource, by server-side apply. |
 | `internal/identity` | Who a caller is and what they may do: the `Provider` seam with Catalyst behind it, access tokens, roles. Every check of rights goes through `Principal.May`. `catalysttest` stands in for Catalyst in tests only. |
 | `internal/operation` | What an operation is called, who asked for it, and when another may start. The rule for each type is in its package comment. |

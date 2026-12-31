@@ -309,6 +309,13 @@ components:
         storageWarning:
           description: What is wrong when the storage is nearly full, and what to do.
           type: string
+        upgrade:
+          $ref: "#/components/schemas/Upgrade"
+          description: The minor upgrade that waits for the maintenance window.
+        upgradeNotBefore:
+          description: Until when it was put off.
+          format: date-time
+          type: string
       required:
         - project
         - name
@@ -368,6 +375,16 @@ components:
         storageGrowthLimit:
           description: An empty text turns automatic growth off.
           type: string
+      type: object
+    Deferral:
+      additionalProperties: false
+      properties:
+        until:
+          description: The upgrade comes in the first maintenance window from then on. A time that has passed takes an earlier deferral back.
+          format: date-time
+          type: string
+      required:
+        - until
       type: object
     DeletedDatabase:
       additionalProperties: false
@@ -1519,6 +1536,32 @@ components:
           type: boolean
       required:
         - project
+      type: object
+    Upgrade:
+      additionalProperties: false
+      properties:
+        deferrableUntil:
+          description: How far it can be put off.
+          format: date-time
+          type: string
+        dueAt:
+          description: When it is applied.
+          format: date-time
+          type: string
+        since:
+          description: When an upgrade was first there.
+          format: date-time
+          type: string
+        version:
+          description: What it brings.
+          examples:
+            - "18.8"
+          type: string
+      required:
+        - version
+        - since
+        - dueAt
+        - deferrableUntil
       type: object
     Window:
       additionalProperties: false
@@ -4092,6 +4135,152 @@ paths:
                 $ref: "#/components/schemas/Error"
           description: Service Unavailable
       summary: What a change would do, and whether it restarts the database, without making it
+      tags:
+        - databases
+  /api/v1/projects/{project}/databases/{database}/upgrade:
+    post:
+      operationId: apply-upgrade
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+        - description: Name of the database.
+          in: path
+          name: database
+          required: true
+          schema:
+            description: Name of the database.
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Database"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: Apply a waiting minor upgrade now, and not in the maintenance window. It restarts the database
+      tags:
+        - databases
+  /api/v1/projects/{project}/databases/{database}/upgrade/deferral:
+    post:
+      operationId: defer-upgrade
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+        - description: Name of the database.
+          in: path
+          name: database
+          required: true
+          schema:
+            description: Name of the database.
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Deferral"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Database"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: Put a waiting minor upgrade off
       tags:
         - databases
   /api/v1/projects/{project}/deleted-databases:

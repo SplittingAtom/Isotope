@@ -35,6 +35,8 @@ type Observed struct {
 	Endpoints *v1alpha1.Endpoints
 	// Recovery says how well it is backed up, or is nil when that could not be found out now.
 	Recovery *v1alpha1.RecoveryStatus
+	// Upgrade is the minor upgrade that a running database could have, or nil.
+	Upgrade *Upgrade
 }
 
 // Store is where a project's backups go. In the project's namespace, its keys are in the
@@ -71,6 +73,10 @@ type Login struct {
 	// ValidUntil is when it ends, or nil.
 	ValidUntil *time.Time
 }
+
+// Upgrade is a published version that a database does not run yet. Release tells it from others
+// of the same version.
+type Upgrade struct{ Version, Release string }
 
 // Engine runs databases of one kind. The controller tickets add to it.
 type Engine interface {

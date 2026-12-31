@@ -288,6 +288,7 @@ func TestIsotope(t *testing.T) {
 		t.Run("extensions", func(t *testing.T) { t.Parallel(); extensions(t, c) })
 	})
 	t.Run("scaling", func(t *testing.T) { scaling(t, c) })
+	t.Run("upgrades", func(t *testing.T) { upgrades(t, c) })
 }
 
 func databases(t *testing.T, c client.Client) {

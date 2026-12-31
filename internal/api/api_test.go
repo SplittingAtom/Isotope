@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -443,6 +444,75 @@ func TestAPI(t *testing.T) {
 		if a := w.must(t, "key-member", "GET", "/projects/shop/databases/mine", "", 200); a.at("storage") != "1Gi" || a.at("preset") != "small" || a.at("operation.phase") != "Succeeded" {
 			t.Error(a.text)
 		}
+	})
+
+	t.Run("a minor upgrade is put off, and applied at once", func(t *testing.T) {
+		const upgrade = "/projects/shop/databases/mine/upgrade"
+		if a := w.must(t, "key-member", "POST", upgrade, "", 409); !strings.Contains(a.text, "there is no upgrade") {
+			t.Error(a.text)
+		}
+		var catalogs v1alpha1.PostgresCatalogList
+		if err := w.kube.List(t.Context(), &catalogs); err != nil || len(catalogs.Items) != 1 {
+			t.Fatal(len(catalogs.Items), err)
+		}
+		publish := func(change func(*v1alpha1.PostgresVersion)) {
+			t.Helper()
+			catalog := &catalogs.Items[0]
+			for i := range catalog.Spec.Versions {
+				if v := &catalog.Spec.Versions[i]; v.Major == "18" {
+					change(v)
+				}
+			}
+			if err := w.kube.Update(t.Context(), catalog); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var was v1alpha1.PostgresVersion
+		publish(func(v *v1alpha1.PostgresVersion) { was, v.Version, v.Image = *v, "18.90", "example.com/postgres:18.90" })
+		var a answer
+		looks := 0
+		eventually(t, "the upgrade", func() string {
+			if looks++; looks%20 == 1 { // The controller looks by itself every minute.
+				var db v1alpha1.Database
+				if err := w.kube.Get(t.Context(), client.ObjectKey{Namespace: "iso-shop", Name: "mine"}, &db); err != nil {
+					return err.Error()
+				}
+				before := db.DeepCopy()
+				metav1.SetMetaDataAnnotation(&db.ObjectMeta, "example.com/look", strconv.Itoa(looks))
+				if err := w.kube.Patch(t.Context(), &db, client.MergeFrom(before)); err != nil {
+					return err.Error()
+				}
+			}
+			if a = w.must(t, "key-viewer", "GET", "/projects/shop/databases/mine", "", 200); a.body["upgrade"] == nil {
+				return a.text
+			}
+			return ""
+		})
+		if a.at("upgrade.version") != "18.90" {
+			t.Error(a.text)
+		}
+		limit, err := time.Parse(time.RFC3339, a.at("upgrade.deferrableUntil").(string))
+		if err != nil || limit.After(time.Now().AddDate(0, 0, 28)) {
+			t.Errorf("it can be put off until %s, %v", limit, err)
+		}
+		off := func(until time.Time) string { return `{"until":"` + until.Format(time.RFC3339) + `"}` }
+		for _, path := range []string{upgrade, upgrade + "/deferral"} {
+			w.must(t, "key-viewer", "POST", path, off(limit), 403)
+		}
+		if a := w.must(t, "key-member", "POST", upgrade+"/deferral", off(limit.Add(time.Minute)), 422); !strings.Contains(a.text, "can be put off until "+limit.Format(time.RFC3339)) {
+			t.Error(a.text)
+		}
+		a = w.must(t, "key-member", "POST", upgrade+"/deferral", off(limit), 200)
+		if got, err := time.Parse(time.RFC3339, a.at("upgradeNotBefore").(string)); err != nil || !got.Equal(limit) {
+			t.Error(a.text)
+		}
+		w.finish(t)
+		a = w.must(t, "key-owner", "POST", upgrade, "", 200)
+		if a.at("operation.type") != "minor-upgrade" || a.body["upgradeNotBefore"] != nil {
+			t.Error(a.text)
+		}
+		w.finish(t)
+		publish(func(v *v1alpha1.PostgresVersion) { *v = was })
 	})
 
 	t.Run("a database is changed, stopped and deleted", func(t *testing.T) {

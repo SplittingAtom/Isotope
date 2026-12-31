@@ -113,6 +113,9 @@ func (postgres) Validate(ctx context.Context, reader client.Reader, before, afte
 	if before != nil {
 		had = func(name string) bool { return slices.Contains(extensions(before), name) }
 	}
+	if err := checkRelease(ctx, reader, &catalog, before, after); err != nil {
+		return err
+	}
 	published, message := find(&catalog, major)
 	if message != "" && before == nil {
 		return invalid.At("spec.postgres.version", "%s", message)
@@ -198,6 +201,7 @@ func (p postgres) Reconcile(ctx context.Context, c client.Client, db *v1alpha1.D
 		}
 		return *problem, nil
 	}
+	waiting := imageFirst(cluster, running)
 	if err := own(ctx, c, db, db.Name, archive(db, store)); err != nil {
 		return engine.Observed{}, err
 	}
@@ -242,6 +246,10 @@ func (p postgres) Reconcile(ctx context.Context, c client.Client, db *v1alpha1.D
 	}
 	o, err := observe(ctx, c, db, cluster, running)
 	o.Endpoints = endpoints(db)
+	o.Upgrade = available(&catalog, db, cluster)
+	if err == nil && o.Phase == v1alpha1.PhaseReady && waiting {
+		o.Phase, o.Reason, o.Message = v1alpha1.PhasePending, "Upgrading", "The settings of the new version follow."
+	}
 	if err == nil && o.Phase == v1alpha1.PhaseStopped {
 		o.Recovery, err = recovery(ctx, c, db, running, store)
 	}
@@ -302,11 +310,13 @@ func describe(db *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, catalog 
 	if message != "" && running == nil {
 		return refuse("VersionNotPublished", "%s", message)
 	}
-	image, version := published.Image, published.Version
+	image, version, upgrades := published.Image, published.Version, false
 	if running != nil {
-		// A published minor version arrives in the maintenance window (ISO-21), and a major one by
-		// an upgrade (ISO-35). Changing the image here would do either at once.
-		image, version = running.Spec.ImageName, running.Annotations[versionAnnotation]
+		// A published minor version arrives when the database is told to take it, and a major one by
+		// an upgrade (ISO-35).
+		if upgrades = message == "" && told(db, published, running); !upgrades {
+			image, version = running.Spec.ImageName, running.Annotations[versionAnnotation]
+		}
 		if now, _, _ := strings.Cut(version, "."); now != major {
 			return refuse("MajorVersionChanged", "This database runs Postgres %s. A change to %s is a major upgrade, which is not made by changing the version.", now, major)
 		}
@@ -331,11 +341,14 @@ func describe(db *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, catalog 
 
 	var images []cnpgv1.ExtensionConfiguration
 	var preload []string
-	inUse := map[string]v1alpha1.CatalogExtension{}
+	inUse, existing := map[string]v1alpha1.CatalogExtension{}, extensionsOf(running)
+	if upgrades {
+		existing = renewed(published, running)
+	}
 	for _, name := range slices.Sorted(slices.Values(append(extensions(db), leaving...))) {
 		// As with the server's image, what runs changes in the maintenance window, and stays when
 		// the administrator takes it off the list.
-		extension, enabled := extensionsOf(running)[name]
+		extension, enabled := existing[name]
 		if !enabled {
 			var message string
 			if extension, message = offered(published, name); message != "" {

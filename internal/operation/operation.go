@@ -102,6 +102,8 @@ func TypeOf(before, after *v1alpha1.DatabaseSpec) v1alpha1.OperationType {
 		return v1alpha1.OperationStop
 	case before.State != after.State:
 		return v1alpha1.OperationStart
+	case before.Postgres != nil && after.Postgres != nil && before.Postgres.Release != after.Postgres.Release:
+		return v1alpha1.OperationMinorUpgrade
 	case before.Preset != after.Preset || before.Shape != after.Shape || before.ReadReplicas != after.ReadReplicas || before.Storage.Cmp(after.Storage) != 0:
 		return v1alpha1.OperationResize
 	}
