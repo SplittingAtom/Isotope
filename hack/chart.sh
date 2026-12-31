@@ -9,8 +9,10 @@ remove() { for name in "${clusters[@]}"; do "$bin/kind" delete cluster --name "$
 remove
 [ "${KEEP:-}" = 1 ] || trap remove EXIT
 images=()
-for name in isotope-controller isotope-api isotope-mcp; do
-  docker build -q -f build/Dockerfile --build-arg BINARY=$name -t "example.com/chart-test/$name:one" . >/dev/null
+for name in isotope-controller isotope-api isotope-mcp isotope-console; do
+  file=build/Dockerfile
+  [ $name != isotope-console ] || file=build/console.Dockerfile
+  docker build -q -f $file --build-arg BINARY=$name -t "example.com/chart-test/$name:one" . >/dev/null
   docker tag "example.com/chart-test/$name:one" "example.com/chart-test/$name:two"
   images+=("example.com/chart-test/$name:one" "example.com/chart-test/$name:two")
 done
