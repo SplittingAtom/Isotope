@@ -83,6 +83,11 @@ spec:
           readinessProbe:
             httpGet: {path: /readyz, port: http}
             periodSeconds: 5
+          # Requests still arrive for a moment after a pod is told to stop, until every node and the
+          # ingress know. Without this wait they fail, on every upgrade.
+          lifecycle:
+            preStop:
+              sleep: {seconds: 5}
           resources: {{- toYaml .values.resources | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false

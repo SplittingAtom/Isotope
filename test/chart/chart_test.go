@@ -18,6 +18,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -257,6 +259,73 @@ func (s *site) pods(t *testing.T, namespace string) []corev1.Pod {
 	return pods.Items
 }
 
+// restart restarts the parts that answer requests while clients ask without a pause, each time on a
+// new connection, by the way that an ingress outside the cluster takes.
+func (s *site) restart(t *testing.T) {
+	t.Helper()
+	want := map[string]int{"isotope-api": http.StatusUnauthorized, "isotope-mcp": http.StatusUnauthorized, "isotope-console": http.StatusOK}
+	path := map[string]string{"isotope-api": "/api/v1/me", "isotope-mcp": "/mcp", "isotope-console": "/"}
+	node := s.kubectl(t, "", "get", "nodes", "-o", `jsonpath={.items[0].status.addresses[?(@.type=="InternalIP")].address}`)
+	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	get := func(url string) (int, error) {
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+		if err != nil {
+			return 0, err
+		}
+		response, err := client.Do(request)
+		if err != nil {
+			return 0, err
+		}
+		return response.StatusCode, response.Body.Close()
+	}
+
+	stop := make(chan struct{})
+	var clients sync.WaitGroup
+	var asked, failed atomic.Int64
+	restart := []string{"-n", system, "rollout", "restart"}
+	for name, status := range want {
+		s.kubectl(t, "", "-n", system, "expose", "deployment", name, "--name=test-"+name, "--type=NodePort", "--port=80", "--target-port=http")
+		url := "http://" + net.JoinHostPort(node, s.kubectl(t, "", "-n", system, "get", "service", "test-"+name, "-o", "jsonpath={.spec.ports[0].nodePort}")) + path[name]
+		within(t, 30*time.Second, url, func() string {
+			if got, err := get(url); err != nil || got != status {
+				return fmt.Sprint(got, err)
+			}
+			return ""
+		})
+		for range 4 {
+			clients.Go(func() {
+				for {
+					select {
+					case <-stop:
+						return
+					case <-time.After(5 * time.Millisecond):
+					}
+					asked.Add(1)
+					if got, err := get(url); err != nil || got != status {
+						if failed.Add(1) <= 5 {
+							t.Errorf("%s answered %d, %v", name, got, err)
+						}
+					}
+				}
+			})
+		}
+		restart = append(restart, "deployment/"+name)
+	}
+	defer func() {
+		close(stop)
+		clients.Wait()
+		t.Logf("%d of %d requests failed", failed.Load(), asked.Load())
+		for name := range want {
+			s.kubectl(t, "", "-n", system, "delete", "service", "test-"+name)
+		}
+	}()
+	s.kubectl(t, "", restart...)
+	for name := range want {
+		s.kubectl(t, "", "-n", system, "rollout", "status", "deployment/"+name, "--timeout=180s")
+	}
+	time.Sleep(10 * time.Second) // Until the last old one is gone.
+}
+
 func TestInstall(t *testing.T) {
 	s := open(t, "isotope-chart-empty")
 
@@ -362,6 +431,7 @@ func TestInstall(t *testing.T) {
 			return ""
 		})
 	})
+	t.Run("a restart fails no request", func(t *testing.T) { s.restart(t) })
 	t.Run("nothing runs as root or writes to its image", func(t *testing.T) {
 		replicas := map[string]int{}
 		for _, pod := range append(s.pods(t, system), s.pods(t, "iso-apps")...) {
