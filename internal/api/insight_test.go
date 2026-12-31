@@ -1,0 +1,172 @@
+package api_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	corev1 "k8s.io/api/core/v1"
+)
+
+// podLogs is what the operator writes for Postgres, between lines of its own.
+func podLogs(_ context.Context, _, pod string, options *corev1.PodLogOptions) (string, error) {
+	line := func(ago time.Duration, record string) string {
+		return fmt.Sprintf(`{"level":"info","ts":%q,"logger":"postgres","msg":"record","logging_pod":%q,"record":{%s}}`, time.Now().Add(-ago).UTC().Format(time.RFC3339Nano), pod, record) + "\n"
+	}
+	if options.Container != "postgres" {
+		return "", fmt.Errorf("there is no container %q", options.Container)
+	}
+	return `{"level":"info","ts":"2026-12-31T00:00:00Z","logger":"instance-manager","msg":"of the operator"}` + "\n" +
+		line(3*time.Hour, `"error_severity":"LOG","message":"long ago"`) +
+		line(2*time.Minute, `"error_severity":"LOG","message":"checkpoint complete"`) +
+		line(time.Minute, `"error_severity":"ERROR","message":"relation \"lost\" does not exist","sql_state_code":"42P01","user_name":"cred_web","application_name":"shop","query":"alter role x password 'Hunter2' from lost"`) +
+		"not JSON\n", nil
+}
+
+// prometheus answers every query with a line for a server, or for the database as a whole.
+func (w *world) prometheus(t *testing.T) string {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
+		query, now := r.FormValue("query"), time.Now().Unix()
+		metric := map[string]string{"pod": "mine-1"}
+		if strings.HasPrefix(query, "max(") {
+			metric = map[string]string{}
+		}
+		result := []any{map[string]any{"metric": metric, "values": [][]any{{now - 60, "1.5"}, {now, "2"}}}}
+		switch {
+		case strings.Contains(query, "broken"):
+			out.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(out).Encode(map[string]string{"status": "error", "error": "it is broken"})
+			return
+		case strings.HasSuffix(r.URL.Path, "/query"):
+			result = []any{map[string]any{"metric": metric, "value": []any{now, "100"}}}
+		case strings.Contains(query, "replication_lag"):
+			result = []any{}
+		}
+		_ = json.NewEncoder(out).Encode(map[string]any{"status": "success", "data": map[string]any{"result": result}})
+	}))
+	t.Cleanup(server.Close)
+	return server.URL
+}
+
+// insight is what a viewer sees of a running database (ISO-32, ac-3).
+func insight(t *testing.T, w *world) {
+	for _, name := range []string{"mine", "broken"} {
+		w.must(t, "key-member", "POST", "/projects/shop/databases", `{"name":"`+name+`","preset":"small","storage":"1Gi","postgres":{"version":"18"}}`, 201)
+	}
+	w.finish(t)
+	const mine = "/projects/shop/databases/mine"
+
+	a := w.must(t, "key-viewer", "GET", mine+"/metrics?range=6h&points=10", "", 200)
+	var metrics struct {
+		Available   bool
+		StepSeconds int
+		Series      []struct {
+			Name  string
+			Limit float64
+			Lines []struct {
+				Instance string
+				Points   []struct{ Value float64 }
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(a.text), &metrics); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, s := range metrics.Series {
+		names = append(names, s.Name)
+		switch {
+		case s.Name == "replication-lag" && len(s.Lines) != 0, s.Name != "replication-lag" && (len(s.Lines) != 1 || len(s.Lines[0].Points) != 2 || s.Lines[0].Points[0].Value != 1.5),
+			s.Name == "storage" && s.Limit != 1<<30, s.Name == "connections" && s.Limit != 100, s.Name == "cpu" && s.Limit <= 0, s.Name == "cpu" && s.Lines[0].Instance != "mine-1":
+			t.Errorf("%+v", s)
+		}
+	}
+	if !metrics.Available || metrics.StepSeconds != 2400 || strings.Join(names, " ") != "cpu memory storage connections transactions replication-lag recoverable-window" {
+		t.Errorf("%v: %s", names, a.text)
+	}
+	if a := w.must(t, "key-viewer", "GET", "/projects/shop/databases/broken/metrics", "", 503); !strings.Contains(a.text, "Prometheus does not answer") || strings.Contains(a.text, "it is broken") {
+		t.Error(a.text)
+	}
+	w.must(t, "key-viewer", "GET", mine+"/metrics?range=1y", "", 422)
+
+	// Whatever runs there as a credential is counted, and Isotope's own statements are not.
+	var owner *pgx.Conn
+	eventually(t, "a server", func() (problem string) {
+		var err error
+		if owner, err = w.server.As(t.Context(), "mine", "", ""); err != nil {
+			problem = err.Error()
+		}
+		return problem
+	})
+	defer func() { _ = owner.Close(t.Context()) }()
+	for _, statement := range []string{"create role cred_web login password 'Hunter2'", "grant cred_web to current_user", "set role cred_web", "select 42 as of_the_shop", "select 43 as of_the_shop"} {
+		if _, err := owner.Exec(t.Context(), statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, order := range []string{"", "?order=calls", "?order=mean-time", "?order=rows&limit=100"} {
+		a := w.must(t, "key-viewer", "GET", mine+"/top-queries"+order, "", 200)
+		if !strings.Contains(a.text, `"select $1 as of_the_shop"`) || !strings.Contains(a.text, `"calls":2`) || strings.Contains(a.text, `"role":"isotope`) || strings.Contains(a.text, "Hunter2") {
+			t.Error(a.text)
+		}
+	}
+	w.must(t, "key-viewer", "GET", mine+"/top-queries?limit=1000", "", 422)
+
+	a = w.must(t, "key-viewer", "GET", mine+"/logs", "", 200)
+	for _, want := range []string{"long ago", "checkpoint complete", `relation \"lost\" does not exist`, `"code":"42P01"`, `"user":"cred_web"`, `password '***' from lost`, `"instances":["mine-1"]`} {
+		if !strings.Contains(a.text, want) {
+			t.Errorf("no %s in %s", want, a.text)
+		}
+	}
+	if strings.Contains(a.text, "Hunter2") || strings.Contains(a.text, "of the operator") {
+		t.Error(a.text)
+	}
+	if a := w.must(t, "key-viewer", "GET", mine+"/logs?severity=error", "", 200); strings.Contains(a.text, "checkpoint") || !strings.Contains(a.text, "42P01") {
+		t.Error(a.text)
+	}
+	if a := w.must(t, "key-viewer", "GET", mine+"/logs?since="+time.Now().Add(-time.Hour).UTC().Format(time.RFC3339), "", 200); strings.Contains(a.text, "long ago") || !strings.Contains(a.text, "checkpoint") {
+		t.Error(a.text)
+	}
+	if a := w.must(t, "key-viewer", "GET", mine+"/logs?instance=mine-7", "", 200); !strings.Contains(a.text, `"items":[]`) {
+		t.Error(a.text)
+	}
+
+	for _, what := range []string{"/metrics", "/top-queries", "/logs"} {
+		w.must(t, "key-outsider", "GET", mine+what, "", 404)
+	}
+	w.must(t, "key-member", "PATCH", mine, `{"state":"stopped"}`, 200)
+	w.finish(t)
+	for _, what := range []string{"/top-queries", "/logs"} {
+		if a := w.must(t, "key-viewer", "GET", mine+what, "", 409); !strings.Contains(a.text, "does not run now") {
+			t.Error(a.text)
+		}
+	}
+	w.must(t, "key-viewer", "GET", mine+"/metrics", "", 200)
+}
+
+func TestInsight(t *testing.T) {
+	w := newWorld(t)
+	w.operate(t)
+	w.must(t, "key-admin", "POST", "/object-stores", goodStore, 201)
+	eventually(t, "the store", func() string {
+		if a := w.must(t, "key-admin", "GET", "/object-stores", "", 200); !strings.Contains(a.text, `"phase":"Ready"`) {
+			return a.text
+		}
+		return ""
+	})
+	w.must(t, "key-admin", "POST", "/projects", `{"name":"shop","objectStore":"main","groups":{"owners":["Shop Leads"],"members":["Shop"],"viewers":["Support"]}}`, 201)
+	eventually(t, "the project", func() string {
+		if a := w.must(t, "key-admin", "GET", "/projects/shop", "", 200); a.at("status.phase") != "Ready" {
+			return a.text
+		}
+		return ""
+	})
+	insight(t, w)
+}

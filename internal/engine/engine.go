@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -35,6 +36,8 @@ type Observed struct {
 	Endpoints *v1alpha1.Endpoints
 	// Recovery says how well it is backed up, or is nil when that could not be found out now.
 	Recovery *v1alpha1.RecoveryStatus
+	// Backups says whether they work, or is nil when that is not known.
+	Backups *Backups
 	// Upgrade is the minor upgrade that a running database could have, or nil.
 	Upgrade *Upgrade
 	// MajorUpgrade is the last upgrade to another major version, or the one that is running. While
@@ -42,6 +45,9 @@ type Observed struct {
 	// operation fails then, the spec has to go back.
 	MajorUpgrade *v1alpha1.MajorUpgradeStatus
 }
+
+// Backups are well, or in trouble for a Reason, in one word, and with a Message for people.
+type Backups struct{ Reason, Message string }
 
 // Store is where a project's backups go. In the project's namespace, its keys are in the
 // Secret project.StoreSecret.
@@ -115,6 +121,15 @@ type Engine interface {
 	Reconcile(ctx context.Context, c client.Client, database *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, store Store, renew bool) (Observed, error)
 	// StorageUsed is how many bytes of its storage a running database uses.
 	StorageUsed(ctx context.Context, c client.Client, database *v1alpha1.Database) (int64, error)
+	// Series are what Prometheus knows about a database, once it scrapes it.
+	Series(database *v1alpha1.Database, preset v1alpha1.ComputePresetSpec) []Series
+	// TopQueries are the statements that a running database spent the most on.
+	TopQueries(ctx context.Context, c client.Client, database *v1alpha1.Database, order QueryOrder, limit int) (TopQueries, error)
+	// Logs are the latest lines of a database's log, the oldest first.
+	Logs(ctx context.Context, c client.Client, database *v1alpha1.Database, which LogQuery) ([]LogLine, error)
+	// Reads is what somebody needs to be allowed in the database's namespace for TopQueries and
+	// Logs.
+	Reads(database *v1alpha1.Database) []rbacv1.PolicyRule
 	// Role is the name that a credential has in the database.
 	Role(credential string) string
 	// Verifier makes from a password what the database keeps of it.

@@ -199,6 +199,73 @@ func TestBackups(t *testing.T) {
 		})
 	})
 
+	t.Run("backups that fail are told, and those that wait for the log", func(t *testing.T) {
+		said := func(want string) {
+			t.Helper()
+			eventually(t, "the condition "+want, func() string {
+				if err := c.Get(t.Context(), client.ObjectKeyFromObject(db), db); err != nil {
+					t.Fatal(err)
+				}
+				work := meta.FindStatusCondition(db.Status.Conditions, v1alpha1.ConditionBackups)
+				if work == nil || work.Reason != want || (work.Status == metav1.ConditionTrue) != (want == "Working") {
+					// Isotope looks once a minute, and whenever something of the database changes.
+					touched := db.DeepCopy()
+					metav1.SetMetaDataAnnotation(&touched.ObjectMeta, "example.com/touched", time.Now().String())
+					_ = c.Patch(t.Context(), touched, client.MergeFrom(db))
+					return fmt.Sprintf("%+v", work)
+				}
+				if strings.Contains(work.Message, "s3cret") {
+					t.Errorf("it repeats what the tools said: %s", work.Message)
+				}
+				return ""
+			})
+		}
+		archiving := func(status metav1.ConditionStatus, since time.Duration) {
+			t.Helper()
+			eventually(t, "the state of the log", func() string {
+				var running cnpgv1.Cluster
+				if err := c.Get(t.Context(), client.ObjectKeyFromObject(db), &running); err != nil {
+					return err.Error()
+				}
+				meta.RemoveStatusCondition(&running.Status.Conditions, string(cnpgv1.ConditionContinuousArchiving))
+				meta.SetStatusCondition(&running.Status.Conditions, metav1.Condition{Type: string(cnpgv1.ConditionContinuousArchiving), Status: status,
+					Reason: "Test", Message: "barman said s3cret", LastTransitionTime: metav1.NewTime(time.Now().Add(-since))})
+				if err := c.Status().Update(t.Context(), &running); err != nil {
+					return err.Error()
+				}
+				return ""
+			})
+		}
+		said("Working")
+		archiving(metav1.ConditionFalse, 5*time.Minute)
+		said("ArchiveFailing")
+		waiting := &v1alpha1.Backup{ObjectMeta: metav1.ObjectMeta{Namespace: db.Namespace, Name: "waiting"}, Spec: v1alpha1.BackupSpec{Database: db.Name}}
+		if err := c.Create(t.Context(), waiting); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, "the backup that waits", func() string {
+			if err := c.Get(t.Context(), client.ObjectKeyFromObject(waiting), waiting); err != nil {
+				return err.Error()
+			}
+			if waiting.Status.Phase != v1alpha1.PhasePending || !strings.Contains(message(waiting.Status.Conditions), "the object store does not take") {
+				return string(waiting.Status.Phase) + ": " + message(waiting.Status.Conditions)
+			}
+			return ""
+		})
+		archiving(metav1.ConditionTrue, 0)
+		said("Working")
+		var taken cnpgv1.Backup
+		get(t, "named.waiting", &taken)
+		taken.Status.Phase, taken.Status.Error = cnpgv1.BackupPhaseFailed, "barman said s3cret"
+		if err := c.Status().Update(t.Context(), &taken); err != nil {
+			t.Fatal(err)
+		}
+		said("BackupFailed")
+		remove(t, waiting)
+		remove(t, &taken) // Kubernetes does this, as it belongs to the other. No part of that runs here.
+		said("Working")
+	})
+
 	t.Run("a backup of a database that is gone is removed from the store", func(t *testing.T) {
 		one, two := take(t, "one", "20270102T000000"), take(t, "two", "20270103T000000")
 		if err := store.Delete(t.Context(), path+"/base/20270101T000000/backup.info"); err != nil {

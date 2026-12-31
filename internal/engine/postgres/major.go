@@ -20,6 +20,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/splittingatom/isotope/api/v1alpha1"
@@ -393,7 +394,7 @@ func (p postgres) upgraded(ctx context.Context, c client.Client, db *v1alpha1.Da
 		for _, pod := range pods.Items {
 			started = started || pod.Status.Phase != corev1.PodPending
 			if job.Status.Failed > 0 && p.logs != nil && why == "" {
-				if text, err := p.logs(ctx, pod.Namespace, pod.Name, upgradeJob); err == nil {
+				if text, err := p.logs(ctx, pod.Namespace, pod.Name, &corev1.PodLogOptions{Container: upgradeJob, TailLines: ptr.To(int64(200))}); err == nil {
 					why = verdict(text)
 				}
 			}
@@ -405,15 +406,14 @@ func (p postgres) upgraded(ctx context.Context, c client.Client, db *v1alpha1.Da
 }
 
 // PodLogs reads the end of a container's log.
-func PodLogs(cluster kubernetes.Interface) func(ctx context.Context, namespace, pod, container string) (string, error) {
-	return func(ctx context.Context, namespace, pod, container string) (string, error) {
-		lines := int64(200)
-		stream, err := cluster.CoreV1().Pods(namespace).GetLogs(pod, &corev1.PodLogOptions{Container: container, TailLines: &lines}).Stream(ctx)
+func PodLogs(cluster kubernetes.Interface) LogReader {
+	return func(ctx context.Context, namespace, pod string, options *corev1.PodLogOptions) (string, error) {
+		stream, err := cluster.CoreV1().Pods(namespace).GetLogs(pod, options).Stream(ctx)
 		if err != nil {
 			return "", err
 		}
 		defer func() { _ = stream.Close() }()
-		text, err := io.ReadAll(io.LimitReader(stream, 1<<20))
+		text, err := io.ReadAll(io.LimitReader(stream, 16<<20))
 		return string(text), err
 	}
 }

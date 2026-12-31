@@ -38,7 +38,7 @@ func TestMajorUpgrades(t *testing.T) {
 {"logger":"pg_upgrade","msg":"Checking database connection settings        fatal"}
 {"logger":"pg_upgrade","msg":"All non-template0 databases must allow connections."}
 {"logger":"pg_upgrade","msg":"Failure, exiting"}`
-	logs := func(context.Context, string, string, string) (string, error) { return refusal, nil }
+	logs := func(context.Context, string, string, *corev1.PodLogOptions) (string, error) { return refusal, nil }
 	startController(t, cluster.AsController(t), webhook.NewServer(webhook.Options{Host: cluster.Webhooks.LocalServingHost, Port: cluster.Webhooks.LocalServingPort, CertDir: cluster.Webhooks.LocalServingCertDir}),
 		func(o *controller.Options) {
 			o.Engines = engine.NewSet(postgres.New(postgres.WithConnection(server.Open), postgres.WithLogs(logs)))

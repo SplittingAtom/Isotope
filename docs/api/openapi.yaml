@@ -279,6 +279,9 @@ components:
       properties:
         backup:
           $ref: "#/components/schemas/BackupPolicy"
+        backupWarning:
+          description: What is wrong with its backups, for people. Left out while they work.
+          type: string
         canManage:
           description: Whether you may change it.
           type: boolean
@@ -661,6 +664,18 @@ components:
           minimum: 0
           type: integer
       type: object
+    Line:
+      additionalProperties: false
+      properties:
+        instance:
+          type: string
+        points:
+          items:
+            $ref: "#/components/schemas/Point"
+          type: array
+      required:
+        - points
+      type: object
     ListBackup:
       additionalProperties: false
       properties:
@@ -781,6 +796,57 @@ components:
       required:
         - items
       type: object
+    LogLine:
+      additionalProperties: false
+      properties:
+        application:
+          type: string
+        at:
+          format: date-time
+          type: string
+        code:
+          description: The SQLSTATE.
+          type: string
+        detail:
+          type: string
+        hint:
+          type: string
+        instance:
+          type: string
+        message:
+          type: string
+        severity:
+          examples:
+            - ERROR
+          type: string
+        statement:
+          description: What was run, when that is logged. Passwords are taken out.
+          type: string
+        user:
+          type: string
+      required:
+        - at
+        - instance
+        - severity
+        - message
+      type: object
+    Logs:
+      additionalProperties: false
+      properties:
+        instances:
+          description: Those in these lines.
+          items:
+            type: string
+          type: array
+        items:
+          description: The oldest first.
+          items:
+            $ref: "#/components/schemas/LogLine"
+          type: array
+      required:
+        - instances
+        - items
+      type: object
     MajorUpgrade:
       additionalProperties: false
       properties:
@@ -832,6 +898,37 @@ components:
         - email
         - administrator
         - readOnly
+      type: object
+    Metrics:
+      additionalProperties: false
+      properties:
+        available:
+          description: Whether this installation has a Prometheus to ask.
+          type: boolean
+        from:
+          format: date-time
+          type: string
+        message:
+          description: Why there is nothing, for people.
+          type: string
+        series:
+          description: Always the same ones, in the same order. One that nothing is known of has no lines.
+          items:
+            $ref: "#/components/schemas/Series"
+          type: array
+        stepSeconds:
+          description: Seconds between two points.
+          format: int64
+          type: integer
+        to:
+          format: date-time
+          type: string
+      required:
+        - available
+        - from
+        - to
+        - stepSeconds
+        - series
       type: object
     MonthPeak:
       additionalProperties: false
@@ -1387,6 +1484,19 @@ components:
         - createdAt
         - status
       type: object
+    Point:
+      additionalProperties: false
+      properties:
+        at:
+          format: date-time
+          type: string
+        value:
+          format: double
+          type: number
+      required:
+        - at
+        - value
+      type: object
     Postgres:
       additionalProperties: false
       properties:
@@ -1604,6 +1714,46 @@ components:
       required:
         - items
       type: object
+    Query:
+      additionalProperties: false
+      properties:
+        cacheHitPercent:
+          description: How much of what it read was in memory. Left out when it read nothing.
+          format: double
+          type: number
+        calls:
+          format: int64
+          type: integer
+        id:
+          type: string
+        maxMilliseconds:
+          format: double
+          type: number
+        meanMilliseconds:
+          format: double
+          type: number
+        role:
+          description: Who ran it. The role of a credential begins with cred_.
+          type: string
+        rows:
+          description: In all runs together.
+          format: int64
+          type: integer
+        text:
+          description: The statement, with placeholders for its values.
+          type: string
+        totalMilliseconds:
+          format: double
+          type: number
+      required:
+        - id
+        - text
+        - calls
+        - rows
+        - totalMilliseconds
+        - meanMilliseconds
+        - maxMilliseconds
+      type: object
     Quota:
       additionalProperties: false
       properties:
@@ -1709,6 +1859,37 @@ components:
         - createdAt
         - status
       type: object
+    Series:
+      additionalProperties: false
+      properties:
+        limit:
+          description: What the values cannot go above, for each instance.
+          format: double
+          type: number
+        lines:
+          description: One for each instance, or a single one for the whole database.
+          items:
+            $ref: "#/components/schemas/Line"
+          type: array
+        name:
+          enum:
+            - cpu
+            - memory
+            - storage
+            - connections
+            - transactions
+            - replication-lag
+            - recoverable-window
+          type: string
+        unit:
+          examples:
+            - bytes
+          type: string
+      required:
+        - name
+        - unit
+        - lines
+      type: object
     Settings:
       additionalProperties: false
       properties:
@@ -1788,6 +1969,20 @@ components:
           type: boolean
       required:
         - project
+      type: object
+    TopQueries:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/Query"
+          type: array
+        since:
+          description: When counting began.
+          format: date-time
+          type: string
+      required:
+        - items
       type: object
     Upgrade:
       additionalProperties: false
@@ -4353,6 +4548,112 @@ paths:
       summary: Replace the password in the role and in the Secret. The application uses it from its next start
       tags:
         - credentials
+  /api/v1/projects/{project}/databases/{database}/logs:
+    get:
+      operationId: list-logs
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+        - description: Name of the database.
+          in: path
+          name: database
+          required: true
+          schema:
+            description: Name of the database.
+            type: string
+        - description: Only this server, such as orders-1.
+          explode: false
+          in: query
+          name: instance
+          schema:
+            description: Only this server, such as orders-1.
+            type: string
+        - description: The least serious lines to have.
+          explode: false
+          in: query
+          name: severity
+          schema:
+            default: all
+            description: The least serious lines to have.
+            enum:
+              - all
+              - warning
+              - error
+            type: string
+        - description: Only later lines.
+          explode: false
+          in: query
+          name: since
+          schema:
+            description: Only later lines.
+            format: date-time
+            type: string
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 200
+            format: int64
+            maximum: 1000
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Logs"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: What a database logged recently. Older lines are in the cluster's log system, if it has one
+      tags:
+        - databases
   /api/v1/projects/{project}/databases/{database}/major-upgrade:
     post:
       operationId: upgrade-database
@@ -4427,6 +4728,98 @@ paths:
                 $ref: "#/components/schemas/Error"
           description: Service Unavailable
       summary: "Upgrade a database to another major version. It is backed up, and then does not serve until the upgrade is over. If that fails, it runs the version it had, with its data as it was. There is no way back in place after it succeeded: the database as it was before can be restored as a new one, without what was written since, until those backups expire"
+      tags:
+        - databases
+  /api/v1/projects/{project}/databases/{database}/metrics:
+    get:
+      operationId: get-metrics
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+        - description: Name of the database.
+          in: path
+          name: database
+          required: true
+          schema:
+            description: Name of the database.
+            type: string
+        - explode: false
+          in: query
+          name: range
+          schema:
+            default: 1h
+            enum:
+              - 1h
+              - 6h
+              - 24h
+              - 7d
+            type: string
+        - description: How many points each line has at most.
+          explode: false
+          in: query
+          name: points
+          schema:
+            default: 120
+            description: How many points each line has at most.
+            format: int64
+            maximum: 500
+            minimum: 2
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Metrics"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: CPU, memory, storage, connections, transactions, replication lag and the recoverable window of a database over time
       tags:
         - databases
   /api/v1/projects/{project}/databases/{database}/personal-credentials:
@@ -4579,6 +4972,96 @@ paths:
                 $ref: "#/components/schemas/Error"
           description: Service Unavailable
       summary: What a change would do, and whether it restarts the database, without making it
+      tags:
+        - databases
+  /api/v1/projects/{project}/databases/{database}/top-queries:
+    get:
+      operationId: list-top-queries
+      parameters:
+        - description: Name of the project.
+          in: path
+          name: project
+          required: true
+          schema:
+            description: Name of the project.
+            type: string
+        - description: Name of the database.
+          in: path
+          name: database
+          required: true
+          schema:
+            description: Name of the database.
+            type: string
+        - explode: false
+          in: query
+          name: order
+          schema:
+            default: total-time
+            enum:
+              - total-time
+              - mean-time
+              - calls
+              - rows
+            type: string
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 20
+            format: int64
+            maximum: 100
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TopQueries"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal Server Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service Unavailable
+      summary: The statements a database spent the most on
       tags:
         - databases
   /api/v1/projects/{project}/databases/{database}/upgrade:

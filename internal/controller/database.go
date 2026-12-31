@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"time"
 
+	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -39,6 +42,8 @@ type databaseReconciler struct {
 	settings   settings.Source
 	// clock is for tests.
 	clock func() time.Time
+	// reader is the API server.
+	reader rbacv1.Subject
 }
 
 func (r *databaseReconciler) setup(manager ctrl.Manager) error {
@@ -101,6 +106,13 @@ func (r *databaseReconciler) Reconcile(ctx context.Context, request ctrl.Request
 	db.Status.Version, db.Status.Instances, db.Status.ReadyInstances = seen.Version, seen.Instances, seen.ReadyInstances
 	if seen.Recovery != nil {
 		db.Status.Recovery = seen.Recovery
+	}
+	if b := seen.Backups; b != nil {
+		work := metav1.Condition{Type: v1alpha1.ConditionBackups, Status: metav1.ConditionTrue, Reason: "Working", Message: "The database is backed up.", ObservedGeneration: db.Generation}
+		if b.Reason != "" {
+			work.Status, work.Reason, work.Message = metav1.ConditionFalse, b.Reason, b.Message
+		}
+		meta.SetStatusCondition(&db.Status.Conditions, work)
 	}
 	if seen.Endpoints != nil {
 		db.Status.Endpoints = seen.Endpoints
@@ -262,6 +274,9 @@ func (r *databaseReconciler) run(ctx context.Context, db *v1alpha1.Database) (en
 	}
 	open, err := r.windowOpen(ctx, db)
 	if err != nil {
+		return engine.Observed{}, err
+	}
+	if err := r.let(ctx, db, e); err != nil {
 		return engine.Observed{}, err
 	}
 	return e.Reconcile(ctx, r.Client, db, preset.Spec, store, open)

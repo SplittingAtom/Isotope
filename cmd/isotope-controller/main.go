@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -33,7 +34,7 @@ func main() {
 	var certificates string
 	var port int
 	own := postgres.History{Instances: 2, Storage: resource.MustParse("5Gi")}
-	var makeHistory bool
+	var makeHistory, monitoring bool
 	os.Exit(process.Main("isotope-controller", process.Binary{
 		Flags: func(flags *flag.FlagSet) {
 			flags.StringVar(&options.Namespace, "namespace", cmp.Or(os.Getenv("POD_NAMESPACE"), "isotope-system"), "namespace Isotope runs in")
@@ -50,6 +51,19 @@ func main() {
 			flags.StringVar(&external.Domain, "external-domain", "", "domain below which databases have a name outside the cluster, all of it leading to Traefik; empty to offer no access from outside")
 			number(flags, "external-port", 1, &external.Port, "port that clients outside the cluster connect to")
 			flags.StringVar(&external.EntryPoint, "external-entry-point", "websecure", "what Traefik calls that port")
+			flags.BoolVar(&monitoring, "monitoring", false, "have the cluster's Prometheus scrape every database, by the resource types of the Prometheus Operator")
+			flags.StringVar(&options.MetricsAddress, "metrics-address", "", "address to serve the controller's own metrics at, such as :8081; empty for nowhere")
+			flags.Func("project-namespace-label", "label for the namespace of every project, as name=value; can be repeated", func(value string) error {
+				name, is, ok := strings.Cut(value, "=")
+				if !ok || name == "" {
+					return errors.New("give a label such as example.com/monitoring=true")
+				}
+				if options.NamespaceLabels == nil {
+					options.NamespaceLabels = map[string]string{}
+				}
+				options.NamespaceLabels[name] = is
+				return nil
+			})
 			options.Limits = settings.Installed()
 			limits := &options.Limits
 			number(flags, "max-retention-days", 1, limits.MaxRetentionDays, "most days a database's backups can be kept, until an administrator sets it")
@@ -95,7 +109,11 @@ func main() {
 			if err != nil {
 				return process.Work{}, err
 			}
-			options.Engines = engine.NewSet(postgres.New(postgres.WithExternal(external), postgres.WithLogs(postgres.PodLogs(pods))))
+			with := []postgres.Option{postgres.WithExternal(external), postgres.WithLogs(postgres.PodLogs(pods))}
+			if monitoring {
+				with = append(with, postgres.WithMonitoring())
+			}
+			options.Engines = engine.NewSet(postgres.New(with...))
 			var records *history.Store
 			connection := os.Getenv("ISOTOPE_HISTORY_DATABASE_URL")
 			if makeHistory {

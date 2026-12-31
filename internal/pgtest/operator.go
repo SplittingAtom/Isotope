@@ -3,7 +3,6 @@ package pgtest
 import (
 	"context"
 	"errors"
-	"slices"
 	"sync"
 	"testing"
 
@@ -103,7 +102,7 @@ func (o *Operator) make(ctx context.Context, c client.Client, db *v1alpha1.Datab
 	if err := run(ctx, server, "postgres", []string{"create role " + name, "create database " + name + " owner " + name, "revoke all on database " + name + " from public"}); err != nil {
 		return err
 	}
-	if err := run(ctx, server, inside, append(slices.Clone(statements), "alter role isotope login password '"+password+"'")); err != nil {
+	if err := run(ctx, server, inside, append(append([]string{"create extension pg_stat_statements"}, statements...), "alter role isotope login password '"+password+"'")); err != nil {
 		return err
 	}
 	o.servers[db.Name] = server

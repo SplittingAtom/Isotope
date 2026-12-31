@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -17,6 +18,7 @@ import (
 
 	cnpgv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 	"github.com/jackc/pgx/v5"
+	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -58,8 +60,10 @@ const (
 type postgres struct {
 	dial func(ctx context.Context, network, address string) (net.Conn, error)
 	open func(ctx context.Context, c client.Client, db *v1alpha1.Database, address string) (*pgx.Conn, error)
-	// logs reads the log of a container, or is nil. Only that of an upgrade is read.
-	logs func(ctx context.Context, namespace, pod, container string) (string, error)
+	// logs reads the log of a container, or is nil.
+	logs LogReader
+	// monitored is whether to have Prometheus scrape every database.
+	monitored bool
 	// external is how databases are reached from outside, if at all.
 	external External
 }
@@ -77,10 +81,18 @@ func WithConnection(open func(ctx context.Context, c client.Client, db *v1alpha1
 	return func(p *postgres) { p.open = open }
 }
 
-// WithLogs lets the engine say why an upgrade failed, in the words of Postgres.
-func WithLogs(read func(ctx context.Context, namespace, pod, container string) (string, error)) Option {
+// LogReader reads the log of a container.
+type LogReader func(ctx context.Context, namespace, pod string, options *corev1.PodLogOptions) (string, error)
+
+// WithLogs lets the engine read the logs of databases, and say why an upgrade failed in the words
+// of Postgres.
+func WithLogs(read LogReader) Option {
 	return func(p *postgres) { p.logs = read }
 }
+
+// WithMonitoring has Prometheus scrape every database. The cluster needs the resource types of the
+// Prometheus Operator for it.
+func WithMonitoring() Option { return func(p *postgres) { p.monitored = true } }
 
 // New returns the Postgres engine.
 func New(options ...Option) engine.Engine {
@@ -96,7 +108,9 @@ func New(options ...Option) engine.Engine {
 
 func (postgres) Name() v1alpha1.EngineName { return v1alpha1.EnginePostgres }
 
-func (postgres) AddToScheme(scheme *runtime.Scheme) error { return cnpgv1.AddToScheme(scheme) }
+func (postgres) AddToScheme(scheme *runtime.Scheme) error {
+	return errors.Join(cnpgv1.AddToScheme(scheme), monitoringv1.AddToScheme(scheme))
+}
 
 func (postgres) Owns() []client.Object {
 	return []client.Object{&cnpgv1.Cluster{}, &cnpgv1.Database{}, &cnpgv1.Pooler{}, &cnpgv1.ScheduledBackup{}}
@@ -244,6 +258,11 @@ func (p postgres) run(ctx context.Context, c client.Client, db *v1alpha1.Databas
 	if err := own(ctx, c, db, db.Name, archive(db, store)); err != nil {
 		return engine.Observed{}, err
 	}
+	if p.monitored {
+		if err := own(ctx, c, db, db.Name, monitor(db)); err != nil {
+			return engine.Observed{}, err
+		}
+	}
 	if running != nil && db.Spec.State == v1alpha1.StateStopped && running.Annotations[hibernationAnnotation] != "on" {
 		// One that does not answer is stopped all the same.
 		if at, err := p.Mark(ctx, c, db, false); err == nil {
@@ -295,6 +314,9 @@ func (p postgres) run(ctx context.Context, c client.Client, db *v1alpha1.Databas
 		o.Message = "The database runs and cannot be reached from outside the cluster, because Traefik's resource definitions (traefik.io) are not installed."
 	}
 	o.Upgrade = available(&catalog, db, cluster)
+	if err == nil && running != nil && db.Spec.State != v1alpha1.StateStopped {
+		o.Backups, err = backupsOf(ctx, c, db, running, time.Now())
+	}
 	if err == nil && o.Phase == v1alpha1.PhaseReady && waiting {
 		o.Phase, o.Reason, o.Message = v1alpha1.PhasePending, "Upgrading", "The settings of the new version follow."
 	}

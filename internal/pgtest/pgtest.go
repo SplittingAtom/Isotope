@@ -57,7 +57,7 @@ func start(t *testing.T, access, password string) (string, error) {
 	}
 	// Reachable from this machine only, and gone after the test, so its password is no secret.
 	id, err := docker("run", "-d", "--rm", "--tmpfs", "/var/lib/postgresql", "-e", access, "-p", "127.0.0.1::5432", image,
-		"-c", "archive_mode=on", "-c", "archive_command=true") // As a database has it that is backed up.
+		"-c", "archive_mode=on", "-c", "archive_command=true", "-c", "shared_preload_libraries=pg_stat_statements") // As a database has it.
 	if err != nil {
 		return "", err
 	}

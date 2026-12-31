@@ -12,6 +12,8 @@ plugin=https://github.com/cloudnative-pg/plugin-barman-cloud/releases/download/v
 plugin_sha256=aee614683892dd4b44ff9f7afaca55254f1c28de17abbaa0552bf2e1228f7155
 traefik=https://raw.githubusercontent.com/traefik/traefik/v3.8.1/docs/content/reference/dynamic-configuration/kubernetes-crd-definition-v1.yml
 traefik_sha256=bd5d1fe7fd51d2c16c03fb102b13c83f6e0286d76ab5d0d6d097445c4133a483
+prometheus=https://github.com/prometheus-operator/prometheus-operator/releases/download/v0.95.2/bundle.yaml
+prometheus_sha256=4bc269572c7b0a6849a6933eef2843bf2a0eaa6e55eb5d7b185efe1d2dc44335
 export KUBECONFIG=$bin/e2e.kubeconfig
 
 ready=''
@@ -59,21 +61,32 @@ for side in client:barman-cloud-client server:barman-cloud; do
 done
 install "$plugin" $plugin_sha256
 install "$traefik" $traefik_sha256
+install "$prometheus" $prometheus_sha256
 kubectl apply --server-side --force-conflicts -f config/crd >/dev/null
 kubectl create priorityclass isotope-database --value=0 --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl create namespace isotope-system --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+kubectl label namespace isotope-system splittingatom.io/monitoring=true --overwrite >/dev/null
 kubectl create namespace iso-store --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl -n iso-store get secret object-store >/dev/null 2>&1 || kubectl -n iso-store create secret generic object-store \
   --from-literal=ACCESS_KEY_ID="e2e$(openssl rand -hex 8)" --from-literal=SECRET_ACCESS_KEY="$(openssl rand -hex 20)" >/dev/null
-kubectl apply -f test/e2e/rustfs.yaml -f test/e2e/traefik.yaml >/dev/null
-for deployment in cnpg-system/cnpg-controller-manager cnpg-system/barman-cloud iso-store/rustfs iso-traefik/traefik; do
+kubectl apply -f test/e2e/rustfs.yaml -f test/e2e/traefik.yaml -f test/e2e/prometheus.yaml >/dev/null
+# The controller runs on this machine, which the pods reach as the gateway of their network.
+machine=$(docker network inspect kind -f '{{range .IPAM.Config}}{{println .Gateway}}{{end}}' | grep -m1 -F .)
+kubectl apply -f - >/dev/null <<Y
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: ScrapeConfig
+metadata: {name: isotope-controller, namespace: iso-monitoring}
+spec: {staticConfigs: [{targets: ["$machine:18081"]}]}
+Y
+for deployment in cnpg-system/cnpg-controller-manager cnpg-system/barman-cloud iso-store/rustfs iso-traefik/traefik default/prometheus-operator; do
   kubectl -n "${deployment%/*}" rollout status "deploy/${deployment#*/}" --timeout=180s
 done
 kubectl -n iso-store wait --for=condition=complete job/create-bucket --timeout=120s >/dev/null
 # An address that both the pods and the tests on this machine can use.
-E2E_STORE=http://$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}'):30900
+node_address=$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
+E2E_STORE=http://$node_address:30900 E2E_PROMETHEUS=http://$node_address:30909
 key() { kubectl -n iso-store get secret object-store -o jsonpath="{.data.$1}" | base64 -d; }
 E2E_ACCESS_KEY_ID=$(key ACCESS_KEY_ID) E2E_SECRET_ACCESS_KEY=$(key SECRET_ACCESS_KEY)
-export E2E_STORE E2E_ACCESS_KEY_ID E2E_SECRET_ACCESS_KEY
+export E2E_STORE E2E_PROMETHEUS E2E_ACCESS_KEY_ID E2E_SECRET_ACCESS_KEY
 ready=1
 go test -tags e2e -count=1 -timeout 45m -v "$@" ./test/e2e

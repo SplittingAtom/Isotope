@@ -21,6 +21,10 @@ const ConditionReady = "Ready"
 // nearly full, with what is done about it.
 const ConditionStorage = "StorageSufficient"
 
+// ConditionBackups says whether a database is being backed up as it should. It is false when the
+// last backup failed or the log does not reach the object store, with what to do about it.
+const ConditionBackups = "BackupsWork"
+
 // Phase sums up a resource in one word. New phases can be added, so a client shows one it
 // does not know as it is.
 type Phase string

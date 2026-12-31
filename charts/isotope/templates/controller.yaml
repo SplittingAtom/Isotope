@@ -7,8 +7,16 @@
   (printf "--max-retention-days=%v" $c.maxRetentionDays) (printf "--credential-hours=%v" $c.credentialHours) (printf "--max-credential-hours=%v" $c.maxCredentialHours) (printf "--max-upgrade-deferral-days=%v" $c.maxUpgradeDeferralDays)
   (printf "--keep-audit-days=%v" $c.keepAuditDays) (printf "--keep-operations-days=%v" $c.keepOperationsDays) (printf "--log-operations=%v" $c.logOperations)
   (printf "--external-domain=%v" .Values.external.domain) (printf "--external-port=%v" .Values.external.port) (printf "--external-entry-point=%v" .Values.external.entryPoint) }}
+{{- $ports := list (dict "name" "http" "containerPort" 8080) (dict "name" "admission" "containerPort" 9443) }}
+{{- if .Values.monitoring.enabled }}
+{{- $args = concat $args (list "--monitoring" "--metrics-address=:8081") }}
+{{- range $name, $value := .Values.monitoring.namespaceLabels }}
+{{- $args = append $args (printf "--project-namespace-label=%s=%v" $name $value) }}
+{{- end }}
+{{- $ports = append $ports (dict "name" "metrics" "containerPort" 8081) }}
+{{- end }}
 {{ include "isotope.deployment" (dict "root" . "name" "controller" "values" $c "args" $args
-  "ports" (list (dict "name" "http" "containerPort" 8080) (dict "name" "admission" "containerPort" 9443))
+  "ports" $ports
   "mounts" (list (dict "name" "certificates" "mountPath" "/certificates" "readOnly" true))
   "volumes" (list (dict "name" "certificates" "secret" (dict "secretName" "isotope-admission-tls")))) }}
 ---
