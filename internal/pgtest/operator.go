@@ -87,7 +87,11 @@ func (o *Operator) make(ctx context.Context, c client.Client, db *v1alpha1.Datab
 	if err != nil {
 		return err
 	}
-	server, name := StartWithPasswords(o.t), pgx.Identifier{db.Name}.Sanitize() //nolint:contextcheck // It lasts as long as the test, not as this request.
+	server, err := startWithPasswords(o.t) //nolint:contextcheck // It lasts as long as the test, not as this request.
+	if err != nil {
+		return err
+	}
+	name := pgx.Identifier{db.Name}.Sanitize()
 	if err := run(ctx, server, "postgres", []string{"create role " + name, "create database " + name + " owner " + name, "revoke all on database " + name + " from public"}); err != nil {
 		return err
 	}

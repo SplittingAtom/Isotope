@@ -11,6 +11,7 @@ import { ProjectsPage } from "./pages/admin/projects";
 import { SizesPage } from "./pages/admin/sizes";
 import { StoresPage } from "./pages/admin/stores";
 import { UsagePage } from "./pages/admin/usage";
+import { AgentsPage } from "./pages/agents";
 import { CreatePage } from "./pages/create";
 import { DatabasePage } from "./pages/database/database";
 import { OverviewPage } from "./pages/database/overview";
@@ -45,6 +46,7 @@ export const routes: RouteObject[] = [
           { path: "usage", element: <UsagePage /> },
         ],
       },
+      { path: "/agents", element: <AgentsPage /> },
       { path: "/setup", element: <SetupPage /> },
       { path: "/create", element: <CreatePage /> },
       {

@@ -22,6 +22,9 @@ export type CatalogExtension = Schemas["CatalogExtension"];
 export type PresetSize = Schemas["PresetSize"];
 export type Parameter = Schemas["Parameter"];
 export type Limits = Schemas["Limits"];
+export type Token = Schemas["Token"];
+export type NewToken = Schemas["NewToken"];
+export type IssuedToken = Schemas["IssuedToken"];
 export type Usage = Schemas["Usage"];
 export type Amounts = Schemas["Amounts"];
 

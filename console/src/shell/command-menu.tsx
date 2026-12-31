@@ -1,6 +1,6 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { Command } from "cmdk";
-import { Database as DatabaseIcon, Folder, Search, Settings } from "lucide-react";
+import { Bot, Database as DatabaseIcon, Folder, Search, Settings } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import type { Database, Project } from "../api/client";
@@ -59,6 +59,10 @@ export function CommandMenu({ projects, databases, administrator }: { projects: 
                 <Command.Item value="all projects" className={item} onSelect={() => go("/")}>
                   <Folder aria-hidden />
                   All projects
+                </Command.Item>
+                <Command.Item value="agents and access tokens" className={item} onSelect={() => go("/agents")}>
+                  <Bot aria-hidden />
+                  Agents and access tokens
                 </Command.Item>
                 {projects.map(({ name }) => (
                   <Command.Item key={name} value={`project ${name}`} className={item} onSelect={() => go(`/projects/${name}`)}>
