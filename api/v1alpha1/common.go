@@ -6,6 +6,10 @@ import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 // missing when it is not true.
 const ConditionReady = "Ready"
 
+// ConditionStorage says whether a database has enough storage. It is false when the storage is
+// nearly full, with what is done about it.
+const ConditionStorage = "StorageSufficient"
+
 // Phase sums up a resource in one word. New phases can be added, so a client shows one it
 // does not know as it is.
 type Phase string

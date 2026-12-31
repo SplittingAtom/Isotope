@@ -116,6 +116,16 @@ longest that any one writer went without a commit, over five rounds. An ordinary
 - **A pod that has just started is refused for a moment**, until the network policy knows its
   address. An application has to try again when it starts.
 
+## Growing the storage of a running database (ISO-16)
+
+`growth.sh` grew a pair from 1Gi to 2Gi on the shared cluster's default storage on 2026-12-30, in a
+namespace that it deletes again. Both volumes reported their new size after 63 seconds, and the file
+system in each had grown with them. Neither server restarted, and a writer went without a commit for
+at most 0.9 seconds.
+
+The operator asks for the larger volumes and then says that all is well, also while they are not
+there or when the storage class cannot enlarge a volume at all. Isotope compares the volumes itself.
+
 ## Backups with RustFS (ISO-5)
 
 `build.sh`, `verify.sh`, `restore.sh` and `expiry.sh` together prove an object store: continuous

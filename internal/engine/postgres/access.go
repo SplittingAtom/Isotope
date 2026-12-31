@@ -65,7 +65,7 @@ func firstSQL(owner string) []string {
 	statements := []string{
 		"CREATE ROLE " + manager + " NOLOGIN CREATEROLE",
 		"GRANT " + identifier(owner) + " TO " + manager + " WITH ADMIN TRUE, INHERIT TRUE, SET TRUE",
-		"GRANT pg_signal_backend TO " + manager,
+		"GRANT pg_signal_backend, pg_monitor TO " + manager,
 	}
 	for _, setting := range quiet {
 		statements = append(statements, "GRANT SET ON PARAMETER "+setting[0]+" TO "+manager)
@@ -91,7 +91,7 @@ func (postgres) manage(ctx context.Context, c client.Client, db *v1alpha1.Databa
 	return own(ctx, c, db, db.Name, &cnpgv1.DatabaseRole{ObjectMeta: metav1.ObjectMeta{Name: managerName(db), Namespace: db.Namespace}, Spec: cnpgv1.DatabaseRoleSpec{
 		ClusterRef: corev1.LocalObjectReference{Name: db.Name}, ReclaimPolicy: cnpgv1.DatabaseRoleReclaimRetain,
 		RoleConfiguration: cnpgv1.RoleConfiguration{Name: manager, Login: true, CreateRole: true, ConnectionLimit: -1,
-			InRoles: []string{db.Name, "pg_signal_backend"}, PasswordSecret: &cnpgv1.LocalObjectReference{Name: managerName(db)}},
+			InRoles: []string{db.Name, "pg_signal_backend", "pg_monitor"}, PasswordSecret: &cnpgv1.LocalObjectReference{Name: managerName(db)}},
 	}})
 }
 

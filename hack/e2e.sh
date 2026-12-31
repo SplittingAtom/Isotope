@@ -50,4 +50,4 @@ E2E_STORE=http://$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(
 key() { kubectl -n iso-store get secret object-store -o jsonpath="{.data.$1}" | base64 -d; }
 E2E_ACCESS_KEY_ID=$(key ACCESS_KEY_ID) E2E_SECRET_ACCESS_KEY=$(key SECRET_ACCESS_KEY)
 export E2E_STORE E2E_ACCESS_KEY_ID E2E_SECRET_ACCESS_KEY
-go test -tags e2e -count=1 -timeout 20m -v "$@" ./test/e2e
+go test -tags e2e -count=1 -timeout 30m -v "$@" ./test/e2e

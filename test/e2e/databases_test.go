@@ -141,7 +141,14 @@ func start(t *testing.T) client.Client {
 	})
 	bigger := tiny.DeepCopy()
 	bigger.Name, bigger.Spec.Memory, bigger.Spec.Postgres.SharedBuffers = "bigger", *q("512Mi"), *q("96Mi")
-	for _, preset := range []*v1alpha1.ComputePreset{tiny, bigger} {
+	// The two that P0 measured a resize with (docs/p0/switchover.sh). The first is as small as the
+	// smallest preset of a new installation. With a tenth of a CPU, as above, a server takes seconds
+	// just to be promoted.
+	half := &v1alpha1.ComputePreset{ObjectMeta: metav1.ObjectMeta{Name: "half"}, Spec: v1alpha1.ComputePresetSpec{CPU: *q("500m"), Memory: *q("1Gi"),
+		Postgres: v1alpha1.PostgresPreset{SharedBuffers: *q("256Mi"), EffectiveCacheSize: *q("768Mi"), WorkMem: *q("4Mi"), MaintenanceWorkMem: *q("64Mi"), MaxConnections: 100}}}
+	halfMore := half.DeepCopy()
+	halfMore.Name, halfMore.Spec.Memory, halfMore.Spec.Postgres.SharedBuffers = "half-more", *q("1536Mi"), *q("384Mi")
+	for _, preset := range []*v1alpha1.ComputePreset{tiny, bigger, half, halfMore} {
 		if err := c.Create(t.Context(), preset); client.IgnoreAlreadyExists(err) != nil {
 			t.Fatal(err)
 		}
@@ -248,7 +255,8 @@ func sql(t *testing.T, name, statements string) (string, error) {
 }
 
 // TestIsotope shares one controller and one project. Its parts run side by side, each with
-// databases of its own.
+// databases of its own. The one that measures how long clients cannot write runs by itself: beside
+// the others on a small machine, a client can wait 20 seconds for a processor.
 func TestIsotope(t *testing.T) {
 	c := start(t)
 	t.Run("parts", func(t *testing.T) {
@@ -259,6 +267,7 @@ func TestIsotope(t *testing.T) {
 		t.Run("parameters", func(t *testing.T) { t.Parallel(); parameters(t, c) })
 		t.Run("extensions", func(t *testing.T) { t.Parallel(); extensions(t, c) })
 	})
+	t.Run("scaling", func(t *testing.T) { scaling(t, c) })
 }
 
 func databases(t *testing.T, c client.Client) {

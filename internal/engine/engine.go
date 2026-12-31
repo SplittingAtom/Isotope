@@ -29,6 +29,8 @@ type Observed struct {
 	Version string
 	// Instances that should run, and that are ready.
 	Instances, ReadyInstances int32
+	// StorageFull is set when the database does not run because its storage is full.
+	StorageFull bool
 	// Endpoints of the database, which never change (S4).
 	Endpoints *v1alpha1.Endpoints
 	// Recovery says how well it is backed up, or is nil when that could not be found out now.
@@ -95,6 +97,8 @@ type Engine interface {
 	// far that is. Something wrong that a person has to put right is a Failed phase and not an
 	// error.
 	Reconcile(ctx context.Context, c client.Client, database *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, store Store) (Observed, error)
+	// StorageUsed is how many bytes of its storage a running database uses.
+	StorageUsed(ctx context.Context, c client.Client, database *v1alpha1.Database) (int64, error)
 	// Role is the name that a credential has in the database.
 	Role(credential string) string
 	// Verifier makes from a password what the database keeps of it.

@@ -93,6 +93,7 @@ func (r *databaseReconciler) Reconcile(ctx context.Context, request ctrl.Request
 	if seen.Endpoints != nil {
 		db.Status.Endpoints = seen.Endpoints
 	}
+	r.measure(ctx, &db, seen)
 	if !equality.Semantic.DeepEqual(*before, db.Status) {
 		statusErr := r.Status().Update(ctx, &db)
 		if apierrors.IsConflict(statusErr) {
@@ -103,6 +104,9 @@ func (r *databaseReconciler) Reconcile(ctx context.Context, request ctrl.Request
 		}
 	}
 	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if err := r.grow(ctx, &db); err != nil {
 		return ctrl.Result{}, err
 	}
 	switch seen.Phase {
