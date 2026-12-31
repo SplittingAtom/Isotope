@@ -211,7 +211,35 @@ func (s *server) of(who *caller) *sdk.Server {
 	for _, t := range tools {
 		t.add(s, out, who)
 	}
+	out.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
+		return func(ctx context.Context, method string, r sdk.Request) (sdk.Result, error) {
+			answer, err := next(ctx, method, r)
+			if list, ok := answer.(*sdk.ListToolsResult); ok && err == nil {
+				s.tellLimits(ctx, who, list.Tools)
+			}
+			return answer, err
+		}
+	})
 	return out
+}
+
+// tellLimits says in the description of the tools that run SQL what the limits are now. They are
+// the administrator's to change. The tools were made for this request, so nobody else has them.
+func (s *server) tellLimits(ctx context.Context, who *caller, list []*sdk.Tool) {
+	var found struct {
+		InForce struct{ SQLMaxRows, SQLTimeoutSeconds int }
+	}
+	said := " Rows, time and size are limited."
+	if err := s.ask(ctx, who, http.MethodGet, "/settings", nil, &found); err != nil {
+		s.log.WarnContext(ctx, "the limits are not known", "error", err)
+	} else if l := found.InForce; l.SQLMaxRows > 0 && l.SQLTimeoutSeconds > 0 {
+		said = fmt.Sprintf(" At most %d rows and 4 MiB are returned, and a statement is stopped after %d seconds.", l.SQLMaxRows, l.SQLTimeoutSeconds)
+	}
+	for _, t := range list {
+		if t.Name == "run_sql" || t.Name == "run_sql_write" {
+			t.Description += said + " An answer that was cut short has truncated set, and a message that says where."
+		}
+	}
 }
 
 // tool is one tool. Changing ones are refused in read-only mode.

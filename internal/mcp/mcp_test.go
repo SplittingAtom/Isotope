@@ -194,3 +194,39 @@ func TestACopyAnswersWithTheOperationOfTheNewDatabase(t *testing.T) {
 		t.Errorf("got %v, %v", r, err)
 	}
 }
+
+func TestTheLimitsOfSQLAreToldAsTheyAre(t *testing.T) {
+	settings := `{"inForce":{"sqlMaxRows":250,"sqlTimeoutSeconds":12}}`
+	at := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/me":
+			_, _ = io.WriteString(w, `{}`)
+		case "/api/v1/settings":
+			if settings == "" {
+				w.WriteHeader(http.StatusInternalServerError)
+			}
+			_, _ = io.WriteString(w, settings)
+		default:
+			t.Errorf("the API was asked for %s", r.URL)
+		}
+	}, false)
+	for _, want := range []string{"At most 250 rows and 4 MiB are returned, and a statement is stopped after 12 seconds.", "At most 5 rows", "Rows, time and size are limited."} {
+		// Every connection asks anew.
+		list, err := connect(t, at, bearer{"Authorization", "Bearer x"}).ListTools(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		told := 0
+		for _, tool := range list.Tools {
+			if strings.Contains(tool.Description, want) {
+				told++
+			}
+		}
+		if told != 2 {
+			t.Errorf("%d tools say %q", told, want)
+		}
+		if settings = `{"inForce":{"sqlMaxRows":5,"sqlTimeoutSeconds":12}}`; strings.Contains(want, "At most 5 ") {
+			settings = ""
+		}
+	}
+}

@@ -189,9 +189,9 @@ var tools = []tool{
 		}) (any, error) {
 			return c.get(ctx, in.path("schema")+asked("schema", in.Schema, "table", in.Table))
 		}),
-	define("run_sql", reads, "Run one statement of SQL that reads, such as SELECT or EXPLAIN, and get its rows. It cannot change anything. Rows and time are limited, and an answer that was cut short has truncated set. Every statement is recorded with the person you act for.",
+	define("run_sql", reads, "Run one statement of SQL that reads, such as SELECT or EXPLAIN, and get its rows. It cannot change anything. Every statement is recorded with the person you act for.",
 		func(ctx context.Context, c *call, in runs) (any, error) { return c.run(ctx, in, false) }),
-	define("run_sql_write", destroys, "Run one statement of SQL that changes the database, such as INSERT, UPDATE, DELETE or CREATE TABLE. It takes effect at once. Whoever manages the database may, and those they let. describe_database says in sqlAccess what you may do. Every statement is recorded with the person you act for.",
+	define("run_sql_write", destroys, "Run one statement of SQL that changes the database, such as INSERT, UPDATE, DELETE or CREATE TABLE. It takes effect at once. Whoever manages the database may, and the members they let: where it is refused, ask the person to have the database's owner add their email address to sqlWriters. describe_database says in sqlAccess what you may do. Every statement is recorded with the person you act for.",
 		func(ctx context.Context, c *call, in runs) (any, error) { return c.run(ctx, in, true) }),
 	define("list_statements", reads, "The SQL that people and agents ran in the databases of a project through Isotope, latest first. An owner sees everybody's, others their own.",
 		func(ctx context.Context, c *call, in listOperations) (any, error) {
