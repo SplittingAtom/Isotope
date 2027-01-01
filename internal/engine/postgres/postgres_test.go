@@ -39,6 +39,11 @@ func TestWhatADatabaseBecomes(t *testing.T) {
 		parameters["shared_buffers"] != "262144kB" || parameters["max_connections"] != "100" || len(single.Spec.PostgresConfiguration.Extensions) != 0 {
 		t.Errorf("single: %+v", single.Spec)
 	}
+	// Only how often it is asked for: the other timings guard against two primaries.
+	if lease := single.Spec.PrimaryLease; lease == nil || lease.RetryPeriodSeconds == nil || *lease.RetryPeriodSeconds != 1 ||
+		lease.LeaseDurationSeconds != nil || lease.RenewDeadlineSeconds != nil || lease.ReleasedLeaseDurationSeconds != nil {
+		t.Errorf("the lease: %+v", lease)
+	}
 	vector, problem := describe(database(func(db *v1alpha1.Database) {
 		db.Spec.Flavor, db.Spec.Shape, db.Spec.ReadReplicas = "vector", "highly-available", 1
 	}), small, catalog, nil, nil)

@@ -500,6 +500,7 @@ func describe(db *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, catalog 
 			ResourcesUpdateStrategy: cnpgv1.ResourcesUpdateStrategyInPlace,
 			PrimaryUpdateMethod:     cnpgv1.PrimaryUpdateMethodSwitchover,
 			MaxStopDelay:            stopSeconds,
+			PrimaryLease:            &cnpgv1.PrimaryLeaseConfiguration{RetryPeriodSeconds: new(int32(leaseRetrySeconds))},
 			Bootstrap:               start,
 			ExternalClusters:        sources,
 			// The operator's certificate names its own services. The pooler presents the same one.
@@ -521,6 +522,12 @@ func describe(db *v1alpha1.Database, preset v1alpha1.ComputePresetSpec, catalog 
 // there is no standby until Kubernetes ends it (cloudnative-pg issue 11982, in 1.31.0). It leaves a
 // large database time to write everything out, so that it stops cleanly.
 const stopSeconds = 300
+
+// leaseRetrySeconds is how often a standby asks for the lease that makes it the primary, and the
+// primary renews it. The operator's own default is two seconds, and a planned change waits that long
+// when the standby asks just before the old primary lets go. It does not shorten the wait that guards
+// against two primaries: that is the lease's duration, which stays as the operator sets it.
+const leaseRetrySeconds = 1
 
 // count narrows a number of instances, of which there are never more than a few.
 func count(n int) int32 { return int32(min(n, math.MaxInt32)) } //nolint:gosec // Bounded here.
