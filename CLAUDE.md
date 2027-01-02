@@ -119,25 +119,34 @@ when a target needs them. TypeScript stays on 6.0 until `typescript-eslint` supp
 
 ## Workflow
 
-**Hadron** holds the tickets: project `isotope`, spec `ISO-S1`. There is no `jq` on the factory
-machine; use `python3`. From the vault root:
+**Hadron** holds the tickets: project `isotope`, spec `ISO-S1`. Work with it through its MCP tools
+(`hadron_*`), which Claude Code connects to in this repository. Start every session with
+`hadron_brief`.
+
+1. Follow the recorded dependencies, not the ticket numbers. When a ticket's blockers are done and
+   you are about to start it, move it from `backlog` to `ready` with `hadron_update`, and claim it
+   with `hadron_take`, giving your name as `agent`. One at a time.
+2. Log progress with `hadron_report`. Record each acceptance criterion with its evidence.
+3. **Report usage on every ticket**, as `cost` in `hadron_report` or `hadron_complete`: the tokens
+   spent since your last report, those of your sub-agents included. Each report is added to the ones
+   before, so never send the same tokens twice. When a tool gives only a total, send it as
+   `tokens_in`. Without a figure from a tool or a bill, send your best estimate of the tokens, leave
+   `measured` out, and leave `dollars` out instead of guessing a price.
+4. Finish with `hadron_complete`, before the merge: a summary that says what was and was not
+   verified, the commit, the pull request and the real test output. After the merge move the ticket
+   to `done` with `hadron_update`; Hadron does not do that by itself.
+5. Store durable conventions and gotchas with `hadron_remember`. File new work with `hadron_file`.
+
+If the tools are missing, run `claude mcp get hadron` in the main clone and tell Chris. Until they
+are back, use the REST API from the vault root. There is no `jq` on the factory machine; use
+`python3`.
 
 ```bash
 eval "$(Secrets/hadron-env.sh isotope)"
 BASE="$HADRON_API_URL/api/v1/projects/$HADRON_PROJECT"; AUTH="X-API-Key: $HADRON_API_KEY"
-curl -s -H "$AUTH" "$BASE/ignite?agent=<your-id>"     # start every session here
+curl -s -H "$AUTH" "$BASE/ignite?agent=<your-id>"
 curl -s "$HADRON_API_URL/api/v1/agent-api"            # the API reference
 ```
-
-1. Follow the recorded dependencies, not the ticket numbers. When a ticket's blockers are done and
-   you are about to start it, move it from `backlog` to `ready` (`POST /tickets/{id}/transition`)
-   and claim it. One at a time.
-2. Log progress. Record each acceptance criterion with its evidence
-   (`POST /tickets/{id}/criteria/{ac-id}`).
-3. Complete it with a summary that says what was and was not verified, the commit, the pull
-   request and the real test output. After the merge the ticket moves to `done`; Hadron does not
-   do that by itself.
-4. Store durable conventions and gotchas with `POST $BASE/memories`.
 
 **Git.** One branch and one pull request per ticket: `iso-<n>-<short-name>`, `(ISO-n)` in commit
 messages, merged to `main`. Get CI green and tell Chris; do not merge your own pull request unless
